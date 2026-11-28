@@ -42,6 +42,7 @@ func _process(_delta: float) -> bool:
 	_test_bilingual_sprites_and_audio_assets()
 	_test_obstacles_and_chapter_biomes()
 	_test_dr_erta_pass_and_daily_timer()
+	_test_arcade_mini_games()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1191,6 +1192,312 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 	sm.call("clear_test_state_path")
 	if FileAccess.file_exists(tmp_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_path))
+
+
+func _test_arcade_mini_games() -> void:
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.1.0", "App version is 3.1.0")
+
+	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
+	var tmp_save := "user://test_arcade_hub_v31.json"
+	var tmp_bak := tmp_save + ".bak"
+	if FileAccess.file_exists(tmp_save):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save))
+	if FileAccess.file_exists(tmp_bak):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_bak))
+
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.data = _save_mgr.create_default_data()
+	_save_mgr.save_to_disk()
+	_assert_eq(int(_save_mgr.get_arcade_best_score("block")), 0, "Fresh profile Nadi Block best score is 0")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("swap")), 0, "Fresh profile Nadi Swap best score is 0")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("shooter")), 0, "Fresh profile Nadi Shooter best score is 0")
+
+	var start_coins: int = _save_mgr.get_wellness_coins()
+	var rec1: Dictionary = _save_mgr.record_arcade_score("block", 2700)
+	_assert_true(bool(rec1.get("is_new_best", false)), "First 2700 Nadi Block run flags is_new_best=true")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("block")), 2700, "Nadi Block best score saved as 2700")
+	_assert_true(int(rec1.get("coins_earned", 0)) >= 50, "Arcade run awards Wellness Coins for Organ Lab")
+	_assert_eq(_save_mgr.get_wellness_coins(), start_coins + int(rec1.get("coins_earned", 0)), "Wellness Coins added to SaveManager")
+
+	var rec2: Dictionary = _save_mgr.record_arcade_score("block", 1200)
+	_assert_true(not bool(rec2.get("is_new_best", true)), "Lower score 1200 does not overwrite 2700 best")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("block")), 2700, "Nadi Block best score remains 2700")
+
+	_save_mgr.record_arcade_score("swap", 3450)
+	_save_mgr.record_arcade_score("shooter", 4120)
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "v3.1 arcade_best_scores passes SHA-256 checksum cleanly")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("block")), 2700, "Reloaded Nadi Block best score intact")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("swap")), 3450, "Reloaded Nadi Swap best score intact")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("shooter")), 4120, "Reloaded Nadi Shooter best score intact")
+
+	# 2. Nadi Block (6x12 Columns/Tetris Organ 3D)
+	var block_script: GDScript = load("res://scripts/arcade/nadi_block_game.gd")
+	_assert_true(block_script != null, "NadiBlockGame script loads cleanly")
+	var block_game: Control = block_script.new()
+	block_game.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	block_game.size = Vector2(980, 1420)
+	root.add_child(block_game)
+	block_game.call("setup_game", 31001, false)
+	_assert_eq(int(block_script.get("COLS")), 6, "Nadi Block has 6 columns")
+	_assert_eq(int(block_script.get("ROWS")), 12, "Nadi Block has 12 rows")
+	_assert_eq(int(block_game.call("get_ghost_row")), 11, "Empty Nadi Block column projects ghost piece to row 11")
+
+	var orig_triplet: Array = (block_game.get("piece_organs") as Array).duplicate()
+	block_game.call("cycle_piece")
+	_assert_eq((block_game.get("piece_organs") as Array)[0], orig_triplet[2], "cycle_piece rotates bottom organ to top")
+	block_game.call("cycle_piece")
+	block_game.call("cycle_piece")
+	_assert_eq(block_game.get("piece_organs"), orig_triplet, "3 cycle_piece rotations restore original 3-organ order")
+
+	var start_c := int(block_game.get("piece_col"))
+	_assert_true(bool(block_game.call("move_horizontal", -1)), "Nadi Block moves piece left")
+	_assert_eq(int(block_game.get("piece_col")), start_c - 1, "Piece column decremented")
+
+	# Test Diagonal Match-3 + Adjacent Toxin Purification + Cascade Combo in Nadi Block!
+	block_game.call("clear_grid")
+	# Diagonal setup: (0,11)=heart, (1,10)=heart, (1,11)=brain, plus toxin at (2,10).
+	# Dropping piece in col 2 with bottom="heart" onto (2,9) with support at (2,10)=toxin & (2,11)=lungs completes diagonal (0,11)-(1,10)-(2,9)!
+	# Wait: also place cascade setup above toxin or in col 2: put "brain" at (0,10)? Even simpler:
+	# Put (0,11)="lungs", (1,11)="lungs", (2,11)=toxin("overload"), and drop ["brain", "brain", "lungs"] at col 2?
+	# Let's test BOTH diagonal match AND 2-step gravity cascade + toxin clear!
+	block_game.call("set_organ_cell", Vector2i(0, 11), "heart")
+	block_game.call("set_organ_cell", Vector2i(1, 11), "lungs")
+	block_game.call("set_organ_cell", Vector2i(1, 10), "heart")
+	block_game.call("set_organ_cell", Vector2i(2, 11), "lungs")
+	block_game.call("set_toxin_cell", Vector2i(2, 10), "overload") # Adjacent to (2,9) and above (2,11)="lungs"!
+	# When (2,9)="heart" matches diagonally with (1,10)="heart" & (0,11)="heart", toxin at (2,10) is purified!
+	# Then piece's middle organ "lungs" at (2,8) falls down to (2,10), and if (0,10)="lungs" & (1,11)="lungs"... wait:
+	# Put (3,11)="lungs" so (1,11)="lungs", (2,11)="lungs", and Wait — (1,11) & (2,11) are already 2 lungs; put (3,10)="lungs" so when (3,11) is... even cleaner:
+	# Col 2 has toxin at (2,10) and "brain" at (2,11); (0,11)="brain", (1,11)="kidneys", (1,10)="heart", (0,9)="heart"? Let's trace exact coordinates:
+	block_game.call("clear_grid")
+	# Diagonal 3-match: (0,11)="heart", (1,10)="heart", and dropped bottom organ at (2,9)="heart"!
+	# Support under (2,9): (2,10)=toxin("overload"), (2,11)="brain".
+	# Also set (0,10)="brain" (falls to 0,11 after (0,11) heart clears!) and (1,11)="brain" (stays at 1,11 after (1,10) heart clears!).
+	# Look what happens:
+	# Pass 1: Diagonal hearts at (0,11), (1,10), (2,9) match & clear! Adjacent toxin at (2,10) purifies & clears!
+	# Gravity after Pass 1: (0,10)="brain" falls to (0,11)! (1,11)="brain" is at (1,11)! (2,11)="brain" is at (2,11)!
+	# Pass 2 (Cascade x2!): Horizontal brains at (0,11), (1,11), (2,11) match & clear!!
+	block_game.call("set_organ_cell", Vector2i(0, 11), "heart")
+	block_game.call("set_organ_cell", Vector2i(0, 10), "brain")
+	block_game.call("set_organ_cell", Vector2i(1, 11), "brain")
+	block_game.call("set_organ_cell", Vector2i(1, 10), "heart")
+	block_game.call("set_organ_cell", Vector2i(2, 11), "brain")
+	block_game.call("set_toxin_cell", Vector2i(2, 10), "overload")
+	block_game.set("piece_col", 2)
+	block_game.set("piece_row", 2)
+	var custom_piece: Array[String] = ["kidneys", "stomach", "heart"]
+	block_game.set("piece_organs", custom_piece)
+	var drop_res: Dictionary = block_game.call("hard_drop")
+	_assert_true(bool(drop_res.get("locked", false)), "Nadi Block hard_drop locks piece")
+	_assert_eq(int(drop_res.get("toxins_cleared", 0)), 1, "Nadi Block diagonal match purifies adjacent toxin block")
+	_assert_true(int(drop_res.get("cascades", 0)) >= 2, "Nadi Block resolves 2-step gravity cascade combo")
+	_assert_true(int(drop_res.get("total_cleared", 0)) >= 6, "Nadi Block clears both diagonal hearts and cascaded horizontal brains")
+	block_game.queue_free()
+
+	# 3. Nadi Swap (7x9 Match-3 Organ 3D)
+	var swap_script: GDScript = load("res://scripts/arcade/nadi_swap_game.gd")
+	_assert_true(swap_script != null, "NadiSwapGame script loads cleanly")
+	var swap_game: Control = swap_script.new()
+	swap_game.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	swap_game.size = Vector2(980, 1420)
+	root.add_child(swap_game)
+	swap_game.call("setup_game", 31002)
+	_assert_eq(int(swap_script.get("COLS")), 7, "Nadi Swap has 7 columns")
+	_assert_eq(int(swap_script.get("ROWS")), 9, "Nadi Swap has 9 rows")
+	_assert_eq((swap_game.call("find_match_runs") as Array).size(), 0, "Initial Nadi Swap board has 0 pre-matched 3-runs")
+	_assert_true(bool(swap_game.call("has_valid_swap")), "Initial Nadi Swap board guarantees a valid swap")
+
+	# Test Invalid Swap Bounce-Back
+	var pat := ["heart", "brain", "lungs", "kidneys"]
+	for r in range(9):
+		for c in range(7):
+			swap_game.call("set_cell", Vector2i(c, r), pat[(c + r * 2) % 4], "")
+	var moves_before := int(swap_game.get("moves_left"))
+	var bad_swap: Dictionary = swap_game.call("try_swap", Vector2i(0, 0), Vector2i(1, 0))
+	_assert_true(not bool(bad_swap.get("valid", true)), "Invalid Nadi Swap is rejected")
+	_assert_true(bool(bad_swap.get("bounced_back", false)), "Invalid Nadi Swap flags bounce-back")
+	_assert_eq(int(swap_game.get("moves_left")), moves_before, "Invalid swap spends 0 moves")
+	_assert_eq(str((swap_game.call("get_cell", Vector2i(0, 0)) as Dictionary).get("organ", "")), "heart", "Invalid swap reverts cell (0,0)")
+
+	# Test Auto-Reshuffle on Deadboard
+	_assert_true(not bool(swap_game.call("has_valid_swap")), "Patterned checkerboard has 0 valid swaps")
+	var did_reshuffle := bool(swap_game.call("ensure_playable_or_reshuffle"))
+	_assert_true(did_reshuffle, "Auto-reshuffle detects and shuffles deadboard")
+	_assert_true(bool(swap_game.call("has_valid_swap")), "Auto-reshuffled Nadi Swap board has >= 1 valid swap")
+
+	# Test Match-4 Row/Col Blaster creation & detonation
+	var bg_pat := ["brain", "lungs", "kidneys"]
+	for r in range(9):
+		for c in range(7):
+			swap_game.call("set_cell", Vector2i(c, r), bg_pat[(c + r) % 3], "")
+	# Pure Horizontal Match-4 when swapping (2, 4) <-> (2, 3): row 3 gets hearts at c=0,1,2,3!
+	swap_game.call("set_cell", Vector2i(0, 3), "heart", "")
+	swap_game.call("set_cell", Vector2i(1, 3), "heart", "")
+	swap_game.call("set_cell", Vector2i(2, 3), "lungs", "")
+	swap_game.call("set_cell", Vector2i(3, 3), "heart", "")
+	swap_game.call("set_cell", Vector2i(2, 4), "heart", "")
+	var m4_res: Dictionary = swap_game.call("try_swap", Vector2i(2, 4), Vector2i(2, 3))
+	_assert_true(bool(m4_res.get("valid", false)), "Match-4 swap is valid")
+	var sp_created: Array = m4_res.get("specials_created", [])
+	var saw_line_sp := false
+	for sp_item in sp_created:
+		if str(sp_item.get("special", "")).begins_with("line_"):
+			saw_line_sp = true
+	_assert_true(saw_line_sp, "Match-4 creates Row/Column Line Blaster special")
+
+	# Test Match-5 Pelangi Harmoni (Rainbow) creation + Rainbow Swap + Wave +10 Moves!
+	for r in range(9):
+		for c in range(7):
+			swap_game.call("set_cell", Vector2i(c, r), bg_pat[(c + r) % 3], "")
+	swap_game.call("set_cell", Vector2i(0, 5), "stomach", "")
+	swap_game.call("set_cell", Vector2i(1, 5), "stomach", "")
+	swap_game.call("set_cell", Vector2i(2, 5), "kidneys", "")
+	swap_game.call("set_cell", Vector2i(3, 5), "stomach", "")
+	swap_game.call("set_cell", Vector2i(4, 5), "stomach", "")
+	swap_game.call("set_cell", Vector2i(2, 6), "stomach", "")
+	var m5_res: Dictionary = swap_game.call("try_swap", Vector2i(2, 6), Vector2i(2, 5))
+	_assert_true(bool(m5_res.get("valid", false)), "Match-5 swap is valid")
+	var saw_rainbow := false
+	for sp_item in m5_res.get("specials_created", []):
+		if str(sp_item.get("special", "")) == "rainbow":
+			saw_rainbow = true
+	_assert_true(saw_rainbow, "Match-5 creates Pelangi Harmoni (rainbow) special")
+
+	# Place a rainbow at (3, 4) and line_h at (1, 4), set score near wave_target_score, and swap rainbow with heart at (4, 4)!
+	swap_game.call("set_cell", Vector2i(3, 4), "heart", "rainbow")
+	swap_game.call("set_cell", Vector2i(4, 4), "heart", "")
+	swap_game.call("set_cell", Vector2i(1, 4), "heart", "line_h")
+	swap_game.set("score", 1550)
+	swap_game.set("wave_target_score", 1600)
+	swap_game.set("wave", 1)
+	swap_game.set("moves_left", 12)
+	var rb_res: Dictionary = swap_game.call("try_swap", Vector2i(3, 4), Vector2i(4, 4))
+	_assert_true(bool(rb_res.get("valid", false)), "Swapping Pelangi Harmoni rainbow wildcard succeeds")
+	_assert_true(int(rb_res.get("rainbow_blasts", 0)) >= 1, "Pelangi Harmoni triggers full organ board blast")
+	_assert_true(int(rb_res.get("line_blasts", 0)) >= 1, "Pelangi Harmoni chain-detonates matching Line Blaster")
+	_assert_true(int(swap_game.get("wave")) >= 2, "Crossing wave score threshold advances Nadi Swap wave")
+	_assert_true(int(swap_game.get("moves_left")) >= 21, "Advancing Nadi Swap wave grants +10 bonus moves (12 - 1 + 10 = 21)")
+	swap_game.queue_free()
+
+	# 4. Nadi Shooter (8x11 Hex Grid Bubble Shooter Organ 3D)
+	var shooter_script: GDScript = load("res://scripts/arcade/nadi_shooter_game.gd")
+	_assert_true(shooter_script != null, "NadiShooterGame script loads cleanly")
+	var shooter_game: Control = shooter_script.new()
+	shooter_game.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	shooter_game.size = Vector2(980, 1420)
+	root.add_child(shooter_game)
+	shooter_game.call("setup_game", 31003)
+	_assert_eq(int(shooter_script.get("COLS")), 8, "Nadi Shooter has 8 hex columns")
+	_assert_eq(int(shooter_script.get("ROWS")), 11, "Nadi Shooter has 11 hex rows")
+
+	# Verify hex neighbor symmetry
+	var nb_center: Array = shooter_game.call("get_hex_neighbors", Vector2i(3, 2))
+	_assert_eq(nb_center.size(), 6, "Interior hex cell (3,2) has 6 hex neighbors")
+	for nb in nb_center:
+		var back_nb: Array = shooter_game.call("get_hex_neighbors", nb)
+		_assert_true(Vector2i(3, 2) in back_nb, "Hex adjacency is symmetric for " + str(nb))
+
+	# Test Bubble Swap
+	shooter_game.set("current_organ", "heart")
+	shooter_game.set("next_organ", "lungs")
+	shooter_game.call("swap_bubbles")
+	_assert_eq(str(shooter_game.get("current_organ")), "lungs", "swap_bubbles swaps current_organ to lungs")
+	_assert_eq(str(shooter_game.get("next_organ")), "heart", "swap_bubbles swaps next_organ to heart")
+
+	# Test Dotted Aim Trajectory Wall Bounce Reflection
+	shooter_game.call("clear_grid")
+	shooter_game.call("set_bubble", Vector2i(3, 0), "heart")
+	var bounce_traj: Dictionary = shooter_game.call("compute_aim_trajectory", deg_to_rad(-28.0))
+	_assert_true(int(bounce_traj.get("bounces", 0)) >= 1, "Shallow aim angle reflects off side wall (bounces >= 1)")
+	_assert_true(bool(shooter_script.call("is_in_bounds", bounce_traj.get("landing_cell", Vector2i(-1, -1)))), "Bounced trajectory snaps to valid hex cell")
+
+	# Test Pop 3+ & Avalanche BFS Floating Drop Bonus!
+	shooter_game.call("clear_grid")
+	# Ceiling bridge of 2 hearts at (3,0) and (4,0), with 3 brain/kidney bubbles hanging below ONLY from (3,0)/(4,0)!
+	shooter_game.call("set_bubble", Vector2i(3, 0), "heart")
+	shooter_game.call("set_bubble", Vector2i(4, 0), "heart")
+	shooter_game.call("set_bubble", Vector2i(3, 1), "brain")
+	shooter_game.call("set_bubble", Vector2i(3, 2), "kidneys")
+	shooter_game.call("set_bubble", Vector2i(4, 2), "stomach")
+	# Keep another anchored cluster at (0,0) so board doesn't wave-clear to a fresh board before checking
+	shooter_game.call("set_bubble", Vector2i(0, 0), "lungs")
+	# Landing a 3rd "heart" at (2, 0) connects (2,0)-(3,0)-(4,0) -> pops 3 hearts -> detaches (3,1), (3,2), (4,2) = 3 avalanche drops!
+	var av_res: Dictionary = shooter_game.call("resolve_shot_at_cell", Vector2i(2, 0), "heart", 1)
+	_assert_eq(int(av_res.get("popped_count", 0)), 3, "Nadi Shooter pops 3 connected matching heart bubbles")
+	_assert_eq(int(av_res.get("avalanche_count", 0)), 3, "Nadi Shooter ceiling BFS drops all 3 unanchored floating bubbles")
+	_assert_true(int(av_res.get("score_gained", 0)) >= 550, "Nadi Shooter awards pop + avalanche + wall-bounce bonus points")
+	shooter_game.queue_free()
+
+	# 5. MainController 4-Mode Hub Framing + Host Arcade + SubscriptionManager (15m Free + Grace Finish + dr. Erta Pass)
+	var sm: Node = root.get_node_or_null("SubscriptionManager")
+	var tmp_pass := "user://test_arcade_pass_v31.json"
+	if FileAccess.file_exists(tmp_pass):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_pass))
+	if sm != null:
+		sm.call("set_test_clock_unix", 1796000000)
+		sm.call("set_test_state_path", tmp_pass)
+
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	main_inst.show_screen("menu")
+
+	_assert_true(main_inst.get("_btn_play") != null, "Menu has Nadi Chain mode button")
+	_assert_true(main_inst.get("_btn_mode_block") != null, "Menu has Nadi Block mode button")
+	_assert_true(main_inst.get("_btn_mode_swap") != null, "Menu has Nadi Swap mode button")
+	_assert_true(main_inst.get("_btn_mode_shooter") != null, "Menu has Nadi Shooter mode button")
+
+	# Launch all 3 Arcade Modes on Host Arcade & verify 10-biome switching + Grace Finish
+	for mkey in ["block", "swap", "shooter"]:
+		var gnode: Control = main_inst.call("start_arcade_mode", mkey, 31010)
+		_assert_true(gnode != null, "Host Arcade launches mode: " + mkey)
+		_assert_eq(str(main_inst.get("_current_screen")), "arcade", "Host Arcade screen active for " + mkey)
+
+	main_inst.call("_cycle_arcade_biome")
+	_assert_eq(int(main_inst.get("_arcade_biome_idx")), 2, "Arcade Host cycles chapter biome background cleanly")
+
+	if sm != null:
+		# Exhaust 15-minute daily free timer mid-Arcade run -> Grace Finish keeps active game alive!
+		sm.call("tick_active_gameplay", 900.0)
+		_assert_true(bool(sm.call("is_grace_finish_active")), "Grace Finish activates mid-Arcade run without interrupting play")
+		_assert_eq(str(main_inst.get("_current_screen")), "arcade", "Player stays on Arcade screen during Grace Finish")
+
+		# End Arcade run -> records best score, grants Wellness Coins, finalizes Grace Finish
+		var coins_pre: int = _save_mgr.get_wellness_coins()
+		main_inst.call("_on_arcade_game_over", 5200, 4, "SHOOTER_REASON_DANGER", {})
+		_assert_eq(int(_save_mgr.get_arcade_best_score("shooter")), 5200, "Host Arcade game over updates shooter best score to 5200")
+		_assert_true(_save_mgr.get_wellness_coins() > coins_pre, "Host Arcade game over awards Wellness Coins")
+		_assert_true(not bool(sm.call("is_grace_finish_active")), "Grace Finish completes cleanly on Arcade run end")
+
+		# Starting a new Arcade run after 15m expired opens dr. Erta Pass paywall modal
+		main_inst.call("_close_modals")
+		var blocked_node: Control = main_inst.call("start_arcade_mode", "block", 31020)
+		_assert_true(blocked_node == null, "Expired 15m free quota blocks new Arcade run")
+		_assert_true((main_inst.get("_modal_pass") as Control).visible, "Expired free quota opens dr. Erta Pass modal")
+
+		# Activating dr. Erta Pass unlocks unlimited Arcade play immediately
+		main_inst.call("_close_modals")
+		sm.call("_grant_entitlement_local", "dr_erta_pass_yearly", 1796000000 + 86400 * 365)
+		var unlim_node: Control = main_inst.call("start_arcade_mode", "block", 31021)
+		_assert_true(unlim_node != null, "Active dr. Erta Pass unlocks unlimited Arcade runs")
+
+	main_inst.queue_free()
+
+	if sm != null:
+		sm.call("clear_test_state_path")
+		if FileAccess.file_exists(tmp_pass):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_pass))
+	_save_mgr.clear_test_save_path()
+	if FileAccess.file_exists(tmp_save):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save))
+	if FileAccess.file_exists(tmp_bak):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_bak))
+	_save_mgr.load_save()
+
 
 
 

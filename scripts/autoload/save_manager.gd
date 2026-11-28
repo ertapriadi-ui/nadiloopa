@@ -71,6 +71,11 @@ func create_default_data() -> Dictionary:
 			"claimed": [false, false, false]
 		},
 		"achievements": {},
+		"arcade_best_scores": {
+			"block": 0,
+			"swap": 0,
+			"shooter": 0
+		},
 		"stats": {
 			"total_chains": 0,
 			"total_loops": 0,
@@ -160,6 +165,13 @@ func _compute_checksum(payload: Dictionary) -> String:
 		for a_id in ak:
 			if bool(ach_dict[a_id]):
 				parts.append("A:%s" % str(a_id))
+	if payload.has("arcade_best_scores") and typeof(payload["arcade_best_scores"]) == TYPE_DICTIONARY:
+		var abs_d: Dictionary = payload["arcade_best_scores"]
+		parts.append("arc=%d:%d:%d" % [
+			maxi(0, int(abs_d.get("block", 0))),
+			maxi(0, int(abs_d.get("swap", 0))),
+			maxi(0, int(abs_d.get("shooter", 0)))
+		])
 	return "|".join(parts).sha256_text()
 
 
@@ -201,6 +213,24 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 	clean["last_daily_date"] = str(d.get("last_daily_date", ""))
 	clean["sanctuary_charms"] = clampi(int(d.get("sanctuary_charms", 2)), 0, 99)
 	clean["star_chests_claimed"] = maxi(0, int(d.get("star_chests_claimed", 0)))
+	if d.has("wellness_coins"):
+		clean["wellness_coins"] = maxi(0, int(d.get("wellness_coins", 150)))
+	if d.has("organ_upgrades") and typeof(d["organ_upgrades"]) == TYPE_DICTIONARY:
+		var ou_in: Dictionary = d["organ_upgrades"]
+		for ok in clean["organ_upgrades"].keys():
+			if ou_in.has(ok):
+				clean["organ_upgrades"][ok] = clampi(int(ou_in[ok]), 1, 5)
+	if d.has("fact_deck") and typeof(d["fact_deck"]) == TYPE_DICTIONARY:
+		var fd_in: Dictionary = d["fact_deck"]
+		var ord_in: Variant = fd_in.get("order", [])
+		clean["fact_deck"] = {
+			"order": ord_in if typeof(ord_in) == TYPE_ARRAY else [],
+			"cursor": maxi(0, int(fd_in.get("cursor", 0)))
+		}
+	if d.has("arcade_best_scores") and typeof(d["arcade_best_scores"]) == TYPE_DICTIONARY:
+		var abs_in: Dictionary = d["arcade_best_scores"]
+		for mk in ["block", "swap", "shooter"]:
+			clean["arcade_best_scores"][mk] = maxi(0, int(abs_in.get(mk, 0)))
 
 	var dq_in: Variant = d.get("daily_quests", {})
 	if typeof(dq_in) == TYPE_DICTIONARY:
@@ -633,3 +663,43 @@ func get_fact_deck_state() -> Dictionary:
 func set_fact_deck_state(order: Array, cursor: int) -> void:
 	data["fact_deck"] = {"order": order, "cursor": cursor}
 	save_to_disk()
+
+
+func get_arcade_best_score(mode_key: String) -> int:
+	if not data.has("arcade_best_scores") or typeof(data["arcade_best_scores"]) != TYPE_DICTIONARY:
+		return 0
+	return maxi(0, int(data["arcade_best_scores"].get(mode_key, 0)))
+
+
+func record_arcade_score(mode_key: String, score: int) -> Dictionary:
+	if mode_key not in ["block", "swap", "shooter"]:
+		return {"best_score": 0, "is_new_best": false, "coins_earned": 0}
+	if not data.has("arcade_best_scores") or typeof(data["arcade_best_scores"]) != TYPE_DICTIONARY:
+		data["arcade_best_scores"] = {"block": 0, "swap": 0, "shooter": 0}
+	var clean_score := maxi(0, score)
+	var prev_best := maxi(0, int(data["arcade_best_scores"].get(mode_key, 0)))
+	var is_new_best := clean_score > prev_best and clean_score > 0
+	var new_best := maxi(prev_best, clean_score)
+	data["arcade_best_scores"][mode_key] = new_best
+	var coins_earned := (25 + clean_score / 90) if clean_score > 0 else 0
+	if is_new_best:
+		coins_earned += 25
+	if coins_earned > 0:
+		data["wellness_coins"] = get_wellness_coins() + coins_earned
+	save_to_disk()
+	progress_changed.emit()
+	return {
+		"best_score": new_best,
+		"is_new_best": is_new_best,
+		"coins_earned": coins_earned
+	}
+
+
+func get_organ_score_multiplier(organ_key: String = "") -> float:
+	if organ_key != "":
+		return 1.0 + float(get_organ_level(organ_key) - 1) * 0.08
+	var sum_bonus := 0.0
+	var organs := ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
+	for org in organs:
+		sum_bonus += float(get_organ_level(org) - 1) * 0.08
+	return 1.0 + (sum_bonus / float(organs.size()))
