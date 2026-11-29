@@ -9,6 +9,17 @@ const MAX_LEVELS: int = 100
 const SAVE_PATH: String = "user://nadiloopa_save_v1.json"
 const BACKUP_PATH: String = "user://nadiloopa_save_v1.bak.json"
 const ARCADE_MODES := ["block", "swap", "shooter", "fit", "merge", "sort", "memory"]
+const ALL_GAME_MODES := ["chain", "block", "swap", "shooter", "fit", "merge", "sort", "memory"]
+const ARCADE_MEDAL_TARGETS := {
+	"block": [1500, 4000, 8000],
+	"swap": [1800, 4500, 9000],
+	"shooter": [1600, 4200, 8500],
+	"fit": [1400, 3800, 7600],
+	"merge": [1600, 4200, 8400],
+	"sort": [1200, 3200, 6500],
+	"memory": [1400, 3600, 7200]
+}
+const ARCADE_MEDAL_COIN_REWARDS := [60, 120, 220]
 
 var data: Dictionary = {}
 var last_load_recovered_from_corruption: bool = false
@@ -73,6 +84,15 @@ func create_default_data() -> Dictionary:
 		},
 		"achievements": {},
 		"arcade_best_scores": {
+			"block": 0,
+			"swap": 0,
+			"shooter": 0,
+			"fit": 0,
+			"merge": 0,
+			"sort": 0,
+			"memory": 0
+		},
+		"arcade_medals": {
 			"block": 0,
 			"swap": 0,
 			"shooter": 0,
@@ -187,6 +207,17 @@ func _compute_checksum(payload: Dictionary) -> String:
 				maxi(0, int(abs_d.get("sort", 0))),
 				maxi(0, int(abs_d.get("memory", 0)))
 			])
+	if payload.has("arcade_medals") and typeof(payload["arcade_medals"]) == TYPE_DICTIONARY:
+		var med_d: Dictionary = payload["arcade_medals"]
+		parts.append("med=%d:%d:%d:%d:%d:%d:%d" % [
+			clampi(int(med_d.get("block", 0)), 0, 3),
+			clampi(int(med_d.get("swap", 0)), 0, 3),
+			clampi(int(med_d.get("shooter", 0)), 0, 3),
+			clampi(int(med_d.get("fit", 0)), 0, 3),
+			clampi(int(med_d.get("merge", 0)), 0, 3),
+			clampi(int(med_d.get("sort", 0)), 0, 3),
+			clampi(int(med_d.get("memory", 0)), 0, 3)
+		])
 	return "|".join(parts).sha256_text()
 
 
@@ -246,6 +277,10 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 		var abs_in: Dictionary = d["arcade_best_scores"]
 		for mk in ARCADE_MODES:
 			clean["arcade_best_scores"][mk] = maxi(0, int(abs_in.get(mk, 0)))
+	var med_in: Dictionary = d["arcade_medals"] if (d.has("arcade_medals") and typeof(d["arcade_medals"]) == TYPE_DICTIONARY) else {}
+	for mk in ARCADE_MODES:
+		var implied := compute_medal_tier_for_score(mk, int(clean["arcade_best_scores"][mk]))
+		clean["arcade_medals"][mk] = maxi(implied, clampi(int(med_in.get(mk, 0)), 0, 3))
 
 	var dq_in: Variant = d.get("daily_quests", {})
 	if typeof(dq_in) == TYPE_DICTIONARY:
@@ -295,6 +330,10 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 	clean["settings"]["board_theme"] = thm
 	clean["settings"]["welcome_seen"] = bool(s_in.get("welcome_seen", false))
 	clean["settings"]["large_text"] = bool(s_in.get("large_text", true))
+	for gm in ALL_GAME_MODES:
+		var skey := "skip_guide_" + str(gm)
+		if s_in.has(skey):
+			clean["settings"][skey] = bool(s_in[skey])
 	return clean
 
 
@@ -687,30 +726,90 @@ func get_arcade_best_score(mode_key: String) -> int:
 	return maxi(0, int(data["arcade_best_scores"].get(mode_key, 0)))
 
 
+func get_arcade_medal_targets(mode_key: String) -> Array:
+	return ARCADE_MEDAL_TARGETS.get(mode_key, [1500, 4000, 8000])
+
+
+func compute_medal_tier_for_score(mode_key: String, score: int) -> int:
+	var targets := get_arcade_medal_targets(mode_key)
+	var sc := maxi(0, score)
+	if targets.size() >= 3 and sc >= int(targets[2]):
+		return 3
+	if targets.size() >= 2 and sc >= int(targets[1]):
+		return 2
+	if targets.size() >= 1 and sc >= int(targets[0]):
+		return 1
+	return 0
+
+
+func get_arcade_medal_tier(mode_key: String) -> int:
+	var saved_t := 0
+	if data.has("arcade_medals") and typeof(data["arcade_medals"]) == TYPE_DICTIONARY:
+		saved_t = clampi(int(data["arcade_medals"].get(mode_key, 0)), 0, 3)
+	var live_t := compute_medal_tier_for_score(mode_key, get_arcade_best_score(mode_key))
+	return maxi(saved_t, live_t)
+
+
+static func get_arcade_medal_icon(tier: int) -> String:
+	match tier:
+		3:
+			return "🥇"
+		2:
+			return "🥈"
+		1:
+			return "🥉"
+	return ""
+
+
 func record_arcade_score(mode_key: String, score: int) -> Dictionary:
 	if mode_key not in ARCADE_MODES:
-		return {"best_score": 0, "is_new_best": false, "coins_earned": 0}
+		return {"best_score": 0, "is_new_best": false, "coins_earned": 0, "medal_tier": 0, "new_medal_tier": 0, "medal_coins": 0, "medal_charms": 0}
 	if not data.has("arcade_best_scores") or typeof(data["arcade_best_scores"]) != TYPE_DICTIONARY:
 		data["arcade_best_scores"] = create_default_data()["arcade_best_scores"]
+	if not data.has("arcade_medals") or typeof(data["arcade_medals"]) != TYPE_DICTIONARY:
+		data["arcade_medals"] = create_default_data()["arcade_medals"]
 	for mk in ARCADE_MODES:
 		if not data["arcade_best_scores"].has(mk):
 			data["arcade_best_scores"][mk] = 0
+		if not data["arcade_medals"].has(mk):
+			data["arcade_medals"][mk] = 0
+
 	var clean_score := maxi(0, score)
 	var prev_best := maxi(0, int(data["arcade_best_scores"].get(mode_key, 0)))
+	var prev_medal := maxi(
+		clampi(int(data["arcade_medals"].get(mode_key, 0)), 0, 3),
+		compute_medal_tier_for_score(mode_key, prev_best)
+	)
 	var is_new_best := clean_score > prev_best and clean_score > 0
 	var new_best := maxi(prev_best, clean_score)
 	data["arcade_best_scores"][mode_key] = new_best
-	var coins_earned := (25 + clean_score / 90) if clean_score > 0 else 0
+
+	var new_medal := maxi(prev_medal, compute_medal_tier_for_score(mode_key, new_best))
+	data["arcade_medals"][mode_key] = new_medal
+	var medal_coins := 0
+	var medal_charms := 0
+	if new_medal > prev_medal:
+		for t_idx in range(prev_medal + 1, new_medal + 1):
+			medal_coins += int(ARCADE_MEDAL_COIN_REWARDS[clampi(t_idx - 1, 0, 2)])
+			medal_charms += 1
+
+	var coins_earned := ((25 + clean_score / 90) if clean_score > 0 else 0) + medal_coins
 	if is_new_best:
 		coins_earned += 25
 	if coins_earned > 0:
 		data["wellness_coins"] = get_wellness_coins() + coins_earned
+	if medal_charms > 0:
+		data["sanctuary_charms"] = clampi(get_sanctuary_charms() + medal_charms, 0, 99)
 	save_to_disk()
 	progress_changed.emit()
 	return {
 		"best_score": new_best,
 		"is_new_best": is_new_best,
-		"coins_earned": coins_earned
+		"coins_earned": coins_earned,
+		"medal_tier": new_medal,
+		"new_medal_tier": new_medal if new_medal > prev_medal else 0,
+		"medal_coins": medal_coins,
+		"medal_charms": medal_charms
 	}
 
 

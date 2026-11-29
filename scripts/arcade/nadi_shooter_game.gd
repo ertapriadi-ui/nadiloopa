@@ -1100,11 +1100,21 @@ func _update_aim_from_point(pt: Vector2) -> void:
 		_board_canvas.queue_redraw()
 
 
+var _seen_touch_input: bool = false
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_aiming = false
+	_aim_touch_idx = -1
+
+
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused or _flying_active:
 		return
 	var next_pos := launcher_pos + Vector2(bubble_d * 1.34, bubble_d * 0.12)
 	if event is InputEventScreenTouch:
+		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
 		if st.pressed and _aim_touch_idx == -1:
 			if st.position.distance_to(launcher_pos) <= bubble_d * 0.95 or st.position.distance_to(next_pos) <= bubble_d * 0.78:
@@ -1120,10 +1130,11 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_update_aim_from_point(st.position)
 				shoot_at_angle(aim_angle, false)
 	elif event is InputEventScreenDrag:
+		_seen_touch_input = true
 		var sd := event as InputEventScreenDrag
 		if _aiming and sd.index == _aim_touch_idx:
 			_update_aim_from_point(sd.position)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and _aim_touch_idx == -1:
 			if event.position.distance_to(launcher_pos) <= bubble_d * 0.95 or event.position.distance_to(next_pos) <= bubble_d * 0.78:
 				swap_bubbles()
@@ -1137,7 +1148,7 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_aiming = false
 				_update_aim_from_point(event.position)
 				shoot_at_angle(aim_angle, false)
-	elif event is InputEventMouseMotion and _aiming and _aim_touch_idx == -99:
+	elif not _seen_touch_input and event is InputEventMouseMotion and _aiming and _aim_touch_idx == -99:
 		_update_aim_from_point(event.position)
 
 

@@ -46,11 +46,20 @@ func cancel_drag(emit_cancel: bool = false) -> void:
 	chain_updated.emit(empty_chain)
 
 
+var _seen_touch_input: bool = false
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	cancel_drag(false)
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not input_enabled or board_renderer == null or board_state == null:
 		return
 
 	if event is InputEventScreenTouch:
+		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
 		if st.pressed and _active_touch_idx == -1:
 			_active_touch_idx = st.index
@@ -60,11 +69,12 @@ func _gui_input(event: InputEvent) -> void:
 			_end_drag()
 			accept_event()
 	elif event is InputEventScreenDrag:
+		_seen_touch_input = true
 		var sd := event as InputEventScreenDrag
 		if _is_dragging and sd.index == _active_touch_idx:
 			_update_drag(sd.position)
 			accept_event()
-	elif event is InputEventMouseButton:
+	elif not _seen_touch_input and event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed and _active_touch_idx == -1:
@@ -74,7 +84,7 @@ func _gui_input(event: InputEvent) -> void:
 			elif not mb.pressed and _active_touch_idx == -99:
 				_end_drag()
 				accept_event()
-	elif event is InputEventMouseMotion:
+	elif not _seen_touch_input and event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _is_dragging and _active_touch_idx == -99:
 			_update_drag(mm.position)

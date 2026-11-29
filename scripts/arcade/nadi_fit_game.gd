@@ -103,6 +103,7 @@ var _drag_cur_px: Vector2 = Vector2.ZERO
 var _drag_moved: bool = false
 var _hover_anchor: Vector2i = Vector2i(-1, -1)
 var _hover_valid: bool = false
+var _seen_touch_input: bool = false
 
 var _textures: Dictionary = {}
 var _font_bold: Font
@@ -898,25 +899,66 @@ func _on_pointer_up(pos: Vector2) -> void:
 		rotate_tray_piece(slot)
 
 
+func get_hover_completable_lines() -> Dictionary:
+	var full_r: Array[int] = []
+	var full_c: Array[int] = []
+	if _drag_slot < 0 or not _hover_valid:
+		return {"rows": full_r, "cols": full_c}
+	var piece: Dictionary = tray_pieces[_drag_slot]
+	if piece.is_empty():
+		return {"rows": full_r, "cols": full_c}
+	var placed_set: Dictionary = {}
+	for p_var in (piece.get("cells", []) as Array):
+		var gp: Vector2i = _hover_anchor + (p_var as Vector2i)
+		if is_in_bounds(gp):
+			placed_set[gp] = true
+	for r in range(ROWS):
+		var ok_r := true
+		for c in range(COLS):
+			var p := Vector2i(c, r)
+			if not placed_set.has(p) and str(grid[r][c].get("kind", "empty")) == "empty":
+				ok_r = false
+				break
+		if ok_r:
+			full_r.append(r)
+	for c in range(COLS):
+		var ok_c := true
+		for r in range(ROWS):
+			var p := Vector2i(c, r)
+			if not placed_set.has(p) and str(grid[r][c].get("kind", "empty")) == "empty":
+				ok_c = false
+				break
+		if ok_c:
+			full_c.append(c)
+	return {"rows": full_r, "cols": full_c}
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_cancel_drag()
+
+
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused:
 		return
 	if event is InputEventScreenTouch:
+		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
 		if st.pressed and _drag_touch_id == -1:
 			_on_pointer_down(st.position, st.index)
 		elif not st.pressed and st.index == _drag_touch_id:
 			_on_pointer_up(st.position)
 	elif event is InputEventScreenDrag:
+		_seen_touch_input = true
 		var sd := event as InputEventScreenDrag
 		if _drag_slot >= 0 and sd.index == _drag_touch_id:
 			_on_pointer_move(sd.position)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and _drag_touch_id == -1:
 			_on_pointer_down(event.position, -99)
 		elif not event.pressed and _drag_touch_id == -99:
 			_on_pointer_up(event.position)
-	elif event is InputEventMouseMotion and _drag_slot >= 0 and _drag_touch_id == -99:
+	elif not _seen_touch_input and event is InputEventMouseMotion and _drag_slot >= 0 and _drag_touch_id == -99:
 		_on_pointer_move(event.position)
 
 
@@ -1055,12 +1097,26 @@ func _draw_canvas() -> void:
 			_board_canvas.draw_arc(cc, float(cell_px) * lerpf(0.24, 0.72, sqrt(bt)), 0.0, TAU, 24, Color(tint.r, tint.g, tint.b, 0.94 * fade), 5.5 * fade + 1.5)
 			_board_canvas.draw_arc(cc, float(cell_px) * lerpf(0.12, 0.48, bt), 0.0, TAU, 20, Color(1.0, 0.98, 0.84, 0.88 * fade), 3.5 * fade + 1.0)
 
-	# 3. Hover Ghost Preview on Grid (when dragging)
+	# 3. Hover Ghost Preview & Golden Full-Line Completion Glow on Grid!
 	if _drag_slot >= 0 and _drag_moved:
 		var dpiece: Dictionary = tray_pieces[_drag_slot]
 		if not dpiece.is_empty():
 			var dcells: Array = dpiece.get("cells", [])
-			var g_col := Color(0.28, 1.0, 0.68, 0.56) if _hover_valid else Color(1.0, 0.36, 0.34, 0.45)
+			if _hover_valid:
+				var comp := get_hover_completable_lines()
+				var glow_a := 0.34 + 0.14 * sin(_anim_time * 8.0)
+				for r_full in (comp["rows"] as Array):
+					var r_idx := int(r_full)
+					var row_rect := Rect2(_cell_top_left(Vector2i(0, r_idx)), Vector2(float(COLS * cell_px), float(cell_px)))
+					_board_canvas.draw_rect(row_rect, Color(1.0, 0.88, 0.24, glow_a), true)
+					_board_canvas.draw_rect(row_rect, Color(1.0, 0.96, 0.56, 0.92), false, 4.0)
+				for c_full in (comp["cols"] as Array):
+					var c_idx := int(c_full)
+					var col_rect := Rect2(_cell_top_left(Vector2i(c_idx, 0)), Vector2(float(cell_px), float(ROWS * cell_px)))
+					_board_canvas.draw_rect(col_rect, Color(1.0, 0.88, 0.24, glow_a), true)
+					_board_canvas.draw_rect(col_rect, Color(1.0, 0.96, 0.56, 0.92), false, 4.0)
+
+			var g_col := Color(0.28, 1.0, 0.68, 0.58) if _hover_valid else Color(1.0, 0.36, 0.34, 0.45)
 			for p_var in dcells:
 				var gp: Vector2i = _hover_anchor + (p_var as Vector2i)
 				if is_in_bounds(gp):
