@@ -2796,12 +2796,15 @@ func show_screen(screen_name: String) -> void:
 
 
 func _clear_active_arcade_node() -> void:
+	AudioManager.set_fever_music_boost(false)
 	if is_instance_valid(_active_arcade_node):
 		_active_arcade_node.queue_free()
 	_active_arcade_node = null
 
 
 func _set_arcade_paused(paused: bool) -> void:
+	if paused:
+		AudioManager.set_fever_music_boost(false)
 	if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("set_paused"):
 		_active_arcade_node.call("set_paused", paused)
 
@@ -2910,9 +2913,13 @@ func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog
 		AudioManager.play_music("boss" if (wave_or_level > 0 and wave_or_level % 5 == 0) else "gameplay")
 
 
-func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: String, _stats: Dictionary) -> void:
+func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary) -> void:
+	AudioManager.set_fever_music_boost(false)
 	GameManager.play_state = GameManager.PlayState.LOSE
 	var rec := SaveManager.record_arcade_score(_active_arcade_mode, final_score)
+	var fever_bonus_coins := mini(30, maxi(0, int(stats.get("fever_triggers", 0))) * 6)
+	if fever_bonus_coins > 0:
+		SaveManager.add_wellness_coins(fever_bonus_coins)
 	if has_node("/root/SubscriptionManager"):
 		SubscriptionManager.on_stage_ended()
 
@@ -2924,7 +2931,7 @@ func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: Strin
 	_lbl_arc_over_score.text = LocalizationManager.tr_key("WIN_SCORE", {"score": final_score})
 	_lbl_arc_over_best.text = LocalizationManager.tr_key("ARCADE_BEST", {"best": int(rec.get("best_score", final_score))})
 	_lbl_arc_over_wave.text = LocalizationManager.tr_key("ARCADE_OVER_WAVE", {"wave": wave_reached})
-	var coins_won := int(rec.get("coins_earned", 0))
+	var coins_won := int(rec.get("coins_earned", 0)) + fever_bonus_coins
 	_lbl_arc_over_coins.text = LocalizationManager.tr_key("ARCADE_COINS_EARNED", {"coins": coins_won})
 	_lbl_arc_over_coins.visible = (coins_won > 0)
 	_lbl_arc_over_reason.text = LocalizationManager.tr_key(reason_key) if reason_key != "" else ""

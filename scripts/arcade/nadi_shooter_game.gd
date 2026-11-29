@@ -15,6 +15,8 @@ const SHOTS_PER_PUSH: int = 7
 const PROJECTILE_SPEED_PX: float = 1850.0
 const POP_SHATTER_DURATION: float = 0.28
 const SWAP_ORBIT_DURATION: float = 0.22
+const FEVER_DURATION_SEC: float = 8.0
+const AIM_PREVIEW_HEIGHT_RATIO: float = 0.42
 const ORGANS: Array[String] = ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
 
 const TILE_TEXTURE_PATHS := {
@@ -58,6 +60,10 @@ var shots_fired: int = 0
 var shots_until_push: int = SHOTS_PER_PUSH
 var total_popped: int = 0
 var total_avalanche: int = 0
+var pop_streak: int = 0
+var fever_gauge: float = 0.0
+var fever_timer: float = 0.0
+var fever_triggers: int = 0
 var wave_initial_bubbles: int = 32
 var is_game_over: bool = false
 var is_paused: bool = false
@@ -68,6 +74,7 @@ var bubble_d: float = 84.0
 var arena_origin: Vector2 = Vector2.ZERO
 var arena_size: Vector2 = Vector2.ZERO
 var launcher_pos: Vector2 = Vector2.ZERO
+var _fever_bar_rect: Rect2 = Rect2()
 
 # Aiming, Constant-Velocity Projectile, Orbital Swap, Shatter & Avalanche Physics
 var _aiming: bool = false
@@ -117,6 +124,14 @@ func _ready() -> void:
 		setup_game()
 
 
+func _exit_tree() -> void:
+	_set_fever_audio(false)
+
+
+func is_fever_active() -> bool:
+	return fever_timer > 0.0
+
+
 func _is_xl_text() -> bool:
 	var sm := get_node_or_null("/root/SaveManager")
 	if sm != null and sm.has_method("get_setting"):
@@ -153,6 +168,18 @@ func _play_sfx(ev: String, pitch: float = 1.0, vol_db: float = 0.0) -> void:
 	var am := get_node_or_null("/root/AudioManager")
 	if am != null and am.has_method("play_sfx"):
 		am.call("play_sfx", ev, pitch, vol_db)
+
+
+func _play_combo_scale(step: int) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("play_combo_scale_sfx"):
+		am.call("play_combo_scale_sfx", step, is_fever_active())
+
+
+func _set_fever_audio(active: bool) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("set_fever_music_boost"):
+		am.call("set_fever_music_boost", active)
 
 
 func _haptic(ms: int = 14) -> void:
@@ -275,6 +302,10 @@ func _update_swap_button_label() -> void:
 
 func set_paused(paused: bool) -> void:
 	is_paused = paused
+	if paused:
+		_set_fever_audio(false)
+	elif is_fever_active():
+		_set_fever_audio(true)
 
 
 func setup_game(seed_val: int = 0) -> void:
@@ -290,6 +321,10 @@ func setup_game(seed_val: int = 0) -> void:
 	shots_until_push = SHOTS_PER_PUSH
 	total_popped = 0
 	total_avalanche = 0
+	pop_streak = 0
+	fever_gauge = 0.0
+	fever_timer = 0.0
+	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
 	_flying_active = false
@@ -303,6 +338,7 @@ func setup_game(seed_val: int = 0) -> void:
 	_falling_bubbles.clear()
 	_jiggle_map.clear()
 	_wall_ripples.clear()
+	_set_fever_audio(false)
 
 	clear_grid()
 	_populate_wave_rows(4)
@@ -549,6 +585,52 @@ func compute_aim_trajectory(angle_rad: float, max_bounces: int = 3) -> Dictionar
 	}
 
 
+func get_aim_preview_points(angle_rad: float) -> Dictionary:
+	# Skillful short fading aim preview (~42% arena height, max 1 wall bounce, NEVER reveals landing slot!)
+	var full_traj := compute_aim_trajectory(angle_rad)
+	var raw_pts: Array = full_traj.get("points", [])
+	if raw_pts.size() < 2:
+		return {"points": raw_pts, "max_len": 100.0, "actual_len": 0.0}
+
+	# Exclude the final snap-to-hex segment and cap at 42% arena height (or 68% of impact distance)
+	var impact_count := raw_pts.size() - 1
+	var raw_impact_len := 0.0
+	for i in range(1, impact_count):
+		raw_impact_len += (raw_pts[i - 1] as Vector2).distance_to(raw_pts[i] as Vector2)
+
+	var cap_px := minf(maxf(96.0, arena_size.y * AIM_PREVIEW_HEIGHT_RATIO), maxf(72.0, raw_impact_len * 0.68))
+	var bev_list: Array = full_traj.get("bounce_events", [])
+	if bev_list.size() >= 2:
+		# Stop before a second wall bounce so multi-bank angles stay a true skill shot!
+		var second_idx := int(bev_list[1].get("pt_idx", impact_count))
+		var dist_to_second := 0.0
+		for j in range(1, mini(second_idx + 1, raw_pts.size())):
+			dist_to_second += (raw_pts[j - 1] as Vector2).distance_to(raw_pts[j] as Vector2)
+		cap_px = minf(cap_px, dist_to_second)
+
+	var out_pts: Array[Vector2] = [raw_pts[0]]
+	var accum := 0.0
+	for i in range(1, impact_count):
+		var p0: Vector2 = raw_pts[i - 1]
+		var p1: Vector2 = raw_pts[i]
+		var seg := p0.distance_to(p1)
+		if seg <= 0.001:
+			continue
+		if accum + seg >= cap_px:
+			var remain := cap_px - accum
+			out_pts.append(p0.lerp(p1, clampf(remain / seg, 0.0, 1.0)))
+			accum = cap_px
+			break
+		out_pts.append(p1)
+		accum += seg
+
+	return {
+		"points": out_pts,
+		"max_len": maxf(1.0, cap_px),
+		"actual_len": accum
+	}
+
+
 func _snap_impact_to_hex(impact_pos: Vector2, hit_occupied: Vector2i) -> Vector2i:
 	var best_cell := Vector2i(-1, -1)
 	var best_d2 := 1e18
@@ -756,10 +838,20 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 
 		total_popped += popped_count
 		total_avalanche += avalanche_count
+		pop_streak += 1
+		_play_combo_scale(pop_streak)
 
+		if not is_fever_active():
+			var gain := 0.25 + float(avalanche_count) * 0.06 + (0.08 if wall_bounces > 0 else 0.0)
+			fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
+			if fever_gauge >= 1.0 or pop_streak >= 4:
+				_ignite_fever_mode()
+
+		var fever_mult := 2.0 if is_fever_active() else 1.0
+		var streak_mult := 1.0 + float(maxi(0, pop_streak - 1)) * 0.20
 		var bounce_bonus := wall_bounces * 45
 		var raw_pts := popped_count * 65 + avalanche_count * 130 + bounce_bonus
-		score_gained = int(round(float(raw_pts) * mult_lab))
+		score_gained = int(round(float(raw_pts) * streak_mult * fever_mult * mult_lab))
 		score += score_gained
 
 		if avalanche_count > 0 or popped_count >= 5:
@@ -775,13 +867,14 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 			if avalanche_count > 0:
 				_vfx.spawn_combo_banner(_arena_center(), _loc_tr("SHOOTER_BANNER_AVALANCHE", {"count": avalanche_count}), Color(0.36, 0.98, 0.72))
 	else:
+		pop_streak = 0
 		_play_sfx("tile_refill", 1.05, -2.0)
 
 	if count_occupied() == 0:
 		wave_cleared = true
 		var cleared_w := wave
 		wave += 1
-		var wave_bonus := int(round(500.0 * mult_lab))
+		var wave_bonus := int(round(500.0 * (2.0 if is_fever_active() else 1.0) * mult_lab))
 		score += wave_bonus
 		score_gained += wave_bonus
 		shots_until_push = SHOTS_PER_PUSH
@@ -823,6 +916,22 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 	}
 
 
+func _ignite_fever_mode() -> void:
+	fever_gauge = 0.0
+	fever_timer = FEVER_DURATION_SEC
+	fever_triggers += 1
+	_set_fever_audio(true)
+	_play_sfx("fever_fanfare", 1.0, 0.0)
+	_haptic(36)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(
+			Vector2(_arena_center().x, arena_origin.y + bubble_d * 2.2),
+			_loc_tr("FEVER_BANNER_START"),
+			Color(1.0, 0.88, 0.24)
+		)
+		_vfx.spawn_screen_flash(Rect2(arena_origin, arena_size), Color(1.0, 0.90, 0.32), 0.26)
+
+
 func push_ceiling_row() -> void:
 	for r in range(ROWS - 1, 0, -1):
 		for c in range(COLS):
@@ -848,12 +957,15 @@ func _trigger_game_over(reason_key: String) -> void:
 		return
 	is_game_over = true
 	_flying_active = false
+	fever_timer = 0.0
+	_set_fever_audio(false)
 	_play_sfx("defeat")
 	_haptic(45)
 	game_over.emit(score, wave, reason_key, {
 		"total_popped": total_popped,
 		"total_avalanche": total_avalanche,
-		"shots_fired": shots_fired
+		"shots_fired": shots_fired,
+		"fever_triggers": fever_triggers
 	})
 
 
@@ -871,6 +983,12 @@ func _emit_hud() -> void:
 func advance_animations(delta: float) -> void:
 	_anim_time += delta
 	var needs_draw := not _is_reduce_motion()
+
+	if fever_timer > 0.0:
+		fever_timer = maxf(0.0, fever_timer - delta)
+		needs_draw = true
+		if fever_timer <= 0.0:
+			_set_fever_audio(false)
 
 	# Smooth cannon barrel angular damping
 	if absf(_vis_aim_angle - aim_angle) > 0.001:
@@ -1036,14 +1154,21 @@ func _recompute_geometry() -> void:
 	var avail := _board_canvas.size
 	if avail.x < 60.0 or avail.y < 60.0:
 		avail = Vector2(980.0, 1320.0)
+	var fever_strip_h := 64.0
 	var usable_w := maxf(240.0, avail.x - 28.0)
-	var usable_h := maxf(360.0, avail.y - 24.0)
+	var usable_h := maxf(360.0, avail.y - 32.0 - fever_strip_h)
 	var total_h_units := 1.0 + float(ROWS - 1) * ROW_SIN60 + 1.95
 	bubble_d = maxf(28.0, floor(minf(usable_w / (float(COLS) + 0.5), usable_h / total_h_units)))
 	arena_size = Vector2((float(COLS) + 0.5) * bubble_d, total_h_units * bubble_d)
+	var total_block_h := fever_strip_h + arena_size.y
+	var start_y := maxf(10.0, floor((avail.y - total_block_h) * 0.5))
 	arena_origin = Vector2(
 		floor((avail.x - arena_size.x) * 0.5),
-		maxf(10.0, floor((avail.y - arena_size.y) * 0.5))
+		start_y + fever_strip_h
+	)
+	_fever_bar_rect = Rect2(
+		Vector2(arena_origin.x - 8.0, start_y + 2.0),
+		Vector2(arena_size.x + 16.0, 50.0)
 	)
 	launcher_pos = Vector2(
 		arena_origin.x + arena_size.x * 0.5,
@@ -1054,6 +1179,42 @@ func _recompute_geometry() -> void:
 
 func _arena_center() -> Vector2:
 	return arena_origin + arena_size * 0.5
+
+
+func _draw_fever_strip() -> void:
+	if _fever_bar_rect.size.x <= 40.0 or _font_bold == null:
+		return
+	var fever_on := is_fever_active()
+	var bg_col := Color(0.24, 0.12, 0.02, 0.90) if fever_on else Color(0.04, 0.18, 0.22, 0.86)
+	var bd_col := Color(1.0, 0.86, 0.26, 0.98) if fever_on else Color(0.56, 0.88, 0.80, 0.72)
+	var strip_sb := _make_panel_box(bg_col, 18, bd_col, 3, 0, 0)
+	_board_canvas.draw_style_box(strip_sb, _fever_bar_rect)
+
+	var fill_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	if fill_ratio > 0.01:
+		var inner_w := (_fever_bar_rect.size.x - 8.0) * fill_ratio
+		var fill_col := Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78)
+		var fill_sb := _make_panel_box(fill_col, 14, Color.TRANSPARENT, 0, 0, 0)
+		_board_canvas.draw_style_box(fill_sb, Rect2(_fever_bar_rect.position + Vector2(4.0, 4.0), Vector2(maxf(14.0, inner_w), _fever_bar_rect.size.y - 8.0)))
+
+	var fs_strip := _fs(24)
+	var text_y := _fever_bar_rect.position.y + _fever_bar_rect.size.y * 0.5 + float(fs_strip) * 0.34
+	if fever_on:
+		var f_txt := _loc_tr("FEVER_CHIP_ACTIVE", {"sec": "%.1f" % fever_timer})
+		_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), f_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, 6, Color(0.10, 0.04, 0.01, 0.95))
+		_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), f_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, Color(1.0, 0.98, 0.76))
+	else:
+		var pct := int(round(fever_gauge * 100.0))
+		var left_txt := _loc_tr("FEVER_CHIP_GAUGE", {"pct": pct})
+		if pop_streak >= 2:
+			var right_txt := _loc_tr("SPEED_COMBO_TAG", {"combo": pop_streak})
+			_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x + 18.0, text_y), left_txt, HORIZONTAL_ALIGNMENT_LEFT, _fever_bar_rect.size.x * 0.58, fs_strip, 5, Color(0.02, 0.10, 0.12, 0.92))
+			_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x + 18.0, text_y), left_txt, HORIZONTAL_ALIGNMENT_LEFT, _fever_bar_rect.size.x * 0.58, fs_strip, Color(0.92, 1.0, 0.96))
+			_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), right_txt, HORIZONTAL_ALIGNMENT_RIGHT, _fever_bar_rect.size.x - 18.0, fs_strip, 6, Color(0.08, 0.04, 0.01, 0.95))
+			_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), right_txt, HORIZONTAL_ALIGNMENT_RIGHT, _fever_bar_rect.size.x - 18.0, fs_strip, Color(1.0, 0.90, 0.32))
+		else:
+			_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), left_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, 5, Color(0.02, 0.10, 0.12, 0.92))
+			_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), left_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, Color(0.92, 1.0, 0.96))
 
 
 func _draw_pop_shockwave(center: Vector2, organ: String, progress: float) -> void:
@@ -1074,21 +1235,24 @@ func _draw_pop_shockwave(center: Vector2, organ: String, progress: float) -> voi
 func _draw_arena() -> void:
 	if arena_size.x <= 0.0:
 		_recompute_geometry()
+
+	_draw_fever_strip()
+
 	var tray_rect := Rect2(arena_origin - Vector2(12, 12), arena_size + Vector2(24, 24))
-	var tray_sb := _make_panel_box(Color(0.05, 0.20, 0.26, 0.78), 28, Color(0.98, 0.86, 0.48, 0.95), 4, 0, 0)
+	if is_fever_active():
+		var pulse_a := 0.38 + 0.22 * sin(_anim_time * 7.5)
+		var aura_sb := _make_panel_box(Color(1.0, 0.82, 0.20, 0.14), 34, Color(1.0, 0.90, 0.30, pulse_a), 7, 0, 0)
+		_board_canvas.draw_style_box(aura_sb, tray_rect.grow(6.0))
+
+	var border_col := Color(1.0, 0.92, 0.34, 0.98) if is_fever_active() else Color(0.98, 0.86, 0.48, 0.95)
+	var tray_sb := _make_panel_box(Color(0.05, 0.20, 0.26, 0.78), 28, border_col, 4, 0, 0)
 	tray_sb.border_width_bottom = 10
 	tray_sb.shadow_size = 18
 	tray_sb.shadow_color = Color(0.01, 0.06, 0.08, 0.40)
 	tray_sb.shadow_offset = Vector2(0, 7)
 	_board_canvas.draw_style_box(tray_sb, tray_rect)
 
-	# Subtle 3D frosted hex slot guides on rows 0..ROWS-2
-	for r in range(ROWS - 1):
-		for c in range(COLS):
-			var cc := cell_center(Vector2i(c, r))
-			_board_canvas.draw_circle(cc, bubble_d * 0.43, Color(0.84, 0.98, 0.96, 0.065))
-			_board_canvas.draw_arc(cc, bubble_d * 0.43, PI * 1.1, PI * 1.9, 12, Color(1.0, 1.0, 1.0, 0.08), 1.5)
-
+	# Clean open arena (no empty slot grid circles & no landing prediction ring!)
 	# Danger line at top of Row ROWS - 1
 	var danger_y := cell_center(Vector2i(0, ROWS - 1)).y - bubble_d * 0.48
 	var seg_w := 24.0
@@ -1098,15 +1262,16 @@ func _draw_arena() -> void:
 		_board_canvas.draw_line(Vector2(gx, danger_y), Vector2(end_x, danger_y), Color(1.0, 0.38, 0.34, 0.86), 4.5)
 		gx += seg_w * 1.75
 
-	# Marching Dotted Aim Line + Wall Bounce Preview + Target Landing Ring
+	# Short Fading Marching Dotted Aim Line (~42% height, tapers smoothly to 0 alpha, no landing slot!)
 	if not is_game_over and not _flying_active:
-		if _cached_traj.is_empty():
-			_cached_traj = compute_aim_trajectory(aim_angle)
-		var pts: Array = _cached_traj.get("points", [])
+		var preview := get_aim_preview_points(aim_angle)
+		var pts: Array = preview.get("points", [])
+		var max_len := maxf(1.0, float(preview.get("max_len", 160.0)))
 		var aim_col: Color = ORGAN_AIM_COLORS.get(current_organ, Color(1.0, 0.94, 0.52, 0.95))
-		var dot_spacing := maxf(18.0, bubble_d * 0.30)
+		var dot_spacing := maxf(18.0, bubble_d * 0.28)
 		var march_phase := 0.0 if _is_reduce_motion() else fmod(_anim_time * 78.0, dot_spacing)
 		var dist_acc := march_phase
+		var total_walked := 0.0
 		for i in range(1, pts.size()):
 			var p0: Vector2 = pts[i - 1]
 			var p1: Vector2 = pts[i]
@@ -1117,18 +1282,16 @@ func _draw_arena() -> void:
 			var dir_n := seg / slen
 			var d := dot_spacing - dist_acc
 			while d <= slen:
-				var dp := p0 + dir_n * d
-				_board_canvas.draw_circle(dp, 6.5, Color(0.02, 0.10, 0.12, 0.72))
-				_board_canvas.draw_circle(dp, 4.6, aim_col)
+				var cum_d := total_walked + d
+				var fade := pow(clampf(1.0 - cum_d / max_len, 0.0, 1.0), 1.35)
+				if fade > 0.05:
+					var dp := p0 + dir_n * d
+					var r_core := lerpf(2.2, 5.2, fade)
+					_board_canvas.draw_circle(dp, r_core + 1.8, Color(0.02, 0.10, 0.12, 0.74 * fade))
+					_board_canvas.draw_circle(dp, r_core, Color(aim_col.r, aim_col.g, aim_col.b, aim_col.a * fade))
 				d += dot_spacing
 			dist_acc = slen - (d - dot_spacing)
-
-		var landing: Vector2i = _cached_traj.get("landing_cell", Vector2i(-1, -1))
-		if is_in_bounds(landing):
-			var lc := cell_center(landing)
-			var pulse_r := bubble_d * (0.44 + 0.03 * sin(_anim_time * 6.0))
-			_board_canvas.draw_circle(lc, pulse_r, Color(aim_col.r, aim_col.g, aim_col.b, 0.16))
-			_board_canvas.draw_arc(lc, pulse_r, 0.0, TAU, 28, aim_col, 4.0)
+			total_walked += slen
 
 	# Settled hex bubbles (with neighbor impact jiggle & smooth ceiling push)
 	for r in range(ROWS):

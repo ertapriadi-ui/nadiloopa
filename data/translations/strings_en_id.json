@@ -2,7 +2,7 @@
   "en": {
     "APP_TITLE": "NADILOOPA",
     "APP_SUBTITLE": "Pulse Puzzle Sanctuary",
-    "APP_WORKING_TAG": "v3.2.0 • 4 Game Modes • 100 Stages",
+    "APP_WORKING_TAG": "v3.3.0 • 4 Game Modes • 100 Stages",
     "DIFF_TITLE": "Difficulty & Grid Size",
     "DIFF_EASY": "EASY\n5×7",
     "DIFF_MEDIUM": "MEDIUM\n6×9",
@@ -323,7 +323,7 @@
     "BLOCK_BANNER_LEVEL": "SPEED LV.{level}!",
     "BLOCK_REASON_TOPOUT": "Organ stack reached the top ceiling!",
     "SWAP_SUB_STATUS": "Wave {wave} • Moves {moves} • Goal {target}",
-    "SWAP_TIP": "Swipe adjacent organs • 4 = Line Blast • 5 = Rainbow!",
+    "SWAP_TIP": "Keep swiping during combos! • 4 = Line • 5 = Rainbow!",
     "SWAP_BTN_HINT": "💡 Hint",
     "SWAP_BTN_SHUFFLE": "🔀 Shuffle",
     "SWAP_BANNER_LINE": "LINE BLAST!",
@@ -332,16 +332,20 @@
     "SWAP_BANNER_CASCADE": "HARMONY ×{combo}!",
     "SWAP_REASON_MOVES": "No swap moves remaining!",
     "SHOOTER_SUB_STATUS": "Wave {wave} • Left {left} • Push {push}",
-    "SHOOTER_TIP": "Drag to aim & wall-bounce • Pop 3+ & drop avalanches!",
+    "SHOOTER_TIP": "Aim by angle & bank off walls • Pop 3+ & drop avalanches!",
     "SHOOTER_BTN_SWAP": "🔄 Swap ({next})",
     "SHOOTER_BANNER_AVALANCHE": "AVALANCHE! +{count} DROP!",
     "SHOOTER_BANNER_WAVE": "WAVE {wave} CLEARED!",
-    "SHOOTER_REASON_DANGER": "Bubbles crossed the lower danger line!"
+    "SHOOTER_REASON_DANGER": "Bubbles crossed the lower danger line!",
+    "FEVER_BANNER_START": "🔥 HARMONY FEVER! ×2 SCORE!",
+    "FEVER_CHIP_ACTIVE": "🔥 HARMONY FEVER {sec}s • SCORE ×2!",
+    "FEVER_CHIP_GAUGE": "✨ Harmony Zone {pct}%",
+    "SPEED_COMBO_TAG": "⚡ COMBO ×{combo}"
   },
   "id": {
     "APP_TITLE": "NADILOOPA",
     "APP_SUBTITLE": "Suaka Teka-Teki Denyut",
-    "APP_WORKING_TAG": "v3.2.0 • 4 Mode Game • 100 Tahap",
+    "APP_WORKING_TAG": "v3.3.0 • 4 Mode Game • 100 Tahap",
     "DIFF_TITLE": "Tingkat & Luas Kotak",
     "DIFF_EASY": "MUDAH\n5×7",
     "DIFF_MEDIUM": "SEDANG\n6×9",
@@ -662,7 +666,7 @@
     "BLOCK_BANNER_LEVEL": "KECEPATAN LV.{level}!",
     "BLOCK_REASON_TOPOUT": "Tumpukan organ menyentuh batas atas!",
     "SWAP_SUB_STATUS": "Gel.{wave} • Langkah {moves} • Target {target}",
-    "SWAP_TIP": "Geser organ berdekatan • 4 = Ledak Garis • 5 = Pelangi!",
+    "SWAP_TIP": "Terus geser saat kombo jalan! • 4 = Garis • 5 = Pelangi!",
     "SWAP_BTN_HINT": "💡 Petunjuk",
     "SWAP_BTN_SHUFFLE": "🔀 Acak",
     "SWAP_BANNER_LINE": "LEDAKAN GARIS!",
@@ -671,10 +675,14 @@
     "SWAP_BANNER_CASCADE": "HARMONI ×{combo}!",
     "SWAP_REASON_MOVES": "Langkah geser telah habis!",
     "SHOOTER_SUB_STATUS": "Gel.{wave} • Sisa {left} • Turun {push}",
-    "SHOOTER_TIP": "Seret bidik & pantul dinding • Letuskan 3+ & longsoran!",
+    "SHOOTER_TIP": "Bidik sudut & pantul dinding • Letuskan 3+ & longsoran!",
     "SHOOTER_BTN_SWAP": "🔄 Tukar ({next})",
     "SHOOTER_BANNER_AVALANCHE": "LONGSORAN! +{count} JATUH!",
     "SHOOTER_BANNER_WAVE": "GELOMBANG {wave} BERSIH!",
-    "SHOOTER_REASON_DANGER": "Gelembung melewati garis bahaya bawah!"
+    "SHOOTER_REASON_DANGER": "Gelembung melewati garis bahaya bawah!",
+    "FEVER_BANNER_START": "🔥 ZONA HARMONI! SKOR ×2!",
+    "FEVER_CHIP_ACTIVE": "🔥 ZONA HARMONI {sec}d • SKOR ×2!",
+    "FEVER_CHIP_GAUGE": "✨ Zona Harmoni {pct}%",
+    "SPEED_COMBO_TAG": "⚡ KOMBO ×{combo}"
   }
 }

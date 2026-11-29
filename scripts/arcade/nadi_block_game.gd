@@ -60,6 +60,7 @@ const HARD_DROP_DURATION: float = 0.14
 const SHATTER_DURATION: float = 0.28
 const FALL_DURATION: float = 0.24
 const CYCLE_DURATION: float = 0.16
+const FEVER_DURATION_SEC: float = 8.0
 
 var grid: Array = []
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -70,6 +71,10 @@ var organs_cleared: int = 0
 var toxins_cleared: int = 0
 var max_cascade: int = 0
 var pieces_locked: int = 0
+var match_streak: int = 0
+var fever_gauge: float = 0.0
+var fever_timer: float = 0.0
+var fever_triggers: int = 0
 var active_piece: bool = false
 var is_game_over: bool = false
 var is_paused: bool = false
@@ -98,6 +103,7 @@ var cell_px: int = 76
 var board_origin: Vector2 = Vector2.ZERO
 var board_pixel_size: Vector2 = Vector2.ZERO
 var _next_box_rect: Rect2 = Rect2()
+var _fever_bar_rect: Rect2 = Rect2()
 var _sb_cell_even: StyleBoxFlat
 var _sb_cell_odd: StyleBoxFlat
 
@@ -137,6 +143,14 @@ func _ready() -> void:
 		setup_game()
 
 
+func _exit_tree() -> void:
+	_set_fever_audio(false)
+
+
+func is_fever_active() -> bool:
+	return fever_timer > 0.0
+
+
 func _is_xl_text() -> bool:
 	var sm := get_node_or_null("/root/SaveManager")
 	if sm != null and sm.has_method("get_setting"):
@@ -167,6 +181,18 @@ func _loc_tr(key: String, params: Dictionary = {}) -> String:
 	for k in params.keys():
 		fallback = fallback.replace("{%s}" % str(k), str(params[k]))
 	return fallback
+
+
+func _play_combo_scale(step: int) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("play_combo_scale_sfx"):
+		am.call("play_combo_scale_sfx", step, is_fever_active())
+
+
+func _set_fever_audio(active: bool) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("set_fever_music_boost"):
+		am.call("set_fever_music_boost", active)
 
 
 func _play_sfx(ev: String, pitch: float = 1.0, vol_db: float = 0.0) -> void:
@@ -352,6 +378,10 @@ func refresh_localized_texts() -> void:
 
 func set_paused(paused: bool) -> void:
 	is_paused = paused
+	if paused:
+		_set_fever_audio(false)
+	elif is_fever_active():
+		_set_fever_audio(true)
 
 
 func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
@@ -366,6 +396,10 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	toxins_cleared = 0
 	max_cascade = 0
 	pieces_locked = 0
+	match_streak = 0
+	fever_gauge = 0.0
+	fever_timer = 0.0
+	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
 	_fall_accum = 0.0
@@ -373,6 +407,7 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	_land_squash_t = 0.0
 	_anim_queue.clear()
 	_recording_anim = false
+	_set_fever_audio(false)
 
 	clear_grid()
 	if spawn_initial_toxins:
@@ -743,13 +778,22 @@ func resolve_board_cascades() -> Dictionary:
 		if matched.is_empty():
 			break
 		cascades += 1
+		match_streak += 1
 		max_cascade = maxi(max_cascade, cascades)
 		var purified := find_adjacent_toxins(matched)
 
+		_play_combo_scale(maxi(cascades, match_streak))
+		if not is_fever_active():
+			var gain := 0.25 + float(maxi(0, cascades - 1)) * 0.14 + float(purified.size()) * 0.12
+			fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
+			if fever_gauge >= 1.0 or cascades >= 3 or match_streak >= 4:
+				_ignite_fever_mode()
+
+		var fever_mult := 2.0 if is_fever_active() else 1.0
 		var step_mult := 1.0 + float(cascades - 1) * 0.55
 		var base_pts := matched.size() * 55 + maxi(0, matched.size() - 3) * 35
 		var tox_pts := purified.size() * 180
-		var step_score := int(round(float(base_pts + tox_pts) * step_mult * mult_lab))
+		var step_score := int(round(float(base_pts + tox_pts) * step_mult * fever_mult * mult_lab))
 		score += step_score
 		score_gained += step_score
 		total_organs += matched.size()
@@ -810,7 +854,9 @@ func resolve_board_cascades() -> Dictionary:
 
 		apply_gravity()
 
-	if total_organs > 0 and not _recording_anim:
+	if cascades == 0:
+		match_streak = 0
+	elif total_organs > 0 and not _recording_anim:
 		_haptic(26 if cascades >= 2 else 15)
 
 	return {
@@ -819,6 +865,22 @@ func resolve_board_cascades() -> Dictionary:
 		"toxins_cleared": total_toxins,
 		"score_gained": score_gained
 	}
+
+
+func _ignite_fever_mode() -> void:
+	fever_gauge = 0.0
+	fever_timer = FEVER_DURATION_SEC
+	fever_triggers += 1
+	_set_fever_audio(true)
+	_play_sfx("fever_fanfare", 1.0, 0.0)
+	_haptic(36)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(
+			Vector2(_board_center().x, board_origin.y + float(cell_px) * 2.0),
+			_loc_tr("FEVER_BANNER_START"),
+			Color(1.0, 0.88, 0.24)
+		)
+		_vfx.spawn_screen_flash(Rect2(board_origin, board_pixel_size), Color(1.0, 0.90, 0.32), 0.26)
 
 
 func _fire_block_shatter_effects(step: Dictionary) -> void:
@@ -879,6 +941,10 @@ func _get_fall_interval() -> float:
 
 func advance_animations(delta: float) -> void:
 	_anim_time += delta
+	if fever_timer > 0.0:
+		fever_timer = maxf(0.0, fever_timer - delta)
+		if fever_timer <= 0.0:
+			_set_fever_audio(false)
 	if _cycle_anim_t > 0.0:
 		_cycle_anim_t = maxf(0.0, _cycle_anim_t - delta)
 	if _land_squash_t > 0.0:
@@ -935,12 +1001,15 @@ func _trigger_game_over(reason_key: String) -> void:
 		return
 	is_game_over = true
 	active_piece = false
+	fever_timer = 0.0
+	_set_fever_audio(false)
 	_play_sfx("defeat")
 	_haptic(45)
 	game_over.emit(score, speed_level, reason_key, {
 		"organs_cleared": organs_cleared,
 		"toxins_cleared": toxins_cleared,
-		"max_cascade": max_cascade
+		"max_cascade": max_cascade,
+		"fever_triggers": fever_triggers
 	})
 
 
@@ -1040,15 +1109,22 @@ func _recompute_geometry() -> void:
 	var avail := _board_canvas.size
 	if avail.x < 60.0 or avail.y < 60.0:
 		avail = Vector2(980.0, 1240.0)
+	var fever_strip_h := 60.0
 	var next_panel_w := 158.0
 	var side_panel_reserve := next_panel_w + 18.0
 	var usable_w := maxf(180.0, avail.x - side_panel_reserve - 24.0)
-	var usable_h := maxf(320.0, avail.y - 24.0)
+	var usable_h := maxf(320.0, avail.y - 28.0 - fever_strip_h)
 	cell_px = maxi(28, int(floor(minf(usable_w / float(COLS), usable_h / float(ROWS)))))
 	board_pixel_size = Vector2(float(cell_px * COLS), float(cell_px * ROWS))
 	var total_w := board_pixel_size.x + 16.0 + next_panel_w
+	var total_block_h := fever_strip_h + board_pixel_size.y
 	var start_x := maxf(10.0, floor((avail.x - total_w) * 0.5))
-	board_origin = Vector2(start_x, maxf(10.0, floor((avail.y - board_pixel_size.y) * 0.5)))
+	var start_y := maxf(10.0, floor((avail.y - total_block_h) * 0.5))
+	board_origin = Vector2(start_x, start_y + fever_strip_h)
+	_fever_bar_rect = Rect2(
+		Vector2(start_x - 6.0, start_y + 2.0),
+		Vector2(total_w + 12.0, 46.0)
+	)
 	var next_h := float(cell_px * 3) + 84.0
 	_next_box_rect = Rect2(
 		Vector2(board_origin.x + board_pixel_size.x + 16.0, board_origin.y),
@@ -1066,6 +1142,35 @@ func _cell_center(pos: Vector2i) -> Vector2:
 
 func _board_center() -> Vector2:
 	return board_origin + board_pixel_size * 0.5
+
+
+func _draw_fever_strip() -> void:
+	if _fever_bar_rect.size.x <= 40.0 or _font_bold == null:
+		return
+	var fever_on := is_fever_active()
+	var bg_col := Color(0.24, 0.12, 0.02, 0.90) if fever_on else Color(0.04, 0.18, 0.22, 0.86)
+	var bd_col := Color(1.0, 0.86, 0.26, 0.98) if fever_on else Color(0.56, 0.88, 0.80, 0.72)
+	var strip_sb := _make_panel_box(bg_col, 18, bd_col, 3, 0, 0)
+	_board_canvas.draw_style_box(strip_sb, _fever_bar_rect)
+
+	var fill_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	if fill_ratio > 0.01:
+		var inner_w := (_fever_bar_rect.size.x - 8.0) * fill_ratio
+		var fill_col := Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78)
+		var fill_sb := _make_panel_box(fill_col, 14, Color.TRANSPARENT, 0, 0, 0)
+		_board_canvas.draw_style_box(fill_sb, Rect2(_fever_bar_rect.position + Vector2(4.0, 4.0), Vector2(maxf(14.0, inner_w), _fever_bar_rect.size.y - 8.0)))
+
+	var fs_strip := _fs(24)
+	var text_y := _fever_bar_rect.position.y + _fever_bar_rect.size.y * 0.5 + float(fs_strip) * 0.34
+	if fever_on:
+		var f_txt := _loc_tr("FEVER_CHIP_ACTIVE", {"sec": "%.1f" % fever_timer})
+		_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), f_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, 6, Color(0.10, 0.04, 0.01, 0.95))
+		_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), f_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, Color(1.0, 0.98, 0.76))
+	else:
+		var pct := int(round(fever_gauge * 100.0))
+		var left_txt := _loc_tr("FEVER_CHIP_GAUGE", {"pct": pct})
+		_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), left_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, 5, Color(0.02, 0.10, 0.12, 0.92))
+		_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), left_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, Color(0.92, 1.0, 0.96))
 
 
 func _draw_shatter_shockwave(center: Vector2, tint: Color, p: float) -> void:
@@ -1109,8 +1214,16 @@ func _draw_board_canvas() -> void:
 	if board_pixel_size.x <= 0.0:
 		_recompute_geometry()
 
+	_draw_fever_strip()
+
 	var tray_rect := Rect2(board_origin - Vector2(12, 12), board_pixel_size + Vector2(24, 24))
-	var tray_sb := _make_panel_box(Color(0.05, 0.22, 0.25, 0.78), 28, Color(0.98, 0.86, 0.48, 0.95), 4, 0, 0)
+	if is_fever_active():
+		var pulse_a := 0.38 + 0.22 * sin(_anim_time * 7.5)
+		var aura_sb := _make_panel_box(Color(1.0, 0.82, 0.20, 0.14), 34, Color(1.0, 0.90, 0.30, pulse_a), 7, 0, 0)
+		_board_canvas.draw_style_box(aura_sb, tray_rect.grow(6.0))
+
+	var border_col := Color(1.0, 0.92, 0.34, 0.98) if is_fever_active() else Color(0.98, 0.86, 0.48, 0.95)
+	var tray_sb := _make_panel_box(Color(0.05, 0.22, 0.25, 0.78), 28, border_col, 4, 0, 0)
 	tray_sb.border_width_bottom = 10
 	tray_sb.shadow_size = 18
 	tray_sb.shadow_color = Color(0.01, 0.06, 0.08, 0.40)

@@ -32,6 +32,8 @@ const SFX_PATHS := {
 	"star_pop": "res://assets/audio/sfx/sfx_star_pop.wav"
 }
 
+const MAJOR_SCALE_SEMITONES := [0, 2, 4, 5, 7, 9, 11, 12, 14, 16]
+
 var _music_player: AudioStreamPlayer
 var _sfx_pool: Array[AudioStreamPlayer] = []
 var _ui_player: AudioStreamPlayer
@@ -40,6 +42,8 @@ var _sfx_streams: Dictionary = {}
 var _current_track: String = ""
 var _sfx_cursor: int = 0
 var _paused_by_focus: bool = false
+var _fever_music_boost: bool = false
+var _last_combo_scale_step: int = 0
 
 
 func _ready() -> void:
@@ -104,6 +108,58 @@ func _register_procedural_event_sfx() -> void:
 	_sfx_streams["event_alarm"] = _synth_event_wav("alarm", 0.52)
 	_sfx_streams["event_fire"] = _synth_event_wav("fire", 0.62)
 	_sfx_streams["event_dizzy"] = _synth_event_wav("dizzy", 0.58)
+	_sfx_streams["harmony_note"] = _synth_harmony_note_wav(0.28)
+	_sfx_streams["fever_fanfare"] = _synth_fever_fanfare_wav(0.54)
+
+
+func _synth_harmony_note_wav(duration_sec: float) -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(float(rate) * duration_sec)
+	var pcm := PackedByteArray()
+	pcm.resize(count * 2)
+	var base_hz := 523.25 # C5 warm celesta/marimba root
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var attack := minf(1.0, t / 0.008)
+		var decay := exp(-t * 9.5) * maxf(0.0, 1.0 - t / duration_sec)
+		var fund := sin(TAU * base_hz * t) * 0.64
+		var oct := sin(TAU * base_hz * 2.0 * t) * 0.24 * exp(-t * 14.0)
+		var fifth := sin(TAU * base_hz * 3.0 * t) * 0.10 * exp(-t * 20.0)
+		var sample := (fund + oct + fifth) * attack * decay * 0.88
+		var s16 := clampi(int(round(sample * 32767.0)), -32767, 32767)
+		pcm[i * 2] = s16 & 0xFF
+		pcm[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = pcm
+	return wav
+
+
+func _synth_fever_fanfare_wav(duration_sec: float) -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(float(rate) * duration_sec)
+	var pcm := PackedByteArray()
+	pcm.resize(count * 2)
+	var notes := [523.25, 659.25, 783.99, 1046.50] # C5 - E5 - G5 - C6
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var step_idx := clampi(int(floor((t / duration_sec) * 4.0)), 0, 3)
+		var step_dur := duration_sec / 4.0
+		var local_t := t - float(step_idx) * step_dur
+		var hz: float = notes[step_idx]
+		var env := minf(1.0, local_t / 0.006) * exp(-local_t * 6.5) * maxf(0.0, 1.0 - t / (duration_sec + 0.08))
+		var sample := (sin(TAU * hz * t) * 0.62 + sin(TAU * hz * 2.0 * t) * 0.24 + sin(TAU * hz * 0.5 * t) * 0.14) * env * 0.86
+		var s16 := clampi(int(round(sample * 32767.0)), -32767, 32767)
+		pcm[i * 2] = s16 & 0xFF
+		pcm[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = pcm
+	return wav
 
 
 func _synth_event_wav(kind: String, duration_sec: float) -> AudioStreamWAV:
@@ -195,6 +251,8 @@ func set_sfx_muted(muted: bool, persist: bool = true) -> void:
 
 
 func play_music(track_key: String) -> void:
+	if track_key == "menu" or track_key == "victory":
+		set_fever_music_boost(false)
 	if DisplayServer.get_name() == "headless":
 		_current_track = track_key
 		return
@@ -204,14 +262,41 @@ func play_music(track_key: String) -> void:
 		return
 	_current_track = track_key
 	_music_player.stream = _music_streams[track_key]
+	_music_player.pitch_scale = 1.06 if _fever_music_boost else 1.0
 	_music_player.stream_paused = false
 	_music_player.play()
 
 
 func stop_music() -> void:
+	set_fever_music_boost(false)
 	_current_track = ""
 	if is_instance_valid(_music_player):
 		_music_player.stop()
+
+
+func set_fever_music_boost(active: bool) -> void:
+	_fever_music_boost = active
+	if is_instance_valid(_music_player):
+		_music_player.pitch_scale = 1.06 if active else 1.0
+
+
+func is_fever_music_boost_active() -> bool:
+	return _fever_music_boost
+
+
+func play_combo_scale_sfx(combo_step: int, is_fever: bool = false) -> float:
+	# Do-Re-Mi-Fa-Sol-La-Si-Do'-Re'-Mi' ascending harmonic scale
+	var clamped_step := maxi(1, combo_step)
+	_last_combo_scale_step = clamped_step
+	var idx := clampi(clamped_step - 1, 0, MAJOR_SCALE_SEMITONES.size() - 1)
+	var semi := float(MAJOR_SCALE_SEMITONES[idx]) + (2.0 if is_fever else 0.0)
+	var pitch := pow(2.0, semi / 12.0)
+	play_sfx("harmony_note", pitch, -1.0 if is_fever else -2.2)
+	return pitch
+
+
+func get_last_combo_scale_step() -> int:
+	return _last_combo_scale_step
 
 
 func _on_music_finished() -> void:
