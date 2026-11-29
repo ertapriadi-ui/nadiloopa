@@ -44,6 +44,8 @@ var _sfx_cursor: int = 0
 var _paused_by_focus: bool = false
 var _fever_music_boost: bool = false
 var _last_combo_scale_step: int = 0
+var _last_played_sfx: String = ""
+var _sfx_history: Array[String] = []
 
 
 func _ready() -> void:
@@ -110,6 +112,97 @@ func _register_procedural_event_sfx() -> void:
 	_sfx_streams["event_dizzy"] = _synth_event_wav("dizzy", 0.58)
 	_sfx_streams["harmony_note"] = _synth_harmony_note_wav(0.28)
 	_sfx_streams["fever_fanfare"] = _synth_fever_fanfare_wav(0.54)
+	_sfx_streams["intro_heartbeat"] = _synth_intro_cinematic_wav("heartbeat", 1.24)
+	_sfx_streams["intro_villain_storm"] = _synth_intro_cinematic_wav("villain_storm", 1.34)
+	_sfx_streams["intro_nadi_blast"] = _synth_intro_cinematic_wav("nadi_blast", 1.44)
+	_sfx_streams["intro_logo_fanfare"] = _synth_intro_cinematic_wav("logo_fanfare", 1.52)
+
+
+func _synth_intro_cinematic_wav(kind: String, duration_sec: float) -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(float(rate) * duration_sec)
+	var pcm := PackedByteArray()
+	pcm.resize(count * 2)
+	var noise_state: int = 1357924681
+	var cascade_notes: Array[float] = [523.25, 659.25, 783.99, 987.77, 1046.50, 1318.51]
+	for i in range(count):
+		var t := float(i) / float(rate)
+		noise_state = (noise_state * 1664525 + 1013904223) & 0x7FFFFFFF
+		var white := (float(noise_state % 2000) / 1000.0) - 1.0
+		var sample := 0.0
+		if kind == "heartbeat":
+			# Two warm double-thump Lub-Dub beats + crystalline celesta harmonic aura
+			for beat_t0 in [0.04, 0.64]:
+				var dt1 := t - float(beat_t0)
+				if dt1 >= 0.0 and dt1 < 0.24:
+					var f1 := 76.0 - 26.0 * (dt1 / 0.24)
+					sample += sin(TAU * f1 * dt1) * minf(1.0, dt1 / 0.008) * exp(-dt1 * 15.0) * 0.78
+				var dt2 := t - (float(beat_t0) + 0.19)
+				if dt2 >= 0.0 and dt2 < 0.26:
+					var f2 := 62.0 - 20.0 * (dt2 / 0.26)
+					sample += sin(TAU * f2 * dt2) * minf(1.0, dt2 / 0.008) * exp(-dt2 * 13.5) * 0.90
+			var shimmer_env := minf(1.0, t / 0.12) * maxf(0.0, 1.0 - t / duration_sec)
+			var chime := (sin(TAU * 523.25 * t) * 0.18 + sin(TAU * 783.99 * t) * 0.14 + sin(TAU * 1318.51 * t) * 0.09 * (0.5 + 0.5 * sin(TAU * 5.0 * t)))
+			sample += chime * shimmer_env
+		elif kind == "villain_storm":
+			# Sharp thunderbolt crack + menacing minor/tritone brass growl + greasy sizzle
+			var crack_env := exp(-t * 14.0) if t < 0.35 else 0.0
+			var rumble_f := 68.0 + 18.0 * sin(TAU * 4.5 * t)
+			var brass_env := minf(1.0, maxf(0.0, (t - 0.08) / 0.06)) * maxf(0.0, 1.0 - t / duration_sec)
+			var tritone := (
+				sin(TAU * 146.83 * t) * 0.36
+				+ sin(TAU * 207.65 * t) * 0.30
+				+ sin(TAU * 293.66 * t + 0.6 * sin(TAU * 146.83 * t)) * 0.22
+			)
+			var sizzle := white * (0.52 * crack_env + 0.12 * brass_env)
+			sample = sizzle + sin(TAU * rumble_f * t) * 0.34 * brass_env + tritone * brass_env * 0.75
+		elif kind == "nadi_blast":
+			# 0..0.40s rising emerald energy charge -> 0.40s detox shockwave boom + sparkling arpeggio!
+			if t < 0.40:
+				var p := t / 0.40
+				var sweep_hz := 240.0 + 820.0 * p * p
+				var chg_env := minf(1.0, t / 0.03) * (0.45 + 0.55 * p)
+				sample = (sin(TAU * sweep_hz * t) * 0.55 + sin(TAU * sweep_hz * 1.5 * t) * 0.25) * chg_env
+			else:
+				var bt := t - 0.40
+				var boom := (sin(TAU * (96.0 * exp(-bt * 4.0) + 42.0) * bt) * 0.62 + white * 0.32 * exp(-bt * 18.0)) * exp(-bt * 6.5)
+				var n_idx := clampi(int(floorf((bt / (duration_sec - 0.40)) * float(cascade_notes.size()))), 0, cascade_notes.size() - 1)
+				var slot_len := (duration_sec - 0.40) / float(cascade_notes.size())
+				var lt := bt - float(n_idx) * slot_len
+				var nhz: float = cascade_notes[n_idx]
+				var arp_env := minf(1.0, maxf(0.0, lt / 0.006)) * exp(-lt * 8.0) * maxf(0.0, 1.0 - t / duration_sec)
+				var arp := (sin(TAU * nhz * bt) * 0.52 + sin(TAU * nhz * 2.0 * bt) * 0.20) * arp_env
+				sample = boom + arp
+		else:
+			# Triumphant NADILOOPA logo fanfare: C major royal brass + marimba + final heartbeat pulse
+			var f_notes: Array[float] = [523.25, 659.25, 783.99, 1046.50]
+			if t < 0.48:
+				var fi := clampi(int(floorf((t / 0.48) * 3.0)), 0, 2)
+				var flt := t - float(fi) * 0.16
+				var fhz: float = f_notes[fi]
+				var fenv := minf(1.0, flt / 0.008) * exp(-flt * 6.0)
+				sample = (sin(TAU * fhz * t) * 0.56 + sin(TAU * fhz * 2.0 * t) * 0.24 + sin(TAU * fhz * 0.5 * t) * 0.18) * fenv
+			else:
+				var ct := t - 0.48
+				var cenv := minf(1.0, ct / 0.015) * exp(-ct * 2.1) * maxf(0.0, 1.0 - t / duration_sec)
+				var chord := (
+					sin(TAU * 261.63 * t) * 0.24
+					+ sin(TAU * 523.25 * t) * 0.30
+					+ sin(TAU * 659.25 * t) * 0.24
+					+ sin(TAU * 783.99 * t) * 0.22
+					+ sin(TAU * 1046.50 * t) * 0.26
+				)
+				var pulse_thump := sin(TAU * 58.0 * ct) * exp(-ct * 11.0) * 0.42
+				sample = chord * cenv + pulse_thump
+		var s16 := clampi(int(round(clampf(sample * 0.88, -1.0, 1.0) * 32767.0)), -32767, 32767)
+		pcm[i * 2] = s16 & 0xFF
+		pcm[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = pcm
+	return wav
 
 
 func _synth_harmony_note_wav(duration_sec: float) -> AudioStreamWAV:
@@ -308,6 +401,10 @@ func _on_music_finished() -> void:
 func play_sfx(event_name: String, pitch_scale: float = 1.0, volume_db: float = 0.0) -> void:
 	if not _sfx_streams.has(event_name):
 		return
+	_last_played_sfx = event_name
+	_sfx_history.append(event_name)
+	if _sfx_history.size() > 64:
+		_sfx_history.remove_at(0)
 	if DisplayServer.get_name() == "headless":
 		return
 	var stream: AudioStream = _sfx_streams[event_name]
@@ -323,6 +420,29 @@ func play_sfx(event_name: String, pitch_scale: float = 1.0, volume_db: float = 0
 	player.pitch_scale = clampf(pitch_scale, 0.72, 2.25)
 	player.volume_db = volume_db
 	player.play()
+
+
+func stop_all_sfx() -> void:
+	for p in _sfx_pool:
+		if is_instance_valid(p) and p.playing:
+			p.stop()
+
+
+func has_sfx_stream(event_name: String) -> bool:
+	return _sfx_streams.has(event_name) and _sfx_streams[event_name] != null
+
+
+func get_sfx_stream(event_name: String) -> AudioStream:
+	return _sfx_streams.get(event_name, null)
+
+
+func get_sfx_history() -> Array[String]:
+	return _sfx_history.duplicate()
+
+
+func clear_sfx_history() -> void:
+	_sfx_history.clear()
+	_last_played_sfx = ""
 
 
 func play_chain_step_sfx(chain_length: int) -> void:

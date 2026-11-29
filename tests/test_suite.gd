@@ -47,6 +47,7 @@ func _process(_delta: float) -> bool:
 	_test_v33_concurrent_swap_skill_shooter_and_fever()
 	_test_v34_eight_mode_sanctuary_hub()
 	_test_v35_android_touch_guard_tutorials_and_medals()
+	_test_v36_intro_cinematic_icons_and_polished_menu()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1199,7 +1200,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.5.0", "App version is 3.5.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.6.0", "App version is 3.6.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -2217,6 +2218,115 @@ func _test_v35_android_touch_guard_tutorials_and_medals() -> void:
 	_assert_eq(str(main_inst.get("_active_arcade_mode")), "sort", "Active arcade mode is sort")
 	_save_mgr.load_save()
 	_assert_true(bool(_save_mgr.get_setting("skip_guide_sort", false)), "skip_guide_sort setting persists across save reload")
+
+	main_inst.queue_free()
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _test_v36_intro_cinematic_icons_and_polished_menu() -> void:
+	# 1. Full-Screen Cold-Boot Poster & 3D Android Icon Suite Verification
+	_assert_eq(
+		str(ProjectSettings.get_setting("application/boot_splash/image")),
+		"res://assets/backgrounds/boot_poster_1080x2400.png",
+		"Boot splash uses full-screen 1080x2400 key-art poster instead of tiny 192px icon"
+	)
+	_assert_eq(
+		int(ProjectSettings.get_setting("application/boot_splash/stretch_mode")),
+		4,
+		"Boot splash stretch_mode=4 (COVER) enabled so cold boot fills entire phone screen"
+	)
+
+	var icon_specs := [
+		["res://assets/icons/icon_1024.png", Vector2i(1024, 1024)],
+		["res://assets/icons/launcher_192.png", Vector2i(192, 192)],
+		["res://assets/icons/adaptive_fg_432.png", Vector2i(432, 432)],
+		["res://assets/icons/adaptive_bg_432.png", Vector2i(432, 432)],
+		["res://assets/backgrounds/boot_poster_1080x2400.png", Vector2i(1080, 2400)],
+		["res://assets/backgrounds/intro_act1_sanctuary.jpg", Vector2i(1080, 2400)],
+		["res://assets/backgrounds/intro_act2_villains.jpg", Vector2i(1080, 2400)],
+		["res://assets/backgrounds/intro_act3_clash.jpg", Vector2i(1080, 2400)]
+	]
+	for spec in icon_specs:
+		var p := str(spec[0])
+		var expected_sz: Vector2i = spec[1]
+		var tex: Texture2D = load(p) if ResourceLoader.exists(p) else null
+		_assert_true(tex != null, "v3.6 asset loads cleanly: " + p)
+		if tex != null:
+			_assert_eq(Vector2i(tex.get_width(), tex.get_height()), expected_sz, "Exact dimensions for " + p)
+
+	# 2. 4 Procedural Cinematic Sound Effects in AudioManager
+	for sfx_key in ["intro_heartbeat", "intro_villain_storm", "intro_nadi_blast", "intro_logo_fanfare"]:
+		_assert_true(bool(_audio_mgr.call("has_sfx_stream", sfx_key)), "AudioManager registers cinematic SFX: " + sfx_key)
+		var wav: AudioStreamWAV = _audio_mgr.call("get_sfx_stream", sfx_key)
+		_assert_true(wav != null and wav.data.size() > 40000, "Cinematic WAV has rich PCM payload: " + sfx_key)
+
+	# 3. 4-Act IntroCinematicPlayer Full Playback + Synchronized SFX + Skip Button + 8 Unique Menu Icons
+	var tmp_save := "user://test_v36_intro_menu.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.load_save()
+	_save_mgr.set_setting("welcome_seen", true)
+
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	main_inst.call("show_screen", "menu")
+
+	# Verify all 8 game cards on Main Menu use 8 distinct non-duplicate icons!
+	var icon_dict: Dictionary = main_inst.get("_mode_card_icons")
+	var seen_tex_paths: Dictionary = {}
+	for mkey_raw in _save_mgr.ALL_GAME_MODES:
+		var mkey := str(mkey_raw)
+		var ic_rect: TextureRect = icon_dict.get(mkey, null)
+		_assert_true(ic_rect != null and ic_rect.texture != null, "Menu card has valid icon texture for mode: " + mkey)
+		if ic_rect != null and ic_rect.texture != null:
+			var rpath := ic_rect.texture.resource_path
+			_assert_true(not seen_tex_paths.has(rpath), "Menu card icon is unique (no duplicate icon) for mode: " + mkey)
+			seen_tex_paths[rpath] = mkey
+
+	# Trigger 4-Act Intro Trailer from Main Menu 🎬 Intro button!
+	_audio_mgr.call("clear_sfx_history")
+	var btn_intro: Button = main_inst.get("_btn_menu_intro")
+	_assert_true(btn_intro != null and btn_intro.is_visible_in_tree(), "Main Menu exposes visible 🎬 Intro button")
+	main_inst.call("play_intro_cinematic")
+	_assert_eq(str(main_inst.get("_current_screen")), "splash", "play_intro_cinematic switches to splash trailer screen")
+
+	var intro_p: Control = main_inst.get("_intro_player")
+	_assert_true(intro_p != null and bool(intro_p.get("is_playing")), "IntroCinematicPlayer starts playing")
+	_assert_eq(int(intro_p.get("current_act")), 1, "IntroCinematicPlayer begins on Act 1 (Body Sanctuary)")
+
+	intro_p.call("step_cinematic", 2.25)
+	_assert_eq(int(intro_p.get("current_act")), 2, "IntroCinematicPlayer advances to Act 2 (Villain Invasion)")
+
+	intro_p.call("step_cinematic", 2.30)
+	_assert_eq(int(intro_p.get("current_act")), 3, "IntroCinematicPlayer advances to Act 3 (Nadi Pulse Blast)")
+
+	intro_p.call("step_cinematic", 2.30)
+	_assert_eq(int(intro_p.get("current_act")), 4, "IntroCinematicPlayer advances to Act 4 (NADILOOPA Finale)")
+
+	var hist: Array = _audio_mgr.call("get_sfx_history")
+	for expected_cue in ["intro_heartbeat", "intro_villain_storm", "intro_nadi_blast", "intro_logo_fanfare"]:
+		_assert_true(expected_cue in hist, "IntroCinematicPlayer fired synchronized SFX cue: " + expected_cue)
+
+	# Complete Act 4 -> automatically transitions to Main Menu!
+	intro_p.call("step_cinematic", 2.00)
+	_assert_true(not bool(intro_p.get("is_playing")), "IntroCinematicPlayer stops cleanly at end of Act 4")
+	_assert_eq(str(main_inst.get("_current_screen")), "menu", "Completing 4-act intro transitions cleanly to Main Menu")
+
+	# Replay intro & test Android tap + emulated MouseButton on ⏭ Skip button!
+	main_inst.call("play_intro_cinematic")
+	_assert_eq(str(main_inst.get("_current_screen")), "splash", "Replaying intro enters splash screen")
+	_send_android_tap_with_emulated_mouse(intro_p, "_on_skip_gui_input", Vector2(920, 60))
+	_assert_eq(str(main_inst.get("_current_screen")), "menu", "Android tap on ⏭ Skip exits intro cleanly to Main Menu")
 
 	main_inst.queue_free()
 	_save_mgr.clear_test_save_path()
