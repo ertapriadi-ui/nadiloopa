@@ -212,10 +212,18 @@ var _lbl_diff_title: Label
 var _btn_diff_easy: Button
 var _btn_diff_medium: Button
 var _btn_diff_hard: Button
+var _menu_mode_page: int = 0
+var _btn_pack_switch: Button
+var _mode_grid_p1: GridContainer
+var _mode_grid_p2: GridContainer
 var _btn_play: Button
 var _btn_mode_block: Button
 var _btn_mode_swap: Button
 var _btn_mode_shooter: Button
+var _btn_mode_fit: Button
+var _btn_mode_merge: Button
+var _btn_mode_sort: Button
+var _btn_mode_memory: Button
 var _btn_levels: Button
 var _btn_endless: Button
 var _btn_daily: Button
@@ -893,64 +901,109 @@ func _build_menu_screen(parent: Control) -> void:
 	act_vb.add_theme_constant_override("separation", 8)
 	action_card.add_child(act_vb)
 
-	# Single-row XL Chain Grid Size bar + Mode Hub label
+	# Single-row XL Chain Grid Size bar + 8-Mode Pack Switcher (0 vertical pixels added!)
 	var diff_hb := HBoxContainer.new()
-	diff_hb.add_theme_constant_override("separation", 8)
+	diff_hb.add_theme_constant_override("separation", 6)
 	act_vb.add_child(diff_hb)
 
-	_lbl_diff_title = _make_label("4 Modes • Grid:", 28, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_diff_title = _make_label("8 Modes • Grid:", 26, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_diff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	diff_hb.add_child(_lbl_diff_title)
 
 	_btn_diff_easy = Button.new()
-	_btn_diff_easy.custom_minimum_size = Vector2(114, 52)
+	_btn_diff_easy.custom_minimum_size = Vector2(96, 52)
 	_btn_diff_easy.pressed.connect(func(): _set_difficulty("easy"))
 	diff_hb.add_child(_btn_diff_easy)
 
 	_btn_diff_medium = Button.new()
-	_btn_diff_medium.custom_minimum_size = Vector2(114, 52)
+	_btn_diff_medium.custom_minimum_size = Vector2(96, 52)
 	_btn_diff_medium.pressed.connect(func(): _set_difficulty("medium"))
 	diff_hb.add_child(_btn_diff_medium)
 
 	_btn_diff_hard = Button.new()
-	_btn_diff_hard.custom_minimum_size = Vector2(114, 52)
+	_btn_diff_hard.custom_minimum_size = Vector2(98, 52)
 	_btn_diff_hard.pressed.connect(func(): _set_difficulty("hard"))
 	diff_hb.add_child(_btn_diff_hard)
 
-	# 2x2 Multi-Mode Organ Arcade Selector (Chain • Block • Swap • Shooter)
-	var mode_grid := GridContainer.new()
-	mode_grid.columns = 2
-	mode_grid.add_theme_constant_override("h_separation", 10)
-	mode_grid.add_theme_constant_override("v_separation", 8)
-	act_vb.add_child(mode_grid)
+	_btn_pack_switch = Button.new()
+	_btn_pack_switch.custom_minimum_size = Vector2(214, 52)
+	_btn_pack_switch.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		GameManager.trigger_haptic(14)
+		set_menu_mode_page(1 - _menu_mode_page)
+	)
+	diff_hb.add_child(_btn_pack_switch)
+
+	# Page 1 (Pack 1/2): Chain • Block • Swap • Shooter
+	_mode_grid_p1 = GridContainer.new()
+	_mode_grid_p1.columns = 2
+	_mode_grid_p1.add_theme_constant_override("h_separation", 10)
+	_mode_grid_p1.add_theme_constant_override("v_separation", 8)
+	act_vb.add_child(_mode_grid_p1)
 
 	_btn_play = _make_mode_hub_btn(_tile_icons.get("heart_happy", _tex_icon), Color(0.08, 0.66, 0.46), Color(0.12, 0.76, 0.54))
 	_btn_play.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		start_level(SaveManager.get_unlocked_level())
 	)
-	mode_grid.add_child(_btn_play)
+	_mode_grid_p1.add_child(_btn_play)
 
 	_btn_mode_block = _make_mode_hub_btn(_tile_icons.get("brain_happy", _tex_icon), Color(0.16, 0.46, 0.78), Color(0.22, 0.56, 0.88))
 	_btn_mode_block.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		start_arcade_mode("block")
 	)
-	mode_grid.add_child(_btn_mode_block)
+	_mode_grid_p1.add_child(_btn_mode_block)
 
 	_btn_mode_swap = _make_mode_hub_btn(_tile_icons.get("stomach_happy", _tex_icon), Color(0.78, 0.24, 0.50), Color(0.88, 0.32, 0.58))
 	_btn_mode_swap.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		start_arcade_mode("swap")
 	)
-	mode_grid.add_child(_btn_mode_swap)
+	_mode_grid_p1.add_child(_btn_mode_swap)
 
 	_btn_mode_shooter = _make_mode_hub_btn(_tile_icons.get("lungs_happy", _tex_icon), Color(0.86, 0.48, 0.12), Color(0.94, 0.56, 0.18))
 	_btn_mode_shooter.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		start_arcade_mode("shooter")
 	)
-	mode_grid.add_child(_btn_mode_shooter)
+	_mode_grid_p1.add_child(_btn_mode_shooter)
+
+	# Page 2 (Pack 2/2): Fit • Merge • Sort • Memory
+	_mode_grid_p2 = GridContainer.new()
+	_mode_grid_p2.columns = 2
+	_mode_grid_p2.add_theme_constant_override("h_separation", 10)
+	_mode_grid_p2.add_theme_constant_override("v_separation", 8)
+	_mode_grid_p2.visible = false
+	act_vb.add_child(_mode_grid_p2)
+
+	_btn_mode_fit = _make_mode_hub_btn(_tile_icons.get("muscle_happy", _tex_icon), Color(0.10, 0.60, 0.56), Color(0.16, 0.70, 0.66))
+	_btn_mode_fit.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		start_arcade_mode("fit")
+	)
+	_mode_grid_p2.add_child(_btn_mode_fit)
+
+	_btn_mode_merge = _make_mode_hub_btn(_tile_icons.get("liver_happy", _tex_icon), Color(0.84, 0.52, 0.10), Color(0.94, 0.62, 0.18))
+	_btn_mode_merge.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		start_arcade_mode("merge")
+	)
+	_mode_grid_p2.add_child(_btn_mode_merge)
+
+	_btn_mode_sort = _make_mode_hub_btn(_tile_icons.get("kidneys_happy", _tex_icon), Color(0.18, 0.44, 0.80), Color(0.26, 0.54, 0.90))
+	_btn_mode_sort.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		start_arcade_mode("sort")
+	)
+	_mode_grid_p2.add_child(_btn_mode_sort)
+
+	_btn_mode_memory = _make_mode_hub_btn(_tile_icons.get("brain_happy", _tex_icon), Color(0.58, 0.24, 0.78), Color(0.68, 0.34, 0.88))
+	_btn_mode_memory.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		start_arcade_mode("memory")
+	)
+	_mode_grid_p2.add_child(_btn_mode_memory)
 
 	# High-Contrast XL Bottom Navigation Dock (sits cleanly below mode hub)
 	var dock_panel := PanelContainer.new()
@@ -1732,6 +1785,7 @@ func _build_modals() -> void:
 	_style_button(_btn_pause_retry, Color(0.90, 0.52, 0.14), Color(0.96, 0.60, 0.22), Color.WHITE, 28)
 	_btn_pause_retry.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
+		_save_live_arcade_progress_on_exit()
 		_close_modals()
 		if _current_screen == "arcade" and _active_arcade_mode != "":
 			start_arcade_mode(_active_arcade_mode)
@@ -1758,6 +1812,7 @@ func _build_modals() -> void:
 	_style_button(_btn_pause_menu, Color(0.28, 0.38, 0.42), Color(0.36, 0.48, 0.52), Color.WHITE, 28)
 	_btn_pause_menu.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
+		_save_live_arcade_progress_on_exit()
 		_close_modals()
 		show_screen("menu")
 	)
@@ -2817,7 +2872,26 @@ func _get_arcade_mode_title(mode_key: String) -> String:
 			return LocalizationManager.tr_key("MODE_SWAP_TITLE")
 		"shooter":
 			return LocalizationManager.tr_key("MODE_SHOOTER_TITLE")
+		"fit":
+			return LocalizationManager.tr_key("MODE_FIT_TITLE")
+		"merge":
+			return LocalizationManager.tr_key("MODE_MERGE_TITLE")
+		"sort":
+			return LocalizationManager.tr_key("MODE_SORT_TITLE")
+		"memory":
+			return LocalizationManager.tr_key("MODE_MEMORY_TITLE")
 	return LocalizationManager.tr_key("MODE_CHAIN_TITLE")
+
+
+func _save_live_arcade_progress_on_exit() -> void:
+	if _current_screen != "arcade" or _active_arcade_mode == "" or not is_instance_valid(_active_arcade_node):
+		return
+	var already_over := bool(_active_arcade_node.get("is_game_over")) if ("is_game_over" in _active_arcade_node) else false
+	if already_over:
+		return
+	var live_sc := int(_active_arcade_node.get("score")) if ("score" in _active_arcade_node) else 0
+	if live_sc > 0:
+		SaveManager.record_arcade_score(_active_arcade_mode, live_sc)
 
 
 func _cycle_arcade_biome() -> void:
@@ -2856,7 +2930,7 @@ func start_arcade_mode(mode_key: String, seed_override: int = 0) -> Control:
 	if has_node("/root/SubscriptionManager") and not SubscriptionManager.can_start_new_game():
 		_open_pass_modal()
 		return null
-	if mode_key not in ["block", "swap", "shooter"]:
+	if mode_key not in SaveManager.ARCADE_MODES:
 		return null
 
 	_clear_active_arcade_node()
@@ -2917,9 +2991,40 @@ func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: Strin
 	AudioManager.set_fever_music_boost(false)
 	GameManager.play_state = GameManager.PlayState.LOSE
 	var rec := SaveManager.record_arcade_score(_active_arcade_mode, final_score)
-	var fever_bonus_coins := mini(30, maxi(0, int(stats.get("fever_triggers", 0))) * 6)
+	var fever_cnt := maxi(0, int(stats.get("fever_triggers", 0)))
+	var fever_bonus_coins := mini(30, fever_cnt * 6)
 	if fever_bonus_coins > 0:
 		SaveManager.add_wellness_coins(fever_bonus_coins)
+
+	var chains_add := maxi(
+		1 if final_score > 0 else 0,
+		int(stats.get("total_swaps", 0))
+		+ int(stats.get("shots_fired", 0))
+		+ int(stats.get("pieces_placed", 0))
+		+ int(stats.get("total_merges", 0))
+		+ int(stats.get("pairs_matched", 0))
+		+ int(stats.get("organs_cleared", 0)) / 3
+		+ maxi(0, wave_reached - 1) * 2
+	)
+	var loops_add := (
+		fever_cnt
+		+ int(stats.get("specials_triggered", 0))
+		+ int(stats.get("lines_cleared", 0)) / 2
+		+ (1 if int(stats.get("highest_tier", 0)) >= 5 else 0)
+		+ maxi(0, wave_reached - 1)
+	)
+	var healthy_add := (
+		int(stats.get("healthy_triggered", 0))
+		+ int(stats.get("catalysts_used", 0))
+		+ int(stats.get("healthy_heals", 0))
+		+ fever_cnt
+	)
+	var overloads_add := (
+		int(stats.get("toxins_cleared", 0))
+		+ int(stats.get("bosses_defeated", 0))
+	)
+	SaveManager.record_arcade_activity(chains_add, loops_add, healthy_add, overloads_add)
+
 	if has_node("/root/SubscriptionManager"):
 		SubscriptionManager.on_stage_ended()
 
@@ -2999,7 +3104,28 @@ func _refresh_difficulty_buttons() -> void:
 		var is_sel := (cur == code)
 		var bg := active_col if is_sel else Color(0.84, 0.90, 0.88)
 		var fg := Color.WHITE if is_sel else Color(0.06, 0.24, 0.22)
-		_style_button(btn, bg, bg.lightened(0.08), fg, 28, 15, 8, 4)
+		_style_button(btn, bg, bg.lightened(0.08), fg, 26, 14, 7, 4)
+
+
+func set_menu_mode_page(page_idx: int) -> void:
+	_menu_mode_page = clampi(page_idx, 0, 1)
+	var on_p1 := (_menu_mode_page == 0)
+	if is_instance_valid(_mode_grid_p1):
+		_mode_grid_p1.visible = on_p1
+	if is_instance_valid(_mode_grid_p2):
+		_mode_grid_p2.visible = not on_p1
+	if is_instance_valid(_btn_diff_easy):
+		_btn_diff_easy.visible = on_p1
+	if is_instance_valid(_btn_diff_medium):
+		_btn_diff_medium.visible = on_p1
+	if is_instance_valid(_btn_diff_hard):
+		_btn_diff_hard.visible = on_p1
+	if is_instance_valid(_lbl_diff_title):
+		_lbl_diff_title.text = LocalizationManager.tr_key("ARCADE_HUB_LABEL" if on_p1 else "MENU_PACK_2_HEADER")
+	if is_instance_valid(_btn_pack_switch):
+		_btn_pack_switch.text = LocalizationManager.tr_key("MENU_PACK_SWITCH_TO_2" if on_p1 else "MENU_PACK_SWITCH_TO_1")
+		var p_bg := Color(0.46, 0.22, 0.72) if on_p1 else Color(0.10, 0.56, 0.48)
+		_style_button(_btn_pack_switch, p_bg, p_bg.lightened(0.10), Color.WHITE, 26, 15, 10, 4)
 
 
 func _scale_level_for_difficulty(raw_lv: Dictionary) -> Dictionary:
@@ -4224,11 +4350,11 @@ func _refresh_texts() -> void:
 		"streak": int(SaveManager.data.get("daily_streak", 0)),
 		"ach": SaveManager.get_unlocked_achievement_count()
 	})
-	_lbl_diff_title.text = LocalizationManager.tr_key("ARCADE_HUB_LABEL")
 	_btn_diff_easy.text = LocalizationManager.tr_key("DIFF_EASY_SHORT")
 	_btn_diff_medium.text = LocalizationManager.tr_key("DIFF_MEDIUM_SHORT")
 	_btn_diff_hard.text = LocalizationManager.tr_key("DIFF_HARD_SHORT")
 	_refresh_difficulty_buttons()
+	set_menu_mode_page(_menu_mode_page)
 	_btn_play.text = "%s\n%s" % [
 		LocalizationManager.tr_key("MODE_CHAIN_TITLE"),
 		LocalizationManager.tr_key("MODE_CHAIN_SUB", {"level": unlocked})
@@ -4247,6 +4373,26 @@ func _refresh_texts() -> void:
 		_btn_mode_shooter.text = "%s\n%s" % [
 			LocalizationManager.tr_key("MODE_SHOOTER_TITLE"),
 			LocalizationManager.tr_key("MODE_SHOOTER_SUB", {"best": SaveManager.get_arcade_best_score("shooter")})
+		]
+	if is_instance_valid(_btn_mode_fit):
+		_btn_mode_fit.text = "%s\n%s" % [
+			LocalizationManager.tr_key("MODE_FIT_TITLE"),
+			LocalizationManager.tr_key("MODE_FIT_SUB", {"best": SaveManager.get_arcade_best_score("fit")})
+		]
+	if is_instance_valid(_btn_mode_merge):
+		_btn_mode_merge.text = "%s\n%s" % [
+			LocalizationManager.tr_key("MODE_MERGE_TITLE"),
+			LocalizationManager.tr_key("MODE_MERGE_SUB", {"best": SaveManager.get_arcade_best_score("merge")})
+		]
+	if is_instance_valid(_btn_mode_sort):
+		_btn_mode_sort.text = "%s\n%s" % [
+			LocalizationManager.tr_key("MODE_SORT_TITLE"),
+			LocalizationManager.tr_key("MODE_SORT_SUB", {"best": SaveManager.get_arcade_best_score("sort")})
+		]
+	if is_instance_valid(_btn_mode_memory):
+		_btn_mode_memory.text = "%s\n%s" % [
+			LocalizationManager.tr_key("MODE_MEMORY_TITLE"),
+			LocalizationManager.tr_key("MODE_MEMORY_SUB", {"best": SaveManager.get_arcade_best_score("memory")})
 		]
 	_btn_levels.text = LocalizationManager.tr_key("BTN_LEVELS")
 	if is_instance_valid(_btn_lab):

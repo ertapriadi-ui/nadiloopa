@@ -1,0 +1,907 @@
+class_name NadiSortGame
+extends Control
+## Nadi Sort (3D Crystal Kidney Detox Tube Sort — v3.4.0 Guaranteed-Solvable XL Edition):
+## Pour matching 3D organs between large crystal tubes until every tube holds 4 pure identical organs.
+## Features solver-verified 100% solvable waves, smooth parabolic pour arcs, Villain Toxin tube seals
+## (unlocked automatically upon purifying your first tube!), unlimited free Undo, +1 Extra Tube per wave,
+## and 8-second Zona Harmoni (Fever x2 Score + Do-Re-Mi scale).
+
+signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+
+const TUBE_CAP: int = 4
+const POUR_DURATION: float = 0.22
+const FEVER_DURATION_SEC: float = 8.0
+const ORGANS: Array[String] = ["kidneys", "liver", "heart", "lungs", "brain", "stomach", "muscle"]
+const TOXIN_SPRITES: Array[String] = ["overload", "overload_soda", "overload_snack", "overload_smoke"]
+
+const TILE_TEXTURE_PATHS := {
+	"heart": "res://assets/sprites/tiles/organ_heart.png",
+	"heart_happy": "res://assets/sprites/tiles/organ_heart_happy.png",
+	"brain": "res://assets/sprites/tiles/organ_brain.png",
+	"brain_happy": "res://assets/sprites/tiles/organ_brain_happy.png",
+	"lungs": "res://assets/sprites/tiles/organ_lungs.png",
+	"lungs_happy": "res://assets/sprites/tiles/organ_lungs_happy.png",
+	"kidneys": "res://assets/sprites/tiles/organ_kidneys.png",
+	"kidneys_happy": "res://assets/sprites/tiles/organ_kidneys_happy.png",
+	"stomach": "res://assets/sprites/tiles/organ_stomach.png",
+	"stomach_happy": "res://assets/sprites/tiles/organ_stomach_happy.png",
+	"liver": "res://assets/sprites/tiles/organ_liver.png",
+	"liver_happy": "res://assets/sprites/tiles/organ_liver_happy.png",
+	"muscle": "res://assets/sprites/tiles/organ_muscle.png",
+	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
+	"overload": "res://assets/sprites/tiles/special_overload.png",
+	"overload_soda": "res://assets/sprites/tiles/special_overload_soda.png",
+	"overload_snack": "res://assets/sprites/tiles/special_overload_snack.png",
+	"overload_smoke": "res://assets/sprites/tiles/special_overload_smoke.png"
+}
+
+var tubes: Array = [] # Array of Array[String] (bottom = index 0, top = back())
+var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+var score: int = 0
+var wave: int = 1
+var goal_pure_tubes: int = 4
+var moves_count: int = 0
+var tubes_purified_total: int = 0
+var toxins_cleared: int = 0
+var extra_tube_used: bool = false
+var sealed_tube_idx: int = -1
+var sealed_toxin_sprite: String = "overload"
+var selected_tube: int = -1
+var pure_streak: int = 0
+var fever_gauge: float = 0.0
+var fever_timer: float = 0.0
+var fever_triggers: int = 0
+var is_game_over: bool = false
+var is_paused: bool = false
+var force_animate_in_tests: bool = false
+
+var _undo_stack: Array[Dictionary] = []
+var _flying_pours: Array[Dictionary] = []
+var _tube_rects: Array[Rect2] = []
+var _fever_bar_rect: Rect2 = Rect2()
+var _icon_px: float = 88.0
+var _anim_time: float = 0.0
+
+var _textures: Dictionary = {}
+var _font_bold: Font
+var _board_canvas: Control
+var _vfx: VFXController
+var _controls_bar: PanelContainer
+var _lbl_tip: Label
+var _btn_undo: Button
+var _btn_extra_tube: Button
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_load_assets()
+	_build_internal_ui()
+	resized.connect(_on_resized)
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_signal("settings_changed"):
+		sm.connect("settings_changed", _apply_font_sizes)
+	if tubes.is_empty():
+		setup_game()
+
+
+func _exit_tree() -> void:
+	_set_fever_audio(false)
+
+
+func is_fever_active() -> bool:
+	return fever_timer > 0.0
+
+
+func _is_xl_text() -> bool:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_setting"):
+		return bool(sm.call("get_setting", "large_text", true))
+	return true
+
+
+func _fs(base_px: int) -> int:
+	return base_px + (3 if _is_xl_text() else 0)
+
+
+func _is_reduce_motion() -> bool:
+	var gm := get_node_or_null("/root/GameManager")
+	if gm != null and gm.has_method("is_reduce_motion"):
+		return bool(gm.call("is_reduce_motion"))
+	return false
+
+
+func _loc_tr(key: String, params: Dictionary = {}) -> String:
+	var lm := get_node_or_null("/root/LocalizationManager")
+	if lm != null and lm.has_method("tr_key"):
+		return str(lm.call("tr_key", key, params))
+	var fb := key
+	for k in params.keys():
+		fb = fb.replace("{%s}" % str(k), str(params[k]))
+	return fb
+
+
+func _play_sfx(ev: String, pitch: float = 1.0, vol_db: float = 0.0) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", ev, pitch, vol_db)
+
+
+func _play_combo_scale(step: int) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("play_combo_scale_sfx"):
+		am.call("play_combo_scale_sfx", step, is_fever_active())
+
+
+func _set_fever_audio(active: bool) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("set_fever_music_boost"):
+		am.call("set_fever_music_boost", active)
+
+
+func _haptic(ms: int = 14) -> void:
+	var gm := get_node_or_null("/root/GameManager")
+	if gm != null and gm.has_method("trigger_haptic"):
+		gm.call("trigger_haptic", ms)
+
+
+func _organ_mult() -> float:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_organ_score_multiplier"):
+		return float(sm.call("get_organ_score_multiplier"))
+	return 1.0
+
+
+func _load_assets() -> void:
+	for k in TILE_TEXTURE_PATHS.keys():
+		var p: String = TILE_TEXTURE_PATHS[k]
+		if ResourceLoader.exists(p):
+			_textures[k] = load(p)
+	_font_bold = load("res://assets/fonts/Inter-SemiBold.ttf") if ResourceLoader.exists("res://assets/fonts/Inter-SemiBold.ttf") else ThemeDB.fallback_font
+
+
+func _make_panel_box(bg: Color, radius: int, border: Color, bw: int, pad_h: int = 14, pad_v: int = 10) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(radius)
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	return sb
+
+
+func _style_ctrl_btn(btn: Button, bg: Color, font_px: int = 34) -> void:
+	btn.add_theme_font_override("font", _font_bold)
+	btn.add_theme_font_size_override("font_size", font_px)
+	btn.add_theme_color_override("font_color", Color.WHITE)
+	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.10, 0.12, 0.85))
+	btn.add_theme_constant_override("outline_size", 5)
+	var normal := _make_panel_box(bg, 20, bg.darkened(0.34), 2, 18, 12)
+	normal.border_width_bottom = 7
+	var hover := _make_panel_box(bg.lightened(0.10), 20, bg.darkened(0.28), 2, 18, 12)
+	hover.border_width_bottom = 7
+	var pressed := _make_panel_box(bg.darkened(0.10), 20, bg.darkened(0.40), 2, 18, 14)
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("disabled", _make_panel_box(Color(0.32, 0.38, 0.40, 0.85), 20, Color(0.22, 0.28, 0.30), 2, 18, 12))
+
+
+func _build_internal_ui() -> void:
+	var root_vb := VBoxContainer.new()
+	root_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root_vb.add_theme_constant_override("separation", 8)
+	add_child(root_vb)
+
+	_board_canvas = Control.new()
+	_board_canvas.name = "SortTubesCanvas"
+	_board_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_board_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_board_canvas.custom_minimum_size = Vector2(0, 460)
+	_board_canvas.draw.connect(_draw_canvas)
+	_board_canvas.gui_input.connect(_on_canvas_gui_input)
+	_board_canvas.resized.connect(_on_resized)
+	root_vb.add_child(_board_canvas)
+
+	_vfx = VFXController.new()
+	_vfx.name = "VFXController"
+	_board_canvas.add_child(_vfx)
+	_vfx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_controls_bar = PanelContainer.new()
+	_controls_bar.add_theme_stylebox_override("panel", _make_panel_box(Color(0.995, 0.99, 0.965, 0.97), 26, Color(0.92, 0.76, 0.38, 0.92), 4, 18, 10))
+	root_vb.add_child(_controls_bar)
+
+	var ctrl_vb := VBoxContainer.new()
+	ctrl_vb.add_theme_constant_override("separation", 8)
+	_controls_bar.add_child(ctrl_vb)
+
+	_lbl_tip = Label.new()
+	_lbl_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_tip.add_theme_font_override("font", _font_bold)
+	_lbl_tip.add_theme_color_override("font_color", Color(0.05, 0.25, 0.24))
+	ctrl_vb.add_child(_lbl_tip)
+
+	var btn_hb := HBoxContainer.new()
+	btn_hb.add_theme_constant_override("separation", 14)
+	ctrl_vb.add_child(btn_hb)
+
+	_btn_undo = Button.new()
+	_btn_undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_undo.custom_minimum_size = Vector2(0, 88)
+	_btn_undo.pressed.connect(func(): undo_last_move())
+	btn_hb.add_child(_btn_undo)
+
+	_btn_extra_tube = Button.new()
+	_btn_extra_tube.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_extra_tube.custom_minimum_size = Vector2(0, 88)
+	_btn_extra_tube.pressed.connect(func(): add_extra_tube())
+	btn_hb.add_child(_btn_extra_tube)
+
+	_apply_font_sizes()
+	refresh_localized_texts()
+
+
+func _apply_font_sizes() -> void:
+	if is_instance_valid(_lbl_tip):
+		_lbl_tip.add_theme_font_size_override("font_size", _fs(28))
+	if is_instance_valid(_btn_undo):
+		_style_ctrl_btn(_btn_undo, Color(0.14, 0.50, 0.68), _fs(34))
+	if is_instance_valid(_btn_extra_tube):
+		_style_ctrl_btn(_btn_extra_tube, Color(0.56, 0.26, 0.78), _fs(34))
+
+
+func refresh_localized_texts() -> void:
+	_apply_font_sizes()
+	if is_instance_valid(_lbl_tip):
+		_lbl_tip.text = _loc_tr("SORT_TIP")
+	_sync_helper_buttons()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _sync_helper_buttons() -> void:
+	if is_instance_valid(_btn_undo):
+		_btn_undo.text = _loc_tr("SORT_BTN_UNDO")
+		_btn_undo.disabled = _undo_stack.is_empty()
+	if is_instance_valid(_btn_extra_tube):
+		_btn_extra_tube.text = _loc_tr("SORT_BTN_TUBE_USED" if extra_tube_used else "SORT_BTN_TUBE")
+		_btn_extra_tube.disabled = extra_tube_used
+
+
+func set_paused(paused: bool) -> void:
+	is_paused = paused
+	if paused:
+		_set_fever_audio(false)
+	elif is_fever_active():
+		_set_fever_audio(true)
+
+
+func setup_game(seed_val: int = 0) -> void:
+	if seed_val != 0:
+		rng.seed = seed_val
+	else:
+		rng.randomize()
+
+	score = 0
+	wave = 1
+	moves_count = 0
+	tubes_purified_total = 0
+	toxins_cleared = 0
+	pure_streak = 0
+	fever_gauge = 0.0
+	fever_timer = 0.0
+	fever_triggers = 0
+	is_game_over = false
+	is_paused = false
+	_flying_pours.clear()
+	_set_fever_audio(false)
+
+	generate_wave(1)
+	_recompute_geometry()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+static func is_tube_pure_complete(t: Array) -> bool:
+	if t.size() != TUBE_CAP:
+		return false
+	var first := str(t[0])
+	if first == "":
+		return false
+	for i in range(1, TUBE_CAP):
+		if str(t[i]) != first:
+			return false
+	return true
+
+
+func count_pure_tubes() -> int:
+	var n := 0
+	for t in tubes:
+		if is_tube_pure_complete(t):
+			n += 1
+	return n
+
+
+func is_wave_solved() -> bool:
+	return count_pure_tubes() >= goal_pure_tubes
+
+
+func _clone_tubes(src: Array) -> Array:
+	var out: Array = []
+	for t in src:
+		out.append((t as Array).duplicate())
+	return out
+
+
+func generate_wave(wave_num: int) -> void:
+	wave = maxi(1, wave_num)
+	selected_tube = -1
+	extra_tube_used = false
+	_undo_stack.clear()
+	_flying_pours.clear()
+
+	goal_pure_tubes = clampi(3 + (wave + 1) / 2, 4, 7)
+	var use_seal := (wave >= 3)
+	sealed_toxin_sprite = TOXIN_SPRITES[(wave - 1) % TOXIN_SPRITES.size()]
+
+	# Build pool of goal_pure_tubes * 4 organs and verify 100% forward solvability via bounded DFS!
+	var chosen_organs: Array[String] = []
+	for i in range(goal_pure_tubes):
+		chosen_organs.append(ORGANS[i % ORGANS.size()])
+
+	var found_valid := false
+	for _attempt in range(25):
+		var bag: Array[String] = []
+		for org in chosen_organs:
+			for _k in range(TUBE_CAP):
+				bag.append(org)
+		# Fisher-Yates shuffle
+		for idx in range(bag.size() - 1, 0, -1):
+			var j := rng.randi_range(0, idx)
+			var tmp := bag[idx]
+			bag[idx] = bag[j]
+			bag[j] = tmp
+
+		var candidate: Array = []
+		for t_i in range(goal_pure_tubes):
+			var arr: Array[String] = []
+			for s_i in range(TUBE_CAP):
+				arr.append(bag[t_i * TUBE_CAP + s_i])
+			candidate.append(arr)
+		# 2 open empty buffer tubes; on Wave 3+, add a 3rd bonus empty tube sealed by a Toxin!
+		candidate.append([])
+		candidate.append([])
+		var cand_seal := -1
+		if use_seal:
+			candidate.append([])
+			cand_seal = candidate.size() - 1
+
+		# Reject if any tube was accidentally pre-solved
+		var any_pre_pure := false
+		for ct in candidate:
+			if is_tube_pure_complete(ct):
+				any_pre_pure = true
+				break
+		if any_pre_pure:
+			continue
+
+		if _verify_solvable_dfs(candidate, cand_seal, goal_pure_tubes):
+			tubes = candidate
+			sealed_tube_idx = cand_seal
+			found_valid = true
+			break
+
+	if not found_valid:
+		# Deterministic guaranteed-solvable cyclic rotation fallback
+		tubes.clear()
+		for t_i in range(goal_pure_tubes):
+			var arr2: Array[String] = [
+				chosen_organs[t_i],
+				chosen_organs[(t_i + 1) % goal_pure_tubes],
+				chosen_organs[(t_i + 2) % goal_pure_tubes],
+				chosen_organs[(t_i + 1) % goal_pure_tubes]
+			]
+			tubes.append(arr2)
+		tubes.append([])
+		tubes.append([])
+		sealed_tube_idx = -1
+		if use_seal:
+			tubes.append([])
+			sealed_tube_idx = tubes.size() - 1
+
+	_recompute_geometry()
+	_sync_helper_buttons()
+	_emit_hud()
+
+
+func _verify_solvable_dfs(start_tubes: Array, start_seal: int, goal_n: int) -> bool:
+	var visited: Dictionary = {}
+	var stack: Array[Dictionary] = [{"tubes": _clone_tubes(start_tubes), "seal": start_seal}]
+	var steps := 0
+	while not stack.is_empty() and steps < 550:
+		steps += 1
+		var cur: Dictionary = stack.pop_back()
+		var ctubes: Array = cur["tubes"]
+		var cseal: int = int(cur["seal"])
+
+		var pure_n := 0
+		var sig_parts := PackedStringArray()
+		for idx in range(ctubes.size()):
+			var t: Array = ctubes[idx]
+			if is_tube_pure_complete(t):
+				pure_n += 1
+			sig_parts.append(",".join(PackedStringArray(t)) + ("*" if idx == cseal else ""))
+		if pure_n >= goal_n:
+			return true
+		if pure_n >= 1 and cseal >= 0:
+			cseal = -1
+		var sig := "|".join(sig_parts)
+		if visited.has(sig):
+			continue
+		visited[sig] = true
+
+		for i in range(ctubes.size()):
+			if i == cseal:
+				continue
+			var src: Array = ctubes[i]
+			if src.is_empty() or is_tube_pure_complete(src):
+				continue
+			var top_org := str(src[src.size() - 1])
+			var run_len := 1
+			for k in range(src.size() - 2, -1, -1):
+				if str(src[k]) == top_org:
+					run_len += 1
+				else:
+					break
+			var src_uniform := (run_len == src.size())
+
+			for j in range(ctubes.size()):
+				if i == j or j == cseal:
+					continue
+				var dst: Array = ctubes[j]
+				if dst.size() >= TUBE_CAP:
+					continue
+				# Prune pointless pouring an entire uniform partial tube into another empty tube
+				if src_uniform and dst.is_empty():
+					continue
+				if dst.is_empty() or str(dst[dst.size() - 1]) == top_org:
+					var next_t := _clone_tubes(ctubes)
+					var move_cnt := mini(run_len, TUBE_CAP - dst.size())
+					for _m in range(move_cnt):
+						var val: String = (next_t[i] as Array).pop_back()
+						(next_t[j] as Array).append(val)
+					stack.append({"tubes": next_t, "seal": cseal})
+	return false
+
+
+func can_pour(from_idx: int, to_idx: int) -> bool:
+	if from_idx < 0 or from_idx >= tubes.size() or to_idx < 0 or to_idx >= tubes.size():
+		return false
+	if from_idx == to_idx or from_idx == sealed_tube_idx or to_idx == sealed_tube_idx:
+		return false
+	var src: Array = tubes[from_idx]
+	var dst: Array = tubes[to_idx]
+	if src.is_empty() or is_tube_pure_complete(src) or dst.size() >= TUBE_CAP:
+		return false
+	if dst.is_empty():
+		return true
+	return str(dst[dst.size() - 1]) == str(src[src.size() - 1])
+
+
+func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
+	if is_game_over or is_paused or not can_pour(from_idx, to_idx):
+		return {"poured": false, "count": 0}
+
+	_undo_stack.append({
+		"tubes": _clone_tubes(tubes),
+		"sealed_tube_idx": sealed_tube_idx
+	})
+
+	var src: Array = tubes[from_idx]
+	var dst: Array = tubes[to_idx]
+	var top_org := str(src[src.size() - 1])
+	var run_len := 0
+	for k in range(src.size() - 1, -1, -1):
+		if str(src[k]) == top_org:
+			run_len += 1
+		else:
+			break
+
+	var count := mini(run_len, TUBE_CAP - dst.size())
+	var animate_fx := force_animate_in_tests or DisplayServer.get_name() != "headless"
+	for m in range(count):
+		var src_slot := src.size() - 1
+		var dst_slot := dst.size()
+		src.pop_back()
+		dst.append(top_org)
+		if animate_fx and from_idx < _tube_rects.size() and to_idx < _tube_rects.size():
+			_flying_pours.append({
+				"organ": top_org,
+				"from_pos": _slot_center(from_idx, src_slot),
+				"to_pos": _slot_center(to_idx, dst_slot),
+				"to_tube": to_idx,
+				"to_slot": dst_slot,
+				"elapsed": -float(m) * 0.04,
+				"duration": POUR_DURATION
+			})
+
+	selected_tube = -1
+	moves_count += 1
+	_play_sfx("valid_release", 1.12, -2.0)
+	_haptic(12)
+
+	var became_pure := is_tube_pure_complete(dst)
+	var unlocked_seal := false
+	var pts_gained := 0
+
+	if became_pure:
+		tubes_purified_total += 1
+		pure_streak += 1
+		_play_combo_scale(pure_streak)
+
+		if sealed_tube_idx >= 0:
+			sealed_tube_idx = -1
+			unlocked_seal = true
+			toxins_cleared += 1
+			_play_sfx("shield_block", 1.10)
+
+		if not is_fever_active():
+			fever_gauge = clampf(fever_gauge + 0.36 + (0.14 if unlocked_seal else 0.0), 0.0, 1.0)
+			if fever_gauge >= 1.0 or pure_streak >= 3:
+				_ignite_fever_mode()
+
+		var f_mult := 2.0 if is_fever_active() else 1.0
+		pts_gained = int(round(float(220 + (150 if unlocked_seal else 0)) * f_mult * _organ_mult()))
+		score += pts_gained
+		_play_sfx("match_large", 1.12)
+		_haptic(28)
+
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			var tc := _tube_rects[to_idx].get_center() if to_idx < _tube_rects.size() else Vector2(480, 600)
+			_vfx.spawn_tile_burst(tc, top_org, int(_icon_px), true)
+			_vfx.spawn_floating_text(tc, "+%d" % pts_gained, Color(1.0, 0.94, 0.36), _fs(38))
+			if unlocked_seal:
+				_vfx.spawn_combo_banner(_board_canvas.size * 0.5, _loc_tr("SORT_BANNER_PURE"), Color(0.36, 0.98, 0.76))
+
+	var wave_cleared := false
+	if is_wave_solved():
+		wave_cleared = true
+		var cleared_w := wave
+		var wave_pts := int(round(float(450 + cleared_w * 80) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+		score += wave_pts
+		pts_gained += wave_pts
+		_play_sfx("victory", 1.05)
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_combo_banner(_board_canvas.size * 0.5, _loc_tr("SORT_BANNER_WAVE", {"wave": cleared_w}), Color(1.0, 0.88, 0.28))
+			_vfx.spawn_confetti_burst(Rect2(Vector2.ZERO, _board_canvas.size))
+		if has_node("/root/SaveManager"):
+			get_node("/root/SaveManager").call("record_arcade_activity", 4, 1, 1 if is_fever_active() else 0, 1 if cleared_w >= 3 else 0)
+		generate_wave(cleared_w + 1)
+
+	_sync_helper_buttons()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+	return {
+		"poured": true,
+		"count": count,
+		"became_pure": became_pure,
+		"unlocked_seal": unlocked_seal,
+		"wave_cleared": wave_cleared,
+		"score_gained": pts_gained
+	}
+
+
+func tap_tube(idx: int) -> Dictionary:
+	if is_game_over or is_paused or idx < 0 or idx >= tubes.size():
+		return {"action": "none"}
+	if idx == sealed_tube_idx:
+		_play_sfx("invalid_path", 1.0, -2.5)
+		_haptic(14)
+		return {"action": "sealed"}
+
+	if selected_tube < 0:
+		var t: Array = tubes[idx]
+		if t.is_empty() or is_tube_pure_complete(t):
+			return {"action": "none"}
+		selected_tube = idx
+		_play_sfx("tile_select", 1.12, -2.5)
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
+		return {"action": "selected", "tube": idx}
+
+	if selected_tube == idx:
+		selected_tube = -1
+		_play_sfx("tile_select", 0.92, -3.5)
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
+		return {"action": "deselected"}
+
+	if can_pour(selected_tube, idx):
+		var res := pour_tube(selected_tube, idx)
+		res["action"] = "poured"
+		return res
+
+	# Switch selection smoothly if tapped another non-empty unfinished tube!
+	var other: Array = tubes[idx]
+	if not other.is_empty() and not is_tube_pure_complete(other):
+		selected_tube = idx
+		_play_sfx("tile_select", 1.12, -2.5)
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
+		return {"action": "switched", "tube": idx}
+
+	selected_tube = -1
+	_play_sfx("invalid_path", 1.0, -3.0)
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {"action": "invalid"}
+
+
+func undo_last_move() -> bool:
+	if is_game_over or is_paused or _undo_stack.is_empty():
+		return false
+	var snap: Dictionary = _undo_stack.pop_back()
+	tubes = _clone_tubes(snap["tubes"])
+	sealed_tube_idx = int(snap["sealed_tube_idx"])
+	selected_tube = -1
+	_flying_pours.clear()
+	_play_sfx("tile_select", 0.95, -2.0)
+	_haptic(10)
+	_recompute_geometry()
+	_sync_helper_buttons()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
+
+
+func add_extra_tube() -> bool:
+	if is_game_over or is_paused or extra_tube_used:
+		return false
+	extra_tube_used = true
+	tubes.append([])
+	selected_tube = -1
+	_play_sfx("ability_cast", 1.10, -1.0)
+	_haptic(18)
+	_recompute_geometry()
+	_sync_helper_buttons()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
+
+
+func _ignite_fever_mode() -> void:
+	fever_gauge = 0.0
+	fever_timer = FEVER_DURATION_SEC
+	fever_triggers += 1
+	_set_fever_audio(true)
+	_play_sfx("fever_fanfare", 1.0, 0.0)
+	_haptic(36)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(Vector2(_board_canvas.size.x * 0.5, 130.0), _loc_tr("FEVER_BANNER_START"), Color(1.0, 0.88, 0.24))
+
+
+func _emit_hud() -> void:
+	var done := count_pure_tubes()
+	var sub := _loc_tr("SORT_SUB_STATUS", {
+		"wave": wave,
+		"done": done,
+		"goal": goal_pure_tubes,
+		"moves": moves_count
+	})
+	var prog := clampf(float(done) / float(maxi(1, goal_pure_tubes)), 0.0, 1.0)
+	hud_updated.emit(score, wave, sub, prog)
+
+
+func advance_animations(delta: float) -> void:
+	_anim_time += delta
+	var needs_draw := not _is_reduce_motion()
+
+	if fever_timer > 0.0:
+		fever_timer = maxf(0.0, fever_timer - delta)
+		needs_draw = true
+		if fever_timer <= 0.0:
+			_set_fever_audio(false)
+
+	for i in range(_flying_pours.size() - 1, -1, -1):
+		_flying_pours[i]["elapsed"] = float(_flying_pours[i]["elapsed"]) + delta
+		needs_draw = true
+		if float(_flying_pours[i]["elapsed"]) >= float(_flying_pours[i]["duration"]):
+			_flying_pours.remove_at(i)
+
+	if needs_draw and is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if DisplayServer.get_name() == "headless" and not force_animate_in_tests:
+		return
+	if is_paused:
+		return
+	advance_animations(minf(delta, 0.25))
+
+
+func _on_canvas_gui_input(event: InputEvent) -> void:
+	if is_game_over or is_paused:
+		return
+	var click_pt := Vector2(-1, -1)
+	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+		click_pt = (event as InputEventScreenTouch).position
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		click_pt = event.position
+	if click_pt.x >= 0.0:
+		for i in range(_tube_rects.size()):
+			if _tube_rects[i].grow(10.0).has_point(click_pt):
+				tap_tube(i)
+				return
+
+
+func _on_resized() -> void:
+	_recompute_geometry()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _recompute_geometry() -> void:
+	_tube_rects.clear()
+	var avail := _board_canvas.size if is_instance_valid(_board_canvas) else Vector2(980.0, 1460.0)
+	if avail.x < 60.0 or avail.y < 60.0:
+		avail = Vector2(980.0, 1460.0)
+
+	var fever_h := 56.0
+	_fever_bar_rect = Rect2(Vector2(28.0, 12.0), Vector2(avail.x - 56.0, 46.0))
+
+	var n := maxi(1, tubes.size())
+	var rows_n := 1 if n <= 5 else 2
+	var row1_cnt := n if rows_n == 1 else int(ceil(float(n) * 0.5))
+	var row2_cnt := n - row1_cnt
+
+	var max_cols := maxi(row1_cnt, row2_cnt)
+	var usable_w := avail.x - 48.0
+	var usable_h := avail.y - fever_h - 48.0
+	var tube_w := clampf((usable_w - float(max_cols - 1) * 20.0) / float(max_cols), 88.0, 152.0)
+	var max_tube_h := (usable_h - (54.0 if rows_n == 2 else 0.0)) / float(rows_n)
+	_icon_px = minf(tube_w - 18.0, (max_tube_h - 36.0) / float(TUBE_CAP))
+	var tube_h := _icon_px * float(TUBE_CAP) + 32.0
+	tube_w = _icon_px + 22.0
+
+	var block_h := float(rows_n) * tube_h + (54.0 if rows_n == 2 else 0.0)
+	var base_y := fever_h + 24.0 + maxf(16.0, (usable_h - block_h) * 0.5)
+
+	for r_idx in range(rows_n):
+		var cnt := row1_cnt if r_idx == 0 else row2_cnt
+		var offset_idx := 0 if r_idx == 0 else row1_cnt
+		var row_w := float(cnt) * tube_w + float(maxi(0, cnt - 1)) * 24.0
+		var sx := floorf((avail.x - row_w) * 0.5)
+		var sy := base_y + float(r_idx) * (tube_h + 54.0)
+		for c_i in range(cnt):
+			var _t_id := offset_idx + c_i
+			_tube_rects.append(Rect2(Vector2(sx + float(c_i) * (tube_w + 24.0), sy), Vector2(tube_w, tube_h)))
+
+
+func _slot_center(tube_idx: int, slot_idx: int) -> Vector2:
+	if tube_idx < 0 or tube_idx >= _tube_rects.size():
+		return Vector2.ZERO
+	var tr := _tube_rects[tube_idx]
+	var cx := tr.position.x + tr.size.x * 0.5
+	var bottom_y := tr.end.y - 14.0 - _icon_px * 0.5
+	return Vector2(cx, bottom_y - float(slot_idx) * _icon_px)
+
+
+func _is_slot_in_flight(tube_idx: int, slot_idx: int) -> bool:
+	for fp in _flying_pours:
+		if int(fp["to_tube"]) == tube_idx and int(fp["to_slot"]) == slot_idx:
+			return true
+	return false
+
+
+func _draw_organ_icon(center: Vector2, key: String, px: float, happy: bool = false) -> void:
+	var lookup := (key + "_happy") if (happy and _textures.has(key + "_happy")) else key
+	var tex: Texture2D = _textures.get(lookup, _textures.get(key, null))
+	if tex != null:
+		var sz := Vector2(px * 0.94, px * 0.94)
+		_board_canvas.draw_texture_rect(tex, Rect2(center - sz * 0.5, sz), false)
+
+
+func _draw_canvas() -> void:
+	if _tube_rects.size() != tubes.size():
+		_recompute_geometry()
+
+	# 1. Fever Strip
+	var fever_on := is_fever_active()
+	var f_bg := Color(0.24, 0.12, 0.02, 0.90) if fever_on else Color(0.04, 0.18, 0.22, 0.86)
+	var f_bd := Color(1.0, 0.86, 0.26, 0.98) if fever_on else Color(0.56, 0.88, 0.80, 0.72)
+	_board_canvas.draw_style_box(_make_panel_box(f_bg, 18, f_bd, 3, 0, 0), _fever_bar_rect)
+	var f_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	if f_ratio > 0.01:
+		var iw := (_fever_bar_rect.size.x - 8.0) * f_ratio
+		_board_canvas.draw_style_box(_make_panel_box(Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78), 14, Color.TRANSPARENT, 0, 0, 0), Rect2(_fever_bar_rect.position + Vector2(4, 4), Vector2(maxf(14.0, iw), _fever_bar_rect.size.y - 8.0)))
+	if _font_bold != null:
+		var fs_s := _fs(24)
+		var ty := _fever_bar_rect.position.y + _fever_bar_rect.size.y * 0.5 + float(fs_s) * 0.34
+		var ltxt := _loc_tr("FEVER_CHIP_ACTIVE", {"sec": "%.1f" % fever_timer}) if fever_on else _loc_tr("FEVER_CHIP_GAUGE", {"pct": int(round(fever_gauge * 100.0))})
+		_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, ty), ltxt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_s, 5, Color(0.02, 0.10, 0.12, 0.92))
+		_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, ty), ltxt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_s, Color(1.0, 0.98, 0.76) if fever_on else Color(0.92, 1.0, 0.96))
+
+	# 2. 3D Crystal Detox Tubes
+	for i in range(tubes.size()):
+		var tr := _tube_rects[i]
+		var t_arr: Array = tubes[i]
+		var is_sel := (i == selected_tube)
+		var is_pure := is_tube_pure_complete(t_arr)
+		var is_sealed := (i == sealed_tube_idx)
+
+		var bg_c := Color(0.08, 0.32, 0.28, 0.78) if is_pure else Color(0.05, 0.20, 0.26, 0.72)
+		var bd_c := Color(0.32, 1.0, 0.72, 0.98) if is_pure else (Color(1.0, 0.92, 0.34, 0.98) if is_sel else Color(0.84, 0.98, 0.96, 0.76))
+		if is_sealed:
+			bg_c = Color(0.26, 0.08, 0.10, 0.78)
+			bd_c = Color(1.0, 0.42, 0.36, 0.92)
+
+		var t_sb := StyleBoxFlat.new()
+		t_sb.bg_color = bg_c
+		t_sb.border_color = bd_c
+		t_sb.border_width_left = 4
+		t_sb.border_width_right = 4
+		t_sb.border_width_bottom = 9
+		t_sb.border_width_top = 2
+		t_sb.corner_radius_bottom_left = 30
+		t_sb.corner_radius_bottom_right = 30
+		t_sb.corner_radius_top_left = 10
+		t_sb.corner_radius_top_right = 10
+		t_sb.shadow_size = 12
+		t_sb.shadow_color = Color(0.01, 0.06, 0.08, 0.35)
+		t_sb.shadow_offset = Vector2(0, 5)
+		_board_canvas.draw_style_box(t_sb, tr)
+
+		# Top Glass Rim Lip
+		var lip_rect := Rect2(Vector2(tr.position.x - 6.0, tr.position.y - 6.0), Vector2(tr.size.x + 12.0, 12.0))
+		_board_canvas.draw_style_box(_make_panel_box(bd_c.lightened(0.20), 6, bd_c, 2, 0, 0), lip_rect)
+
+		# Specular vertical glass reflection strip
+		_board_canvas.draw_rect(Rect2(tr.position.x + 8.0, tr.position.y + 12.0, 9.0, tr.size.y - 34.0), Color(1.0, 1.0, 1.0, 0.14), true)
+
+		# Determine lifted top-run when tube is selected
+		var top_run_start := t_arr.size()
+		if is_sel and not t_arr.is_empty():
+			var top_o := str(t_arr[t_arr.size() - 1])
+			top_run_start = t_arr.size() - 1
+			while top_run_start > 0 and str(t_arr[top_run_start - 1]) == top_o:
+				top_run_start -= 1
+
+		for s_i in range(t_arr.size()):
+			if _is_slot_in_flight(i, s_i):
+				continue
+			var sc := _slot_center(i, s_i)
+			if is_sel and s_i >= top_run_start:
+				sc.y -= 32.0 + 4.0 * sin(_anim_time * 6.0)
+			_draw_organ_icon(sc, str(t_arr[s_i]), _icon_px, is_pure or is_sel or fever_on)
+
+		# Villain Toxin Seal Cap on Sealed Tube!
+		if is_sealed:
+			var cap_c := Vector2(tr.get_center().x, tr.position.y + 28.0)
+			_board_canvas.draw_circle(cap_c, _icon_px * 0.52, Color(0.90, 0.18, 0.16, 0.90))
+			_draw_organ_icon(cap_c, sealed_toxin_sprite, _icon_px * 0.90, false)
+
+	# 3. Parabolic Arc Pouring Organs!
+	for fp in _flying_pours:
+		var el := float(fp["elapsed"])
+		if el < 0.0:
+			_draw_organ_icon(fp["from_pos"], str(fp["organ"]), _icon_px, true)
+			continue
+		var t := clampf(el / maxf(0.01, float(fp["duration"])), 0.0, 1.0)
+		var p0: Vector2 = fp["from_pos"]
+		var p1: Vector2 = fp["to_pos"]
+		var mid := p0.lerp(p1, t)
+		mid.y -= sin(t * PI) * (_icon_px * 1.65)
+		_draw_organ_icon(mid, str(fp["organ"]), _icon_px * 1.06, true)

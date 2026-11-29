@@ -45,6 +45,7 @@ func _process(_delta: float) -> bool:
 	_test_arcade_mini_games()
 	_test_smooth_animations_and_xl_readability()
 	_test_v33_concurrent_swap_skill_shooter_and_fever()
+	_test_v34_eight_mode_sanctuary_hub()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1197,7 +1198,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.3.0", "App version is 3.3.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.4.0", "App version is 3.4.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -1788,6 +1789,257 @@ func _test_v33_concurrent_swap_skill_shooter_and_fever() -> void:
 	var end_prev_px: Vector2 = prev_pts[prev_pts.size() - 1]
 	_assert_true(end_prev_px.distance_to(land_px) > 150.0, "Short fading aim preview stops well short of revealing landing slot")
 	sh.queue_free()
+
+
+func _test_v34_eight_mode_sanctuary_hub() -> void:
+	# 1. Backward-Compatible SHA-256 Save Migration (v3.3 3-mode -> v3.4 7-mode) + Cross-Mode Daily Quests
+	var tmp_save := "user://test_v34_8modes_save.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+	_save_mgr.set_test_save_path(tmp_save)
+	var legacy_v33: Dictionary = _save_mgr.create_default_data()
+	legacy_v33["arcade_best_scores"] = {"block": 1800, "swap": 2400, "shooter": 3100}
+	legacy_v33["checksum"] = _save_mgr._compute_checksum(legacy_v33)
+	var wf := FileAccess.open(tmp_save, FileAccess.WRITE)
+	wf.store_string(JSON.stringify(legacy_v33))
+	wf.close()
+
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "v3.3 3-mode save loads into v3.4 without checksum false-positive")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("block")), 1800, "Migrated v3.3 block score intact")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("fit")), 0, "Migrated v3.3 initializes fit best score to 0")
+
+	for idx in range(_save_mgr.ARCADE_MODES.size()):
+		var mkey: String = _save_mgr.ARCADE_MODES[idx]
+		_save_mgr.record_arcade_score(mkey, 4000 + idx * 250)
+	_save_mgr.record_arcade_activity(6, 2, 3, 2, "2026-11-29")
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "v3.4 7-mode arcade_best_scores passes SHA-256 checksum roundtrip")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("fit")), 4750, "Nadi Fit best score persisted")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("merge")), 5000, "Nadi Merge best score persisted")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("sort")), 5250, "Nadi Sort best score persisted")
+	_assert_eq(int(_save_mgr.get_arcade_best_score("memory")), 5500, "Nadi Memori best score persisted")
+	var q_states: Array = _save_mgr.get_daily_quest_states("2026-11-29")
+	_assert_true(int(q_states[0].get("current", 0)) >= 6, "record_arcade_activity increments QUEST_CHAINS across Arcade modes")
+	_assert_true(int(q_states[1].get("current", 0)) >= 2, "record_arcade_activity increments QUEST_LOOPS across Arcade modes")
+
+	# 2. Nadi Fit (8x8 Spatial Block-Fit + Tap-Rotate + Cross-Pulse + 4-Rotation Game-Over Guard)
+	var fit_script: GDScript = load("res://scripts/arcade/nadi_fit_game.gd")
+	_assert_true(fit_script != null, "NadiFitGame script loads cleanly")
+	var fit_game: Control = fit_script.new()
+	fit_game.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	fit_game.size = Vector2(980, 1460)
+	root.add_child(fit_game)
+	fit_game.call("setup_game", 34001, false)
+	_assert_eq(int(fit_script.get("COLS")), 8, "Nadi Fit has 8 columns")
+	_assert_eq(int(fit_script.get("ROWS")), 8, "Nadi Fit has 8 rows")
+
+	# 4x 90-degree tap rotations restore canonical shape
+	fit_game.call("set_custom_tray_piece", 0, [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1)], "heart", "")
+	var orig_cells: Array = ((fit_game.get("tray_pieces") as Array)[0] as Dictionary).get("cells", []).duplicate()
+	for _r in range(4):
+		fit_game.call("rotate_tray_piece", 0)
+	var after4_cells: Array = ((fit_game.get("tray_pieces") as Array)[0] as Dictionary).get("cells", [])
+	_assert_eq(after4_cells, orig_cells, "4x 90-degree rotations in Nadi Fit restore canonical block shape")
+
+	# Simultaneous Row + Column Cross-Pulse Blast + Villain Toxin Purification + Salad 3x3 Bonus
+	fit_game.call("clear_grid")
+	for c in range(8):
+		if c != 3:
+			fit_game.call("set_organ_cell", Vector2i(c, 4), "heart")
+	for r in range(8):
+		if r != 4:
+			if r == 1:
+				fit_game.call("set_toxin_cell", Vector2i(3, r), "overload")
+			elif r == 6:
+				fit_game.call("set_bonus_cell", Vector2i(3, r), "care")
+			else:
+				fit_game.call("set_organ_cell", Vector2i(3, r), "lungs")
+	fit_game.call("set_organ_cell", Vector2i(4, 6), "muscle") # Adjacent to Salad at (3,6) -> cleared by 3x3 bloom!
+	fit_game.call("set_custom_tray_piece", 0, [Vector2i(0, 0)], "heart", "")
+	fit_game.call("set_custom_tray_piece", 1, [Vector2i(0, 0)], "brain", "")
+	fit_game.call("set_custom_tray_piece", 2, [Vector2i(0, 0)], "stomach", "")
+	var fit_res: Dictionary = fit_game.call("place_tray_piece", 0, Vector2i(3, 4))
+	_assert_true(bool(fit_res.get("placed", false)), "Nadi Fit places piece at intersection (3,4)")
+	_assert_eq(int(fit_res.get("lines_cleared", 0)), 2, "Nadi Fit detects simultaneous row+col Cross-Pulse (2 lines)")
+	_assert_eq(int(fit_res.get("toxins_cleared", 0)), 1, "Nadi Fit Cross-Pulse purifies Villain Toxin on cleared column")
+	_assert_eq(str((fit_game.call("get_cell", Vector2i(4, 6)) as Dictionary).get("kind", "")), "empty", "Salad bonus cell triggers 3x3 surrounding clear")
+
+	# 4-Rotation Game-Over Guard: board has ONLY 1 vertical 1x2 slot open at (7,6)-(7,7), piece is horizontal 2x1!
+	fit_game.call("clear_grid")
+	for r in range(8):
+		for c in range(8):
+			if not (c == 7 and (r == 6 or r == 7)):
+				fit_game.call("set_organ_cell", Vector2i(c, r), "kidneys")
+	fit_game.call("set_custom_tray_piece", 0, [Vector2i(0, 0), Vector2i(1, 0)], "heart", "")
+	(fit_game.get("tray_pieces") as Array)[1] = {}
+	(fit_game.get("tray_pieces") as Array)[2] = {}
+	_assert_true(not bool(fit_game.call("can_place_cells", [Vector2i(0, 0), Vector2i(1, 0)], Vector2i(7, 6))), "Unrotated horizontal domino cannot fit in 1x2 vertical slot")
+	_assert_true(bool(fit_game.call("can_place_any_remaining_piece")), "Nadi Fit 4-rotation guard keeps game alive because 90-deg rotation fits!")
+	fit_game.queue_free()
+
+	# 3. Nadi Merge (2D Suika Circle Physics + Atomic Merge Lock + Fruit Catalyst + Toxin Purify + Golden Heart Supernova)
+	var merge_script: GDScript = load("res://scripts/arcade/nadi_merge_game.gd")
+	_assert_true(merge_script != null, "NadiMergeGame script loads cleanly")
+	var merge_game: Control = merge_script.new()
+	merge_game.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	merge_game.size = Vector2(980, 1460)
+	root.add_child(merge_game)
+	merge_game.call("setup_game", 34002)
+
+	# 3 overlapping tier-0 balls -> atomic lock merges ONLY 2 into 1 tier-1 ball, leaving 1 tier-0 ball (total 2 balls, zero duplication!)
+	merge_game.call("clear_balls")
+	merge_game.call("spawn_ball_direct", "organ", 0, Vector2(460, 1100))
+	merge_game.call("spawn_ball_direct", "organ", 0, Vector2(472, 1100))
+	merge_game.call("spawn_ball_direct", "organ", 0, Vector2(484, 1100))
+	merge_game.call("spawn_ball_direct", "toxin", 0, Vector2(475, 1045), "overload")
+	_assert_eq(int(merge_game.call("count_toxins")), 1, "Nadi Merge has 1 Villain Toxin sphere before merge")
+	merge_game.call("step_physics", 0.05)
+	var post_balls: Array = merge_game.get("balls")
+	_assert_eq(post_balls.size(), 2, "3 touching tier-0 balls merge atomically into 1 tier-1 + 1 tier-0 (and purify adjacent toxin)")
+	_assert_eq(int(merge_game.call("count_toxins")), 0, "Adjacent Villain Toxin sphere purified by merge shockwave")
+
+	# Antioxidant Fruit ("catalyst") upgrades touched tier-2 Kidneys -> tier-3 Lungs!
+	merge_game.call("clear_balls")
+	merge_game.call("spawn_ball_direct", "organ", 2, Vector2(480, 1120))
+	merge_game.call("spawn_ball_direct", "catalyst", 0, Vector2(490, 1120))
+	merge_game.call("step_physics", 0.05)
+	var cat_balls: Array = merge_game.get("balls")
+	_assert_eq(cat_balls.size(), 1, "Catalyst merges cleanly into target organ sphere")
+	_assert_eq(int((cat_balls[0] as Dictionary).get("tier", -1)), 3, "Antioxidant Fruit catalyst evolves tier-2 Kidneys into tier-3 Lungs")
+
+	# Two Tier-6 Golden Hearts -> Sanctuary Supernova (+1500+ score & Fever ignite)
+	merge_game.call("clear_balls")
+	var pre_super_sc := int(merge_game.get("score"))
+	merge_game.call("spawn_ball_direct", "organ", 6, Vector2(470, 1060))
+	merge_game.call("spawn_ball_direct", "organ", 6, Vector2(495, 1060))
+	merge_game.call("step_physics", 0.05)
+	_assert_eq((merge_game.get("balls") as Array).size(), 0, "Two Tier-6 Hearts vanish in Sanctuary Supernova")
+	_assert_true(int(merge_game.get("score")) >= pre_super_sc + 1500, "Golden Heart Supernova awards >= 1500 bonus points")
+	_assert_true(bool(merge_game.call("is_fever_active")), "Golden Heart Supernova ignites Zona Harmoni Fever Mode")
+	merge_game.queue_free()
+
+	# 4. Nadi Sort (Solver-Verified 100% Solvable Tubes + Toxin Seal + Unlimited Undo + Free +1 Tube)
+	var sort_script: GDScript = load("res://scripts/arcade/nadi_sort_game.gd")
+	_assert_true(sort_script != null, "NadiSortGame script loads cleanly")
+	var sort_game: Control = sort_script.new()
+	sort_game.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	sort_game.size = Vector2(980, 1460)
+	root.add_child(sort_game)
+	sort_game.call("setup_game", 34003)
+	_assert_eq(int(sort_game.call("count_pure_tubes")), 0, "Wave 1 Nadi Sort starts with 0 pre-completed tubes")
+
+	sort_game.call("generate_wave", 3)
+	_assert_true(int(sort_game.get("sealed_tube_idx")) >= 0, "Wave 3 Nadi Sort places Villain Toxin seal on an empty tube")
+	_assert_true(bool(sort_game.call("_verify_solvable_dfs", sort_game.get("tubes"), int(sort_game.get("sealed_tube_idx")), int(sort_game.get("goal_pure_tubes")))), "Wave 3 Nadi Sort state is verified 100% solvable by DFS solver")
+
+	# Controlled pour + undo + seal shatter verification (bottom = index 0, top = back())
+	var custom_tubes: Array = [
+		["heart", "heart", "heart"],
+		["brain", "brain", "brain", "heart"],
+		["brain"],
+		["lungs", "lungs", "lungs", "kidneys"],
+		["kidneys", "kidneys", "kidneys", "lungs"],
+		[],
+		[]
+	]
+	sort_game.set("tubes", custom_tubes)
+	sort_game.set("goal_pure_tubes", 4)
+	sort_game.set("sealed_tube_idx", 6)
+	var pour_r: Dictionary = sort_game.call("pour_tube", 1, 0)
+	_assert_true(bool(pour_r.get("poured", false)), "Valid matching top-organ pour succeeds")
+	_assert_true(bool(pour_r.get("became_pure", false)), "Completing 4 hearts marks tube pure")
+	_assert_true(bool(pour_r.get("unlocked_seal", false)) and int(sort_game.get("sealed_tube_idx")) == -1, "First pure tube shatters Villain Toxin seal")
+	_assert_true(bool(sort_game.call("undo_last_move")), "Unlimited free Undo reverses last pour")
+	_assert_eq(((sort_game.get("tubes") as Array)[0] as Array).size(), 3, "Undo restores source/dest tube contents")
+	var pre_tube_cnt := (sort_game.get("tubes") as Array).size()
+	_assert_true(bool(sort_game.call("add_extra_tube")), "Free +1 Tube helper adds an extra empty tube")
+	_assert_eq((sort_game.get("tubes") as Array).size(), pre_tube_cnt + 1, "Tube count incremented by +1")
+	_assert_true(not bool(sort_game.call("add_extra_tube")), "+1 Tube helper is capped to 1x per wave")
+	sort_game.queue_free()
+
+	# 5. Nadi Memori (Brain Synapse Boss Cards + Input Lock + Heal Pair + dr. Erta MedicalFactDeck Card)
+	var mem_script: GDScript = load("res://scripts/arcade/nadi_memory_game.gd")
+	_assert_true(mem_script != null, "NadiMemoryGame script loads cleanly")
+	var mem_game: Control = mem_script.new()
+	mem_game.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	mem_game.size = Vector2(980, 1460)
+	root.add_child(mem_game)
+	mem_game.call("setup_game", 34004)
+	_assert_eq(str(mem_game.get("phase")), "peek", "Nadi Memori starts in 2.0s opening peek phase")
+	mem_game.call("finish_opening_peek")
+	_assert_eq(str(mem_game.get("phase")), "ready", "finish_opening_peek transitions Nadi Memori to ready")
+
+	# Controlled cards: 0,1 = heart pair; 2,3 = care heal pair; 4 = brain; 5 = lungs
+	mem_game.call("set_card_for_test", 0, "organ", "heart")
+	mem_game.call("set_card_for_test", 1, "organ", "heart")
+	mem_game.call("set_card_for_test", 2, "heal", "care")
+	mem_game.call("set_card_for_test", 3, "heal", "care")
+	mem_game.call("set_card_for_test", 4, "organ", "brain")
+	mem_game.call("set_card_for_test", 5, "organ", "lungs")
+
+	# Mismatch test + 3rd card input lock!
+	mem_game.call("flip_card", 4)
+	var mm_res: Dictionary = mem_game.call("flip_card", 5)
+	_assert_true(bool(mm_res.get("flipped", false)) and not bool(mm_res.get("matched", true)), "Flipping brain + lungs registers mismatch")
+	_assert_eq(str(mem_game.get("phase")), "resolving_mismatch", "Mismatch enters 0.68s study hold phase")
+	var blocked_3rd: Dictionary = mem_game.call("flip_card", 0)
+	_assert_true(bool(blocked_3rd.get("busy", false)) and not bool(blocked_3rd.get("flipped", true)), "3rd card tap during mismatch hold is strictly locked out")
+	mem_game.call("advance_animations", 0.75)
+	_assert_eq(str(mem_game.get("phase")), "ready", "Mismatch hold finishes cleanly back to ready")
+	_assert_eq(int(mem_game.get("pulse_hp")), 92, "Boss attack deducts -8 Pulse HP on mismatch (100 -> 92)")
+
+	# Salad/Fruit Heal Pair restores +20 HP (capped at 100)
+	mem_game.set("pulse_hp", 70)
+	mem_game.call("flip_card", 2)
+	var heal_res: Dictionary = mem_game.call("flip_card", 3)
+	_assert_true(bool(heal_res.get("matched", false)), "Flipping 2 Salad cards matches cleanly")
+	_assert_eq(int(mem_game.get("pulse_hp")), 90, "Matching Salad/Fruit pair heals +20 Pulse HP (70 -> 90)")
+
+	# Defeating Villain Boss opens dr. Erta Medical Fact reward card (+25 HP)
+	mem_game.set("boss_hp", 20)
+	mem_game.set("pulse_hp", 70)
+	mem_game.call("flip_card", 0)
+	var kill_res: Dictionary = mem_game.call("flip_card", 1)
+	_assert_true(bool(kill_res.get("boss_defeated", false)), "Matching organ pair defeats low-HP Villain Boss")
+	_assert_eq(str(mem_game.get("phase")), "fact_reward", "Defeating Boss opens dr. Erta Health Insight reward phase")
+	_assert_eq(int(mem_game.get("pulse_hp")), 95, "Defeating Boss grants +25 Pulse HP recovery (70 -> 95)")
+	var drawn_fact: Dictionary = mem_game.get("last_drawn_fact")
+	_assert_true(not drawn_fact.is_empty() and str(drawn_fact.get("text_id", "")) != "", "dr. Erta Health Insight card draws bilingual fact from MedicalFactDeck")
+	mem_game.call("advance_to_next_boss")
+	_assert_eq(int(mem_game.get("wave")), 2, "advance_to_next_boss starts Wave 2 Villain Boss")
+	mem_game.queue_free()
+
+	# 6. MainController 8-Mode Sanctuary Super-Hub (2-Page 2x2 Switcher + All 7 Arcade Modes Launch)
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	main_inst.show_screen("menu")
+
+	_assert_true((main_inst.get("_mode_grid_p1") as Control).visible, "Menu starts on Pack 1/2 (Chain, Block, Swap, Shooter)")
+	_assert_true(not (main_inst.get("_mode_grid_p2") as Control).visible, "Pack 2/2 grid is initially hidden so 0 vertical pixels are added")
+	main_inst.call("set_menu_mode_page", 1)
+	_assert_true(not (main_inst.get("_mode_grid_p1") as Control).visible, "Switching to Pack 2/2 hides Pack 1/2 grid")
+	_assert_true((main_inst.get("_mode_grid_p2") as Control).visible, "Switching to Pack 2/2 reveals Fit, Merge, Sort, Memori")
+
+	for mkey in ["fit", "merge", "sort", "memory"]:
+		var gnode: Control = main_inst.call("start_arcade_mode", mkey, 34010)
+		_assert_true(gnode != null, "Arcade Super-Hub launches new mode cleanly: " + mkey)
+		_assert_eq(str(main_inst.get("_current_screen")), "arcade", "Host Arcade active for new mode: " + mkey)
+
+	main_inst.queue_free()
+
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
 
 
 

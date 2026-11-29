@@ -2,8 +2,8 @@
   "codename": "NADILOOPA",
   "working_title_notice": "Internal codename only; not trademark-cleared.",
   "package_id": "com.nadiloopa.puzzle",
-  "version": "3.3.0",
-  "version_code": 18,
+  "version": "3.4.0",
+  "version_code": 19,
   "default_language": "en",
   "supported_languages": ["en", "id"],
   "grid": {

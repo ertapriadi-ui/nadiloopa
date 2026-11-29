@@ -8,6 +8,7 @@ const SCHEMA_VERSION: int = 2
 const MAX_LEVELS: int = 100
 const SAVE_PATH: String = "user://nadiloopa_save_v1.json"
 const BACKUP_PATH: String = "user://nadiloopa_save_v1.bak.json"
+const ARCADE_MODES := ["block", "swap", "shooter", "fit", "merge", "sort", "memory"]
 
 var data: Dictionary = {}
 var last_load_recovered_from_corruption: bool = false
@@ -74,7 +75,11 @@ func create_default_data() -> Dictionary:
 		"arcade_best_scores": {
 			"block": 0,
 			"swap": 0,
-			"shooter": 0
+			"shooter": 0,
+			"fit": 0,
+			"merge": 0,
+			"sort": 0,
+			"memory": 0
 		},
 		"stats": {
 			"total_chains": 0,
@@ -175,6 +180,13 @@ func _compute_checksum(payload: Dictionary) -> String:
 			maxi(0, int(abs_d.get("swap", 0))),
 			maxi(0, int(abs_d.get("shooter", 0)))
 		])
+		if abs_d.has("fit") or abs_d.has("merge") or abs_d.has("sort") or abs_d.has("memory"):
+			parts.append("arc2=%d:%d:%d:%d" % [
+				maxi(0, int(abs_d.get("fit", 0))),
+				maxi(0, int(abs_d.get("merge", 0))),
+				maxi(0, int(abs_d.get("sort", 0))),
+				maxi(0, int(abs_d.get("memory", 0)))
+			])
 	return "|".join(parts).sha256_text()
 
 
@@ -232,7 +244,7 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 		}
 	if d.has("arcade_best_scores") and typeof(d["arcade_best_scores"]) == TYPE_DICTIONARY:
 		var abs_in: Dictionary = d["arcade_best_scores"]
-		for mk in ["block", "swap", "shooter"]:
+		for mk in ARCADE_MODES:
 			clean["arcade_best_scores"][mk] = maxi(0, int(abs_in.get(mk, 0)))
 
 	var dq_in: Variant = d.get("daily_quests", {})
@@ -676,10 +688,13 @@ func get_arcade_best_score(mode_key: String) -> int:
 
 
 func record_arcade_score(mode_key: String, score: int) -> Dictionary:
-	if mode_key not in ["block", "swap", "shooter"]:
+	if mode_key not in ARCADE_MODES:
 		return {"best_score": 0, "is_new_best": false, "coins_earned": 0}
 	if not data.has("arcade_best_scores") or typeof(data["arcade_best_scores"]) != TYPE_DICTIONARY:
-		data["arcade_best_scores"] = {"block": 0, "swap": 0, "shooter": 0}
+		data["arcade_best_scores"] = create_default_data()["arcade_best_scores"]
+	for mk in ARCADE_MODES:
+		if not data["arcade_best_scores"].has(mk):
+			data["arcade_best_scores"][mk] = 0
 	var clean_score := maxi(0, score)
 	var prev_best := maxi(0, int(data["arcade_best_scores"].get(mode_key, 0)))
 	var is_new_best := clean_score > prev_best and clean_score > 0
@@ -697,6 +712,20 @@ func record_arcade_score(mode_key: String, score: int) -> Dictionary:
 		"is_new_best": is_new_best,
 		"coins_earned": coins_earned
 	}
+
+
+func record_arcade_activity(chains_add: int, loops_add: int, healthy_add: int, overloads_add: int = 0, date_str: String = "", persist: bool = true) -> void:
+	var use_date := date_str if date_str != "" else Time.get_date_string_from_system()
+	record_daily_quest_progress(use_date, maxi(0, chains_add), maxi(0, loops_add), maxi(0, healthy_add))
+	if not data.has("stats") or typeof(data["stats"]) != TYPE_DICTIONARY:
+		data["stats"] = {"total_chains": 0, "total_loops": 0, "total_abilities_used": 0, "total_overloads_cleared": 0}
+	var st: Dictionary = data["stats"]
+	st["total_chains"] = maxi(0, int(st.get("total_chains", 0))) + maxi(0, chains_add)
+	st["total_loops"] = maxi(0, int(st.get("total_loops", 0))) + maxi(0, loops_add)
+	st["total_overloads_cleared"] = maxi(0, int(st.get("total_overloads_cleared", 0))) + maxi(0, overloads_add)
+	if persist:
+		save_to_disk()
+		progress_changed.emit()
 
 
 func get_organ_score_multiplier(organ_key: String = "") -> float:
