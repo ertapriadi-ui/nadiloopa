@@ -1,0 +1,885 @@
+class_name NadiMemoryGame
+extends Control
+## Nadi Memori (Brain Synapse XL Card RPG vs Villain Bosses — v3.4.0 Edition):
+## Comfortable 2.0s opening card peek, XL 3D card flip animations, 100 Pulse Energy HP,
+## matching Organ pairs fire Lab-scaled strikes at Villain Bosses, Salad/Fruit pairs heal +20 HP,
+## 8s Zona Harmoni (x2 Damage & Score), and dr. Erta XL Health Insight card rewards after each Boss!
+
+signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+
+const PEEK_DURATION_SEC: float = 2.0
+const MISMATCH_HOLD_SEC: float = 0.68
+const MISMATCH_HP_COST: int = 8
+const HEAL_BONUS_HP: int = 20
+const FEVER_DURATION_SEC: float = 8.0
+const ORGANS: Array[String] = ["brain", "heart", "lungs", "kidneys", "stomach", "liver", "muscle"]
+
+const BOSS_ROSTER := [
+	{"name_key": "BOSS_NAME_1", "tex": "res://assets/sprites/events/event_junk_feast.png", "tint": Color(1.0, 0.56, 0.24)},
+	{"name_key": "BOSS_NAME_2", "tex": "res://assets/sprites/events/event_smoke_wave.png", "tint": Color(0.68, 0.76, 0.84)},
+	{"name_key": "BOSS_NAME_3", "tex": "res://assets/sprites/events/event_binge_drinking.png", "tint": Color(0.58, 0.96, 0.36)},
+	{"name_key": "BOSS_NAME_4", "tex": "res://assets/sprites/events/event_all_nighter.png", "tint": Color(0.66, 0.50, 1.0)},
+	{"name_key": "BOSS_NAME_5", "tex": "res://assets/sprites/events/event_wildfire_haze.png", "tint": Color(1.0, 0.38, 0.28)},
+	{"name_key": "BOSS_NAME_6", "tex": "res://assets/sprites/events/event_screen_marathon.png", "tint": Color(0.36, 0.86, 1.0)}
+]
+
+const TILE_TEXTURE_PATHS := {
+	"heart": "res://assets/sprites/tiles/organ_heart.png",
+	"heart_happy": "res://assets/sprites/tiles/organ_heart_happy.png",
+	"brain": "res://assets/sprites/tiles/organ_brain.png",
+	"brain_happy": "res://assets/sprites/tiles/organ_brain_happy.png",
+	"lungs": "res://assets/sprites/tiles/organ_lungs.png",
+	"lungs_happy": "res://assets/sprites/tiles/organ_lungs_happy.png",
+	"kidneys": "res://assets/sprites/tiles/organ_kidneys.png",
+	"kidneys_happy": "res://assets/sprites/tiles/organ_kidneys_happy.png",
+	"stomach": "res://assets/sprites/tiles/organ_stomach.png",
+	"stomach_happy": "res://assets/sprites/tiles/organ_stomach_happy.png",
+	"liver": "res://assets/sprites/tiles/organ_liver.png",
+	"liver_happy": "res://assets/sprites/tiles/organ_liver_happy.png",
+	"muscle": "res://assets/sprites/tiles/organ_muscle.png",
+	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
+	"care": "res://assets/sprites/tiles/special_care.png",
+	"bloom": "res://assets/sprites/tiles/special_bloom.png",
+	"icon_back": "res://assets/icons/launcher_192.png"
+}
+
+var cards: Array[Dictionary] = []
+var cols: int = 4
+var rows: int = 3
+var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+var score: int = 0
+var wave: int = 1
+var pulse_hp: int = 100
+var boss_hp: int = 100
+var boss_max_hp: int = 100
+var pairs_matched_total: int = 0
+var bosses_defeated: int = 0
+var healthy_heals: int = 0
+var match_streak: int = 0
+var fever_gauge: float = 0.0
+var fever_timer: float = 0.0
+var fever_triggers: int = 0
+
+# State machine: "peek" | "ready" | "resolving_mismatch" | "fact_reward"
+var phase: String = "peek"
+var phase_timer: float = PEEK_DURATION_SEC
+var flipped_indices: Array[int] = []
+var last_drawn_fact: Dictionary = {}
+var is_game_over: bool = false
+var is_paused: bool = false
+var force_animate_in_tests: bool = false
+
+var _boss_hit_flash: float = 0.0
+var _projectiles: Array[Dictionary] = []
+var _anim_time: float = 0.0
+
+# Geometry
+var _fever_bar_rect: Rect2 = Rect2()
+var _boss_box_rect: Rect2 = Rect2()
+var _boss_portrait_rect: Rect2 = Rect2()
+var _card_rects: Array[Rect2] = []
+
+var _textures: Dictionary = {}
+var _boss_textures: Array[Texture2D] = []
+var _font_bold: Font
+var _board_canvas: Control
+var _vfx: VFXController
+var _controls_bar: PanelContainer
+var _lbl_tip: Label
+
+# XL dr. Erta Health Insight Overlay on Boss Victory
+var _fact_overlay: PanelContainer
+var _lbl_fact_header: Label
+var _lbl_fact_cat: Label
+var _lbl_fact_body: Label
+var _btn_next_boss: Button
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_load_assets()
+	_build_internal_ui()
+	resized.connect(_on_resized)
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_signal("settings_changed"):
+		sm.connect("settings_changed", _apply_font_sizes)
+	if cards.is_empty():
+		setup_game()
+
+
+func _exit_tree() -> void:
+	_set_fever_audio(false)
+
+
+func is_fever_active() -> bool:
+	return fever_timer > 0.0
+
+
+func _is_xl_text() -> bool:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_setting"):
+		return bool(sm.call("get_setting", "large_text", true))
+	return true
+
+
+func _fs(base_px: int) -> int:
+	return base_px + (3 if _is_xl_text() else 0)
+
+
+func _is_reduce_motion() -> bool:
+	var gm := get_node_or_null("/root/GameManager")
+	if gm != null and gm.has_method("is_reduce_motion"):
+		return bool(gm.call("is_reduce_motion"))
+	return false
+
+
+func _loc_tr(key: String, params: Dictionary = {}) -> String:
+	var lm := get_node_or_null("/root/LocalizationManager")
+	if lm != null and lm.has_method("tr_key"):
+		return str(lm.call("tr_key", key, params))
+	var fb := key
+	for k in params.keys():
+		fb = fb.replace("{%s}" % str(k), str(params[k]))
+	return fb
+
+
+func _is_indonesian() -> bool:
+	var lm := get_node_or_null("/root/LocalizationManager")
+	if lm != null:
+		return str(lm.get("current_locale")) == "id"
+	return false
+
+
+func _play_sfx(ev: String, pitch: float = 1.0, vol_db: float = 0.0) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", ev, pitch, vol_db)
+
+
+func _play_combo_scale(step: int) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("play_combo_scale_sfx"):
+		am.call("play_combo_scale_sfx", step, is_fever_active())
+
+
+func _set_fever_audio(active: bool) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("set_fever_music_boost"):
+		am.call("set_fever_music_boost", active)
+
+
+func _haptic(ms: int = 14) -> void:
+	var gm := get_node_or_null("/root/GameManager")
+	if gm != null and gm.has_method("trigger_haptic"):
+		gm.call("trigger_haptic", ms)
+
+
+func _organ_level(organ_key: String) -> int:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_organ_level"):
+		return int(sm.call("get_organ_level", organ_key))
+	return 1
+
+
+func _organ_mult() -> float:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_organ_score_multiplier"):
+		return float(sm.call("get_organ_score_multiplier"))
+	return 1.0
+
+
+func _load_assets() -> void:
+	for k in TILE_TEXTURE_PATHS.keys():
+		var p: String = TILE_TEXTURE_PATHS[k]
+		if ResourceLoader.exists(p):
+			_textures[k] = load(p)
+	_boss_textures.clear()
+	for binfo in BOSS_ROSTER:
+		var bp := str(binfo["tex"])
+		_boss_textures.append(load(bp) if ResourceLoader.exists(bp) else null)
+	_font_bold = load("res://assets/fonts/Inter-SemiBold.ttf") if ResourceLoader.exists("res://assets/fonts/Inter-SemiBold.ttf") else ThemeDB.fallback_font
+
+
+func _make_panel_box(bg: Color, radius: int, border: Color, bw: int, pad_h: int = 16, pad_v: int = 12) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(radius)
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	return sb
+
+
+func _style_ctrl_btn(btn: Button, bg: Color, font_px: int = 34) -> void:
+	btn.add_theme_font_override("font", _font_bold)
+	btn.add_theme_font_size_override("font_size", font_px)
+	btn.add_theme_color_override("font_color", Color.WHITE)
+	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.10, 0.12, 0.85))
+	btn.add_theme_constant_override("outline_size", 5)
+	var normal := _make_panel_box(bg, 22, bg.darkened(0.34), 2, 22, 14)
+	normal.border_width_bottom = 8
+	var hover := _make_panel_box(bg.lightened(0.10), 22, bg.darkened(0.28), 2, 22, 14)
+	hover.border_width_bottom = 8
+	var pressed := _make_panel_box(bg.darkened(0.10), 22, bg.darkened(0.40), 2, 22, 16)
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+
+
+func _build_internal_ui() -> void:
+	var root_vb := VBoxContainer.new()
+	root_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root_vb.add_theme_constant_override("separation", 8)
+	add_child(root_vb)
+
+	_board_canvas = Control.new()
+	_board_canvas.name = "MemoryArenaCanvas"
+	_board_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_board_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_board_canvas.custom_minimum_size = Vector2(0, 460)
+	_board_canvas.draw.connect(_draw_canvas)
+	_board_canvas.gui_input.connect(_on_canvas_gui_input)
+	_board_canvas.resized.connect(_on_resized)
+	root_vb.add_child(_board_canvas)
+
+	_vfx = VFXController.new()
+	_vfx.name = "VFXController"
+	_board_canvas.add_child(_vfx)
+	_vfx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	# XL dr. Erta Health Fact Reward Card Overlay (centered inside _board_canvas)
+	_fact_overlay = PanelContainer.new()
+	_fact_overlay.visible = false
+	_fact_overlay.set_anchors_preset(Control.PRESET_CENTER)
+	_fact_overlay.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_fact_overlay.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_fact_overlay.custom_minimum_size = Vector2(880, 420)
+	_fact_overlay.add_theme_stylebox_override("panel", _make_panel_box(Color(0.995, 0.99, 0.96, 0.98), 30, Color(0.96, 0.78, 0.30, 0.96), 5, 28, 24))
+	_board_canvas.add_child(_fact_overlay)
+
+	var f_vb := VBoxContainer.new()
+	f_vb.add_theme_constant_override("separation", 16)
+	_fact_overlay.add_child(f_vb)
+
+	_lbl_fact_header = Label.new()
+	_lbl_fact_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_fact_header.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_fact_header.add_theme_font_override("font", _font_bold)
+	_lbl_fact_header.add_theme_color_override("font_color", Color(0.06, 0.44, 0.36))
+	f_vb.add_child(_lbl_fact_header)
+
+	_lbl_fact_cat = Label.new()
+	_lbl_fact_cat.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_fact_cat.add_theme_font_override("font", _font_bold)
+	_lbl_fact_cat.add_theme_color_override("font_color", Color(0.68, 0.38, 0.06))
+	f_vb.add_child(_lbl_fact_cat)
+
+	_lbl_fact_body = Label.new()
+	_lbl_fact_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_fact_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_fact_body.custom_minimum_size = Vector2(800, 140)
+	_lbl_fact_body.add_theme_font_override("font", _font_bold)
+	_lbl_fact_body.add_theme_color_override("font_color", Color(0.06, 0.20, 0.22))
+	f_vb.add_child(_lbl_fact_body)
+
+	_btn_next_boss = Button.new()
+	_btn_next_boss.custom_minimum_size = Vector2(0, 94)
+	_btn_next_boss.pressed.connect(func(): advance_to_next_boss())
+	f_vb.add_child(_btn_next_boss)
+
+	_controls_bar = PanelContainer.new()
+	_controls_bar.add_theme_stylebox_override("panel", _make_panel_box(Color(0.995, 0.99, 0.965, 0.97), 26, Color(0.92, 0.76, 0.38, 0.92), 4, 18, 12))
+	root_vb.add_child(_controls_bar)
+
+	_lbl_tip = Label.new()
+	_lbl_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_tip.add_theme_font_override("font", _font_bold)
+	_lbl_tip.add_theme_color_override("font_color", Color(0.05, 0.25, 0.24))
+	_controls_bar.add_child(_lbl_tip)
+
+	_apply_font_sizes()
+	refresh_localized_texts()
+
+
+func _apply_font_sizes() -> void:
+	if is_instance_valid(_lbl_tip):
+		_lbl_tip.add_theme_font_size_override("font_size", _fs(29))
+	if is_instance_valid(_lbl_fact_header):
+		_lbl_fact_header.add_theme_font_size_override("font_size", _fs(34))
+	if is_instance_valid(_lbl_fact_cat):
+		_lbl_fact_cat.add_theme_font_size_override("font_size", _fs(29))
+	if is_instance_valid(_lbl_fact_body):
+		_lbl_fact_body.add_theme_font_size_override("font_size", _fs(31))
+	if is_instance_valid(_btn_next_boss):
+		_style_ctrl_btn(_btn_next_boss, Color(0.08, 0.64, 0.46), _fs(35))
+
+
+func refresh_localized_texts() -> void:
+	_apply_font_sizes()
+	if is_instance_valid(_lbl_tip):
+		_lbl_tip.text = _loc_tr("MEMORY_TIP")
+	if is_instance_valid(_lbl_fact_header):
+		_lbl_fact_header.text = _loc_tr("MEMORY_FACT_TITLE")
+	if is_instance_valid(_btn_next_boss):
+		_btn_next_boss.text = _loc_tr("MEMORY_BTN_NEXT_BOSS")
+	_refresh_fact_card_texts()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _refresh_fact_card_texts() -> void:
+	if last_drawn_fact.is_empty():
+		return
+	var is_id := _is_indonesian()
+	if is_instance_valid(_lbl_fact_cat):
+		_lbl_fact_cat.text = "• %s •" % str(last_drawn_fact.get("cat_id" if is_id else "cat_en", "Sanctuary"))
+	if is_instance_valid(_lbl_fact_body):
+		_lbl_fact_body.text = str(last_drawn_fact.get("text_id" if is_id else "text_en", ""))
+
+
+func set_paused(paused: bool) -> void:
+	is_paused = paused
+	if paused:
+		_set_fever_audio(false)
+	elif is_fever_active():
+		_set_fever_audio(true)
+
+
+func setup_game(seed_val: int = 0) -> void:
+	if seed_val != 0:
+		rng.seed = seed_val
+	else:
+		rng.randomize()
+
+	score = 0
+	wave = 1
+	pulse_hp = 100
+	pairs_matched_total = 0
+	bosses_defeated = 0
+	healthy_heals = 0
+	match_streak = 0
+	fever_gauge = 0.0
+	fever_timer = 0.0
+	fever_triggers = 0
+	is_game_over = false
+	is_paused = false
+	_projectiles.clear()
+	_set_fever_audio(false)
+	if is_instance_valid(_fact_overlay):
+		_fact_overlay.visible = false
+
+	_start_boss_wave(1)
+	_emit_hud()
+
+
+func _start_boss_wave(wave_num: int) -> void:
+	wave = maxi(1, wave_num)
+	if wave == 1:
+		cols = 4
+		rows = 3
+		boss_max_hp = 120
+	elif wave <= 3:
+		cols = 4
+		rows = 4
+		boss_max_hp = 160 + (wave - 2) * 35
+	else:
+		cols = 4
+		rows = 5
+		boss_max_hp = 220 + (wave - 4) * 40
+	boss_hp = boss_max_hp
+	_deal_new_card_deck(PEEK_DURATION_SEC)
+
+
+func _deal_new_card_deck(peek_sec: float) -> void:
+	cards.clear()
+	flipped_indices.clear()
+	var total_cards := cols * rows
+	var num_pairs := total_cards / 2
+	var pair_defs: Array[Dictionary] = []
+
+	# Always include at least 1 healing Salad/Fruit pair so player can recover Pulse HP!
+	pair_defs.append({"kind": "heal", "sprite": "care" if (wave % 2 == 1) else "bloom"})
+	if num_pairs >= 8:
+		pair_defs.append({"kind": "heal", "sprite": "bloom"})
+
+	var org_idx := 0
+	while pair_defs.size() < num_pairs:
+		var ok := str(ORGANS[(org_idx + wave - 1) % ORGANS.size()])
+		pair_defs.append({"kind": "organ", "sprite": ok})
+		org_idx += 1
+
+	var deck: Array[Dictionary] = []
+	for pd in pair_defs:
+		for _copy in range(2):
+			deck.append({
+				"kind": str(pd["kind"]),
+				"sprite": str(pd["sprite"]),
+				"matched": false,
+				"face_up": true,
+				"flip_vis": 1.0 # 1.0 = face up, 0.0 = face down
+			})
+
+	for i in range(deck.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp := deck[i]
+		deck[i] = deck[j]
+		deck[j] = tmp
+
+	cards = deck
+	phase = "peek"
+	phase_timer = peek_sec * (0.75 if _is_reduce_motion() else 1.0)
+	_recompute_geometry()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func finish_opening_peek() -> void:
+	if phase != "peek":
+		return
+	for c in cards:
+		if not bool(c["matched"]):
+			c["face_up"] = false
+			c["flip_vis"] = 0.0
+	phase = "ready"
+	phase_timer = 0.0
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func count_unmatched_pairs() -> int:
+	var rem := 0
+	for c in cards:
+		if not bool(c.get("matched", false)):
+			rem += 1
+	return rem / 2
+
+
+func set_card_for_test(idx: int, kind: String, sprite: String) -> void:
+	if idx < 0 or idx >= cards.size():
+		return
+	cards[idx]["kind"] = kind
+	cards[idx]["sprite"] = sprite
+	cards[idx]["matched"] = false
+	cards[idx]["face_up"] = false
+	cards[idx]["flip_vis"] = 0.0
+
+
+func flip_card(idx: int) -> Dictionary:
+	# Anti-Bug Invariant #5: Strictly ignore taps during "peek", "resolving_mismatch", or "fact_reward"!
+	if is_game_over or is_paused or phase != "ready":
+		return {"flipped": false, "busy": true}
+	if idx < 0 or idx >= cards.size():
+		return {"flipped": false}
+	var card: Dictionary = cards[idx]
+	if bool(card["matched"]) or bool(card["face_up"]) or idx in flipped_indices:
+		return {"flipped": false}
+	if flipped_indices.size() >= 2:
+		return {"flipped": false, "busy": true}
+
+	card["face_up"] = true
+	flipped_indices.append(idx)
+	_play_sfx("tile_select", 1.10, -2.0)
+	_haptic(10)
+
+	if flipped_indices.size() < 2:
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
+		return {"flipped": true, "resolved": false}
+
+	# Two cards are now face-up -> evaluate match vs mismatch!
+	var i0 := flipped_indices[0]
+	var i1 := flipped_indices[1]
+	var c0: Dictionary = cards[i0]
+	var c1: Dictionary = cards[i1]
+
+	if str(c0["sprite"]) == str(c1["sprite"]):
+		c0["matched"] = true
+		c1["matched"] = true
+		flipped_indices.clear()
+		var res := _resolve_matched_pair(i0, i1, str(c0["kind"]), str(c0["sprite"]))
+		res["flipped"] = true
+		res["resolved"] = true
+		res["matched"] = true
+		return res
+
+	# Mismatch: hold both cards face-up for 0.68s so player can comfortably memorize them!
+	phase = "resolving_mismatch"
+	phase_timer = MISMATCH_HOLD_SEC
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {
+		"flipped": true,
+		"resolved": false,
+		"matched": false
+	}
+
+
+func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Dictionary:
+	pairs_matched_total += 1
+	match_streak += 1
+	_play_combo_scale(match_streak)
+
+	if not is_fever_active():
+		fever_gauge = clampf(fever_gauge + 0.34, 0.0, 1.0)
+		if fever_gauge >= 1.0 or match_streak >= 3:
+			_ignite_fever_mode()
+
+	var fever_mult := 2.0 if is_fever_active() else 1.0
+	var healed := 0
+	var dmg := 0
+
+	if kind == "heal":
+		healthy_heals += 1
+		var before_hp := pulse_hp
+		pulse_hp = mini(100, pulse_hp + HEAL_BONUS_HP)
+		healed = pulse_hp - before_hp
+		dmg = int(round(28.0 * fever_mult))
+		_play_sfx("shield_activate", 1.12)
+	else:
+		var olv := _organ_level(sprite)
+		dmg = int(round(float(35 + olv * 7) * fever_mult))
+		_play_sfx("match_large" if dmg >= 60 else "match_small", 1.10)
+
+	boss_hp = maxi(0, boss_hp - dmg)
+	_boss_hit_flash = 0.26
+	_haptic(24)
+
+	var pts := int(round(float(140 + dmg * 2 + match_streak * 25) * fever_mult * _organ_mult()))
+	score += pts
+
+	if i0 < _card_rects.size() and i1 < _card_rects.size():
+		var p_mid := (_card_rects[i0].get_center() + _card_rects[i1].get_center()) * 0.5
+		_projectiles.append({
+			"from": p_mid,
+			"to": _boss_portrait_rect.get_center(),
+			"elapsed": 0.0,
+			"duration": 0.24,
+			"sprite": sprite
+		})
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_tile_burst(_card_rects[i0].get_center(), sprite, 84, true)
+			_vfx.spawn_tile_burst(_card_rects[i1].get_center(), sprite, 84, true)
+			_vfx.spawn_floating_text(p_mid, "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(38))
+
+	var boss_defeated_now := false
+	if boss_hp <= 0:
+		boss_defeated_now = true
+		_on_boss_defeated()
+	elif count_unmatched_pairs() == 0:
+		# All cards cleared while Boss still has HP -> deal a fresh deck cleanly!
+		_deal_new_card_deck(1.6)
+
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+	return {
+		"damage_dealt": dmg,
+		"healed_hp": healed,
+		"score_gained": pts,
+		"boss_defeated": boss_defeated_now
+	}
+
+
+func _complete_mismatch_step() -> void:
+	for idx in flipped_indices:
+		if idx >= 0 and idx < cards.size() and not bool(cards[idx]["matched"]):
+			cards[idx]["face_up"] = false
+	flipped_indices.clear()
+	match_streak = 0
+	pulse_hp = maxi(0, pulse_hp - MISMATCH_HP_COST)
+	_play_sfx("invalid_path", 1.0, -2.5)
+	_haptic(16)
+	phase = "ready"
+	phase_timer = 0.0
+	_emit_hud()
+	if pulse_hp <= 0:
+		_trigger_game_over("MEMORY_REASON_HP")
+	elif is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _on_boss_defeated() -> void:
+	boss_hp = 0
+	bosses_defeated += 1
+	var kill_bonus := int(round(float(400 + wave * 90) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += kill_bonus
+	pulse_hp = mini(100, pulse_hp + 25)
+	_play_sfx("victory", 1.06)
+	_haptic(38)
+
+	var sm := get_node_or_null("/root/SaveManager")
+	last_drawn_fact = MedicalFactDeck.draw_next_fact(sm, rng)
+	if last_drawn_fact.is_empty():
+		last_drawn_fact = {
+			"cat_id": "Otak",
+			"cat_en": "Brain",
+			"text_id": "Melatih daya ingat visual secara rutin memperkuat sambungan sinapsis otak Anda!",
+			"text_en": "Practicing visual memory regularly strengthens synaptic connections in your brain!"
+		}
+	_refresh_fact_card_texts()
+
+	phase = "fact_reward"
+	if is_instance_valid(_fact_overlay):
+		_fact_overlay.visible = true
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(Vector2(_board_canvas.size.x * 0.5, _boss_box_rect.end.y + 36.0), _loc_tr("MEMORY_BANNER_BOSS_DOWN", {"pts": kill_bonus}), Color(1.0, 0.90, 0.28))
+		_vfx.spawn_confetti_burst(Rect2(Vector2.ZERO, _board_canvas.size))
+
+
+func advance_to_next_boss() -> void:
+	if is_game_over or phase != "fact_reward":
+		return
+	if is_instance_valid(_fact_overlay):
+		_fact_overlay.visible = false
+	_play_sfx("level_transition")
+	_start_boss_wave(wave + 1)
+	_emit_hud()
+
+
+func _ignite_fever_mode() -> void:
+	fever_gauge = 0.0
+	fever_timer = FEVER_DURATION_SEC
+	fever_triggers += 1
+	_set_fever_audio(true)
+	_play_sfx("fever_fanfare", 1.0, 0.0)
+	_haptic(36)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(Vector2(_board_canvas.size.x * 0.5, _boss_box_rect.end.y + 40.0), _loc_tr("FEVER_BANNER_START"), Color(1.0, 0.88, 0.24))
+
+
+func _trigger_game_over(reason_key: String) -> void:
+	if is_game_over:
+		return
+	is_game_over = true
+	fever_timer = 0.0
+	_set_fever_audio(false)
+	if is_instance_valid(_fact_overlay):
+		_fact_overlay.visible = false
+	_play_sfx("defeat")
+	_haptic(45)
+	game_over.emit(score, wave, reason_key, {
+		"pairs_matched": pairs_matched_total,
+		"bosses_defeated": bosses_defeated,
+		"healthy_heals": healthy_heals,
+		"fever_triggers": fever_triggers
+	})
+
+
+func _emit_hud() -> void:
+	var sub := _loc_tr("MEMORY_SUB_STATUS", {
+		"wave": wave,
+		"hp": pulse_hp,
+		"left": count_unmatched_pairs()
+	})
+	var prog := clampf(1.0 - (float(boss_hp) / float(maxi(1, boss_max_hp))), 0.0, 1.0)
+	hud_updated.emit(score, wave, sub, prog)
+
+
+func advance_animations(delta: float) -> void:
+	_anim_time += delta
+	var needs_draw := not _is_reduce_motion()
+
+	if fever_timer > 0.0:
+		fever_timer = maxf(0.0, fever_timer - delta)
+		needs_draw = true
+		if fever_timer <= 0.0:
+			_set_fever_audio(false)
+
+	if _boss_hit_flash > 0.0:
+		_boss_hit_flash = maxf(0.0, _boss_hit_flash - delta)
+		needs_draw = true
+
+	if phase == "peek":
+		phase_timer -= delta
+		needs_draw = true
+		if phase_timer <= 0.0:
+			finish_opening_peek()
+	elif phase == "resolving_mismatch":
+		phase_timer -= delta
+		needs_draw = true
+		if phase_timer <= 0.0:
+			_complete_mismatch_step()
+
+	# Smooth 3D horizontal flip interpolation (0 = face down, 1 = face up)
+	for c in cards:
+		var target_f := 1.0 if (bool(c["face_up"]) or bool(c["matched"])) else 0.0
+		var cur_f := float(c["flip_vis"])
+		if absf(cur_f - target_f) > 0.005:
+			c["flip_vis"] = move_toward(cur_f, target_f, delta * 6.2)
+			needs_draw = true
+
+	for i in range(_projectiles.size() - 1, -1, -1):
+		_projectiles[i]["elapsed"] = float(_projectiles[i]["elapsed"]) + delta
+		needs_draw = true
+		if float(_projectiles[i]["elapsed"]) >= float(_projectiles[i]["duration"]):
+			_projectiles.remove_at(i)
+
+	if needs_draw and is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if DisplayServer.get_name() == "headless" and not force_animate_in_tests:
+		return
+	if is_paused:
+		return
+	advance_animations(minf(delta, 0.25))
+
+
+func _on_canvas_gui_input(event: InputEvent) -> void:
+	if is_game_over or is_paused or phase != "ready":
+		return
+	var pt := Vector2(-1, -1)
+	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+		pt = (event as InputEventScreenTouch).position
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		pt = event.position
+	if pt.x >= 0.0:
+		for i in range(_card_rects.size()):
+			if _card_rects[i].has_point(pt):
+				flip_card(i)
+				return
+
+
+func _on_resized() -> void:
+	_recompute_geometry()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _recompute_geometry() -> void:
+	_card_rects.clear()
+	var avail := _board_canvas.size if is_instance_valid(_board_canvas) else Vector2(980.0, 1480.0)
+	if avail.x < 60.0 or avail.y < 60.0:
+		avail = Vector2(980.0, 1480.0)
+
+	var pad_x := 24.0
+	_fever_bar_rect = Rect2(Vector2(pad_x, 8.0), Vector2(avail.x - pad_x * 2.0, 44.0))
+	_boss_box_rect = Rect2(Vector2(pad_x, 60.0), Vector2(avail.x - pad_x * 2.0, 224.0))
+	_boss_portrait_rect = Rect2(Vector2(_boss_box_rect.position.x + 18.0, _boss_box_rect.position.y + 18.0), Vector2(188.0, 188.0))
+
+	var grid_top := _boss_box_rect.end.y + 18.0
+	var grid_avail_h := maxf(260.0, avail.y - grid_top - 14.0)
+	var grid_avail_w := maxf(260.0, avail.x - pad_x * 2.0)
+	var gap := 14.0
+	var cw := floorf((grid_avail_w - float(cols - 1) * gap) / float(cols))
+	var ch := floorf((grid_avail_h - float(rows - 1) * gap) / float(rows))
+	var side := minf(cw, ch)
+	var card_sz := Vector2(side, minf(ch, side * 1.12))
+
+	var total_w := float(cols) * card_sz.x + float(cols - 1) * gap
+	var total_h := float(rows) * card_sz.y + float(rows - 1) * gap
+	var sx := floorf((avail.x - total_w) * 0.5)
+	var sy := grid_top + floorf((grid_avail_h - total_h) * 0.5)
+
+	for r in range(rows):
+		for c in range(cols):
+			_card_rects.append(Rect2(Vector2(sx + float(c) * (card_sz.x + gap), sy + float(r) * (card_sz.y + gap)), card_sz))
+
+
+func _draw_bar(rect: Rect2, ratio: float, fill_col: Color, label_txt: String) -> void:
+	_board_canvas.draw_style_box(_make_panel_box(Color(0.03, 0.12, 0.15, 0.92), 14, Color(0.84, 0.94, 0.92, 0.55), 2, 0, 0), rect)
+	if ratio > 0.01:
+		var fw := (rect.size.x - 6.0) * clampf(ratio, 0.0, 1.0)
+		_board_canvas.draw_style_box(_make_panel_box(fill_col, 11, Color.TRANSPARENT, 0, 0, 0), Rect2(rect.position + Vector2(3, 3), Vector2(maxf(12.0, fw), rect.size.y - 6.0)))
+	if _font_bold != null:
+		var fs_b := _fs(23)
+		var ty := rect.position.y + rect.size.y * 0.5 + float(fs_b) * 0.34
+		_board_canvas.draw_string_outline(_font_bold, Vector2(rect.position.x, ty), label_txt, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, fs_b, 5, Color(0.02, 0.08, 0.10, 0.95))
+		_board_canvas.draw_string(_font_bold, Vector2(rect.position.x, ty), label_txt, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, fs_b, Color.WHITE)
+
+
+func _draw_canvas() -> void:
+	if _card_rects.size() != cards.size():
+		_recompute_geometry()
+
+	# 1. Fever Strip
+	var fever_on := is_fever_active()
+	var f_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var f_txt := _loc_tr("FEVER_CHIP_ACTIVE", {"sec": "%.1f" % fever_timer}) if fever_on else _loc_tr("FEVER_CHIP_GAUGE", {"pct": int(round(fever_gauge * 100.0))})
+	_draw_bar(_fever_bar_rect, f_ratio, Color(0.96, 0.58, 0.08, 0.90) if fever_on else Color(0.10, 0.58, 0.48, 0.82), f_txt)
+
+	# 2. Villain Boss Arena Header + Pulse Energy Bar
+	var b_idx := (wave - 1) % BOSS_ROSTER.size()
+	var b_info: Dictionary = BOSS_ROSTER[b_idx]
+	var b_tint: Color = b_info["tint"]
+	var boss_sb := _make_panel_box(Color(0.10, 0.14, 0.24, 0.90), 26, Color(1.0, 0.90, 0.32, 0.98) if fever_on else b_tint, 4, 0, 0)
+	_board_canvas.draw_style_box(boss_sb, _boss_box_rect)
+
+	var shake_x := sin(_anim_time * 48.0) * 9.0 * (_boss_hit_flash / 0.26) if _boss_hit_flash > 0.0 else 0.0
+	var port_r := Rect2(_boss_portrait_rect.position + Vector2(shake_x, 0.0), _boss_portrait_rect.size)
+	_board_canvas.draw_style_box(_make_panel_box(Color(0.18, 0.08, 0.14, 0.92), 20, b_tint, 3, 0, 0), port_r)
+	if b_idx < _boss_textures.size() and _boss_textures[b_idx] != null:
+		var mod_b := Color(1.6, 1.2, 1.2, 1.0) if _boss_hit_flash > 0.0 else Color.WHITE
+		_board_canvas.draw_texture_rect(_boss_textures[b_idx], port_r.grow(-6.0), false, mod_b)
+
+	var bars_x := _boss_portrait_rect.end.x + 18.0
+	var bars_w := _boss_box_rect.end.x - bars_x - 18.0
+	var boss_name := _loc_tr(str(b_info["name_key"]))
+	var boss_bar_r := Rect2(Vector2(bars_x, _boss_box_rect.position.y + 24.0), Vector2(bars_w, 54.0))
+	var hp_bar_r := Rect2(Vector2(bars_x, _boss_box_rect.position.y + 94.0), Vector2(bars_w, 52.0))
+	_draw_bar(boss_bar_r, float(boss_hp) / float(maxi(1, boss_max_hp)), Color(0.88, 0.24, 0.28), _loc_tr("MEMORY_BOSS_LABEL", {"wave": wave, "name": boss_name, "hp": boss_hp, "max": boss_max_hp}))
+	_draw_bar(hp_bar_r, float(pulse_hp) / 100.0, Color(0.12, 0.72, 0.46), _loc_tr("MEMORY_PULSE_LABEL", {"hp": pulse_hp}))
+
+	if phase == "peek" and _font_bold != null:
+		var peek_txt := _loc_tr("MEMORY_PEEK_BANNER", {"sec": "%.1f" % maxf(0.0, phase_timer)})
+		_board_canvas.draw_string_outline(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(24), 5, Color(0.02, 0.08, 0.10, 0.95))
+		_board_canvas.draw_string(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(24), Color(1.0, 0.94, 0.44))
+
+	# 3. XL 3D Synapse Cards
+	for i in range(cards.size()):
+		if i >= _card_rects.size():
+			break
+		var cr := _card_rects[i]
+		var cd: Dictionary = cards[i]
+		var fv := float(cd["flip_vis"])
+		var is_matched := bool(cd["matched"])
+		# Horizontal 3D flip width compression around card center
+		var fold_w := maxf(0.06, absf(fv * 2.0 - 1.0))
+		var draw_w := cr.size.x * fold_w
+		var draw_r := Rect2(Vector2(cr.get_center().x - draw_w * 0.5, cr.position.y), Vector2(draw_w, cr.size.y))
+
+		if fv < 0.5:
+			# Rich Royal-Teal & Gold Medallion Card Back (unmistakably distinct from face-up organ tiles!)
+			var back_sb := _make_panel_box(Color(0.06, 0.28, 0.36, 0.97), 22, Color(0.96, 0.84, 0.44, 0.96), 4, 0, 0)
+			back_sb.border_width_bottom = 9
+			_board_canvas.draw_style_box(back_sb, draw_r)
+			if fold_w > 0.32:
+				var med_r := minf(draw_w, cr.size.y) * 0.26
+				var cc := draw_r.get_center()
+				_board_canvas.draw_circle(cc, med_r, Color(0.10, 0.42, 0.50, 0.95))
+				_board_canvas.draw_arc(cc, med_r, 0.0, TAU, 28, Color(0.98, 0.86, 0.42, 0.92), 3.5)
+				if _font_bold != null:
+					var q_fs := maxi(24, int(round(med_r * 1.25)))
+					_board_canvas.draw_string_outline(_font_bold, Vector2(draw_r.position.x, cc.y + float(q_fs) * 0.36), "?", HORIZONTAL_ALIGNMENT_CENTER, draw_r.size.x, q_fs, 6, Color(0.03, 0.14, 0.18, 0.95))
+					_board_canvas.draw_string(_font_bold, Vector2(draw_r.position.x, cc.y + float(q_fs) * 0.36), "?", HORIZONTAL_ALIGNMENT_CENTER, draw_r.size.x, q_fs, Color(1.0, 0.94, 0.58))
+		else:
+			# Crisp Cream-Ivory Face-Up Card with Huge Organ / Salad / Fruit Art!
+			var face_bg := Color(0.88, 1.0, 0.92, 0.94) if is_matched else Color(0.995, 0.99, 0.96, 0.98)
+			var face_bd := Color(0.18, 0.82, 0.54, 0.98) if is_matched else Color(0.96, 0.78, 0.32, 0.96)
+			var face_sb := _make_panel_box(face_bg, 22, face_bd, 4, 0, 0)
+			face_sb.border_width_bottom = 9
+			_board_canvas.draw_style_box(face_sb, draw_r)
+
+			var sp_k := str(cd["sprite"])
+			var lookup := (sp_k + "_happy") if _textures.has(sp_k + "_happy") else sp_k
+			var f_tex: Texture2D = _textures.get(lookup, _textures.get(sp_k, null))
+			if f_tex != null:
+				var icon_h := minf(cr.size.x, cr.size.y) * 0.82
+				var isz := Vector2(icon_h * fold_w, icon_h)
+				_board_canvas.draw_texture_rect(f_tex, Rect2(draw_r.get_center() - isz * 0.5, isz), false)
+
+	# 4. Strike Projectiles Flying into Boss!
+	for pr in _projectiles:
+		var t_p := clampf(float(pr["elapsed"]) / maxf(0.01, float(pr["duration"])), 0.0, 1.0)
+		var pos_p := (pr["from"] as Vector2).lerp(pr["to"] as Vector2, t_p * t_p)
+		_board_canvas.draw_circle(pos_p, 26.0, Color(1.0, 0.92, 0.32, 0.85))
+		_board_canvas.draw_circle(pos_p, 15.0, Color.WHITE)
