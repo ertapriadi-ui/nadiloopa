@@ -65,6 +65,8 @@ var _victory_dance_time: float = 0.0
 var _fever_active: bool = false
 var _ftue_spotlight: bool = false
 var _last_layout_size: Vector2 = Vector2.ZERO
+var _live_drag_pos: Vector2 = Vector2.ZERO
+var _live_drag_active: bool = false
 
 var _sb_tray_outer: StyleBoxFlat
 var _sb_tray_inner: StyleBoxFlat
@@ -308,8 +310,16 @@ func refresh_layout_after_show() -> void:
 		_pulse_overlay.queue_redraw()
 
 
+func set_live_drag_pos(pos: Vector2, active: bool) -> void:
+	_live_drag_pos = pos
+	_live_drag_active = active
+	queue_redraw()
+
+
 func set_chain_preview(chain: Array[Vector2i], preview: Dictionary) -> void:
 	_active_chain = chain.duplicate()
+	if _active_chain.is_empty():
+		_live_drag_active = false
 	_endpoint_preview = preview
 	reset_idle_hint()
 	_update_selection_visuals()
@@ -360,12 +370,18 @@ func _update_selection_visuals() -> void:
 	if _active_chain.size() >= 3:
 		ep_id = int(_board_state.get_cell(_active_chain[_active_chain.size() - 1]).get("id", 0))
 
+	var smooth_scale := DisplayServer.get_name() != "headless" and not GameManager.is_reduce_motion()
 	for tid in _tile_nodes.keys():
 		var node: Control = _tile_nodes[tid]
 		if not is_instance_valid(node):
 			continue
 		var is_sel := selected_ids.has(tid)
-		node.scale = Vector2.ONE * (1.18 if tid == ep_id else (1.12 if is_sel else 1.0))
+		var target_sc := Vector2.ONE * (1.20 if tid == ep_id else (1.13 if is_sel else 1.0))
+		if smooth_scale and node.scale.distance_to(target_sc) > 0.01:
+			var tw := node.create_tween()
+			tw.tween_property(node, "scale", target_sc, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		else:
+			node.scale = target_sc
 		node.z_index = 4 if tid == ep_id else (2 if is_sel else 0)
 		var sp := node.get_node_or_null("Sprite") as TextureRect
 		if sp != null and str(node.get_meta("kind", "")) == "organ":
@@ -502,8 +518,8 @@ func animate_turn_resolution(result: Dictionary, on_finished: Callable) -> void:
 		_pulse_overlay.queue_redraw()
 
 	var reduce := GameManager.is_reduce_motion()
-	var clear_dur := 0.08 if reduce else 0.16
-	var drop_dur := 0.08 if reduce else 0.22
+	var clear_dur := 0.12 if reduce else 0.28
+	var drop_dur := 0.12 if reduce else 0.28
 
 	var organ_kind := str(result.get("organ", "heart"))
 	var is_large := bool(result.get("is_large_match", false))
@@ -527,11 +543,19 @@ func animate_turn_resolution(result: Dictionary, on_finished: Callable) -> void:
 				var nkind := str(node.get_meta("base_organ", ""))
 				if nkind == "":
 					nkind = str(node.get_meta("kind", organ_kind))
+				node.z_index = 6
 				_vfx.spawn_tile_burst(pos, nkind, cell_px, is_large or is_loop)
 				var tw := node.create_tween()
-				tw.set_parallel(true)
-				tw.tween_property(node, "scale", Vector2.ZERO, clear_dur).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-				tw.tween_property(node, "modulate:a", 0.0, clear_dur)
+				if reduce:
+					tw.set_parallel(true)
+					tw.tween_property(node, "scale", Vector2.ZERO, clear_dur)
+					tw.tween_property(node, "modulate:a", 0.0, clear_dur)
+				else:
+					# Stage 1: Visible luminous swell (1.0 -> 1.32x) -> Stage 2: Crisp shatter pop!
+					node.modulate = Color(1.38, 1.35, 1.22, 1.0)
+					tw.tween_property(node, "scale", Vector2.ONE * 1.32, clear_dur * 0.36).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+					tw.tween_property(node, "scale", Vector2.ZERO, clear_dur * 0.64).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+					tw.parallel().tween_property(node, "modulate:a", 0.0, clear_dur * 0.56).set_delay(clear_dur * 0.08)
 				tw.chain().tween_callback(node.queue_free)
 			_tile_nodes.erase(tid)
 
@@ -924,10 +948,24 @@ func _draw() -> void:
 			for p in _active_chain:
 				pts.append(cell_center(p))
 			var glow_c := line_col
-			glow_c.a = 0.32
-			draw_polyline(pts, glow_c, maxf(16.0, float(cell_px) * 0.28), true)
-			draw_polyline(pts, Color(1, 1, 1, 0.88), maxf(10.0, float(cell_px) * 0.18), true)
-			draw_polyline(pts, line_col, maxf(6.5, float(cell_px) * 0.115), true)
+			glow_c.a = 0.34
+			draw_polyline(pts, glow_c, maxf(18.0, float(cell_px) * 0.30), true)
+			draw_polyline(pts, Color(1, 1, 1, 0.90), maxf(11.0, float(cell_px) * 0.19), true)
+			draw_polyline(pts, line_col, maxf(7.0, float(cell_px) * 0.12), true)
+
+		# Live Elastic Finger-Follow Ribbon from last organ to touch tip!
+		if _live_drag_active and not is_loop:
+			var tail_c := cell_center(_active_chain[_active_chain.size() - 1])
+			var pull_v := _live_drag_pos - tail_c
+			var max_len := float(cell_px) * 1.18
+			if pull_v.length() > max_len:
+				pull_v = pull_v.normalized() * max_len
+			if pull_v.length() > 6.0:
+				var tip_p := tail_c + pull_v
+				draw_line(tail_c, tip_p, Color(line_col.r, line_col.g, line_col.b, 0.36), maxf(14.0, float(cell_px) * 0.22), true)
+				draw_line(tail_c, tip_p, Color(1.0, 1.0, 1.0, 0.82), maxf(7.0, float(cell_px) * 0.11), true)
+				draw_circle(tip_p, maxf(7.0, float(cell_px) * 0.12), Color(1.0, 1.0, 1.0, 0.92))
+				draw_circle(tip_p, maxf(4.5, float(cell_px) * 0.08), line_col)
 
 	# Draw Endpoint Pulse rays & cell outlines underneath tile sprites so faces stay uncrossed
 	if _board_state != null and _active_chain.size() >= 3 and bool(_endpoint_preview.get("valid", false)):
@@ -990,7 +1028,7 @@ func _draw_pulse_overlay() -> void:
 		_pulse_overlay.draw_circle(guide_pos, float(cell_px) * 0.18, Color(1.0, 1.0, 1.0, 0.95))
 		_pulse_overlay.draw_circle(guide_pos, float(cell_px) * 0.12, Color(0.10, 0.76, 0.48, 0.98))
 
-	# 2. Endpoint Pulse Halo, Live Chain Length Counter & Crisp Pill Badges above tiles
+	# 2. Endpoint Pulse Halo, Live Chain Length Counter & Crisp XL Pill Badges above tiles
 	if _board_state == null or _active_chain.size() < 3 or not bool(_endpoint_preview.get("valid", false)):
 		return
 	var is_loop := bool(_endpoint_preview.get("is_loop", false))
@@ -1003,18 +1041,18 @@ func _draw_pulse_overlay() -> void:
 	var ep_col := Color(1.0, 0.32, 0.78, 0.98) if is_mega else (Color(1.0, 0.56, 0.16, 0.98) if is_nova else (Color(1.0, 0.86, 0.22, 0.98) if is_loop else (Color(0.24, 0.98, 0.64, 0.98) if is_burst else Color(1.0, 1.0, 1.0, 0.92))))
 	_pulse_overlay.draw_arc(ep_center, float(cell_px) * 0.47, 0.0, TAU, 36, ep_col, 5.5, true)
 
-	# Live Chain Length Pill floated higher above endpoint so thumb does not obscure it
 	if _font_bold != null:
 		var cnt_txt := "MEGA 10+!" if is_mega else ("NOVA 8+!" if is_nova else ("LOOP!" if is_loop else ("BURST!" if is_burst else "×%d" % chain_len)))
-		var cfsize := clampi(int(float(cell_px) * 0.31), 24, 36)
-		var pw := maxf(float(cell_px) * 1.12, 140.0) if (is_mega or is_nova) else maxf(float(cell_px) * 0.96, 118.0)
-		var ph := float(cfsize) + 20.0
-		var pill_y := maxf(board_origin.y + 4.0, ep_center.y - float(cell_px) * 0.78 - ph * 0.5)
+		var cfsize := clampi(int(float(cell_px) * 0.36), 30, 42)
+		var pw := maxf(float(cell_px) * 1.24, 168.0) if (is_mega or is_nova) else maxf(float(cell_px) * 1.06, 136.0)
+		var ph := float(cfsize) + 22.0
+		var pill_y := maxf(board_origin.y + 4.0, ep_center.y - float(cell_px) * 0.80 - ph * 0.5)
 		var cpill := Rect2(ep_center.x - pw * 0.5, pill_y, pw, ph)
 		var pill_bg := Color(0.84, 0.14, 0.56, 0.98) if is_mega else (Color(0.92, 0.36, 0.08, 0.98) if is_nova else (Color(0.92, 0.64, 0.08, 0.98) if is_loop else (Color(0.08, 0.72, 0.42, 0.98) if is_burst else Color(0.08, 0.52, 0.44, 0.96))))
-		_pulse_overlay.draw_rect(cpill.grow(3.0), Color(1, 1, 1, 0.96), true)
+		_pulse_overlay.draw_rect(cpill.grow(3.5), Color(1, 1, 1, 0.96), true)
 		_pulse_overlay.draw_rect(cpill, pill_bg, true)
-		_pulse_overlay.draw_string(_font_bold, Vector2(cpill.position.x + 2.0, cpill.position.y + float(cfsize) + 4.0), cnt_txt, HORIZONTAL_ALIGNMENT_CENTER, cpill.size.x - 4.0, cfsize, Color.WHITE)
+		_pulse_overlay.draw_string_outline(_font_bold, Vector2(cpill.position.x + 2.0, cpill.position.y + float(cfsize) + 5.0), cnt_txt, HORIZONTAL_ALIGNMENT_CENTER, cpill.size.x - 4.0, cfsize, 5, Color(0.02, 0.10, 0.12, 0.88))
+		_pulse_overlay.draw_string(_font_bold, Vector2(cpill.position.x + 2.0, cpill.position.y + float(cfsize) + 5.0), cnt_txt, HORIZONTAL_ALIGNMENT_CENTER, cpill.size.x - 4.0, cfsize, Color.WHITE)
 
 	for nb_info in _endpoint_preview.get("neighbors", []):
 		var np: Vector2i = nb_info["pos"]
@@ -1025,10 +1063,11 @@ func _draw_pulse_overlay() -> void:
 		var nr := Rect2(cell_top_left(np), Vector2(float(cell_px), float(cell_px))).grow(-3.0)
 
 		if badge_text != "" and _font_bold != null:
-			var fsize := clampi(int(float(cell_px) * 0.25), 18, 26)
-			var pill_h := float(fsize) + 14.0
-			var pill_w := maxf(nr.size.x - 4.0, 92.0)
-			var pill := Rect2(nr.position.x + (nr.size.x - pill_w) * 0.5, nr.position.y - pill_h * 0.38, pill_w, pill_h)
-			_pulse_overlay.draw_rect(pill.grow(2.5), Color(1, 1, 1, 0.94), true)
+			var fsize := clampi(int(float(cell_px) * 0.30), 24, 32)
+			var pill_h := float(fsize) + 16.0
+			var pill_w := maxf(nr.size.x + 6.0, 108.0)
+			var pill := Rect2(nr.position.x + (nr.size.x - pill_w) * 0.5, nr.position.y - pill_h * 0.42, pill_w, pill_h)
+			_pulse_overlay.draw_rect(pill.grow(3.0), Color(1, 1, 1, 0.95), true)
 			_pulse_overlay.draw_rect(pill, border_col, true)
-			_pulse_overlay.draw_string(_font_bold, Vector2(pill.position.x + 3.0, pill.position.y + float(fsize) + 3.0), badge_text, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x - 6.0, fsize, Color.WHITE)
+			_pulse_overlay.draw_string_outline(_font_bold, Vector2(pill.position.x + 3.0, pill.position.y + float(fsize) + 4.0), badge_text, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x - 6.0, fsize, 4, Color(0.02, 0.10, 0.12, 0.85))
+			_pulse_overlay.draw_string(_font_bold, Vector2(pill.position.x + 3.0, pill.position.y + float(fsize) + 4.0), badge_text, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x - 6.0, fsize, Color.WHITE)

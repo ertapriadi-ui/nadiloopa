@@ -39,7 +39,7 @@ func spawn_tile_burst(local_pos: Vector2, kind: String, cell_px: int, is_large: 
 	if DisplayServer.get_name() == "headless":
 		return
 	var reduce := GameManager.is_reduce_motion()
-	var count := 3 if reduce else (9 if is_large else 5)
+	var count := 4 if reduce else (12 if is_large else 7)
 	var tex := _tex_star
 	var tint := Color(1, 0.9, 0.5)
 	match kind:
@@ -74,26 +74,30 @@ func spawn_tile_burst(local_pos: Vector2, kind: String, cell_px: int, is_large: 
 			tex = _tex_star
 			tint = Color(1.0, 0.42, 0.25)
 
+	if not reduce:
+		spawn_pulse_ring(local_pos, Color(tint.r, tint.g, tint.b, 0.72), cell_px, 0.92 if is_large else 0.72)
+
 	if tex == null:
 		return
 
-	var base_scale := clampf(float(cell_px) / 360.0, 0.14, 0.40)
+	var base_scale := clampf(float(cell_px) / 310.0, 0.17, 0.46)
 	for i in range(count):
 		var sp := Sprite2D.new()
 		sp.texture = tex
 		sp.modulate = tint
 		sp.position = local_pos
-		sp.scale = Vector2.ONE * base_scale * _rng.randf_range(0.75, 1.3)
+		sp.scale = Vector2.ONE * base_scale * _rng.randf_range(0.85, 1.42)
 		add_child(sp)
 
-		var ang := (TAU / float(count)) * float(i) + _rng.randf_range(-0.35, 0.35)
-		var dist := float(cell_px) * _rng.randf_range(0.45, 1.15 if is_large else 0.75)
+		var ang := (TAU / float(count)) * float(i) + _rng.randf_range(-0.30, 0.30)
+		var dist := float(cell_px) * _rng.randf_range(0.52, 1.28 if is_large else 0.88)
 		var target := local_pos + Vector2(cos(ang), sin(ang)) * dist
-		var dur := 0.18 if reduce else _rng.randf_range(0.28, 0.46)
+		var dur := 0.20 if reduce else _rng.randf_range(0.32, 0.52)
 
 		var tw := sp.create_tween()
 		tw.set_parallel(true)
 		tw.tween_property(sp, "position", target, dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(sp, "rotation", _rng.randf_range(-2.4, 2.4), dur)
 		tw.tween_property(sp, "scale", Vector2.ZERO, dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 		tw.tween_property(sp, "modulate:a", 0.0, dur)
 		tw.chain().tween_callback(sp.queue_free)
@@ -119,34 +123,42 @@ func spawn_pulse_ring(local_pos: Vector2, color: Color, cell_px: int, radius_cel
 	tw.chain().tween_callback(sp.queue_free)
 
 
-func spawn_floating_text(local_pos: Vector2, text_str: String, color: Color, font_px: int = 28) -> void:
+func _is_xl_text() -> bool:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_setting"):
+		return bool(sm.call("get_setting", "large_text", true))
+	return true
+
+
+func spawn_floating_text(local_pos: Vector2, text_str: String, color: Color, font_px: int = 34) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	var final_px := maxi(34, font_px + 6) if _is_xl_text() else maxi(28, font_px)
 	var lbl := Label.new()
 	lbl.text = text_str
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_override("font", _font_bold)
-	lbl.add_theme_font_size_override("font_size", font_px)
+	lbl.add_theme_font_size_override("font_size", final_px)
 	lbl.add_theme_color_override("font_color", color)
-	lbl.add_theme_color_override("font_outline_color", Color(0.06, 0.12, 0.14, 0.96))
-	lbl.add_theme_constant_override("outline_size", 7)
-	lbl.size = Vector2(380, 52)
-	lbl.pivot_offset = Vector2(190, 26)
-	lbl.position = local_pos - Vector2(190, 26)
+	lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.10, 0.12, 0.98))
+	lbl.add_theme_constant_override("outline_size", 9)
+	lbl.size = Vector2(480, 68)
+	lbl.pivot_offset = Vector2(240, 34)
+	lbl.position = local_pos - Vector2(240, 34)
 	add_child(lbl)
 
 	var reduce := GameManager.is_reduce_motion()
-	var rise := 18.0 if reduce else 72.0
-	var dur := 0.35 if reduce else 0.86
+	var rise := 22.0 if reduce else 78.0
+	var dur := 0.40 if reduce else 0.94
 	if not reduce:
 		lbl.scale = Vector2.ONE * 0.65
 	var tw := lbl.create_tween()
 	tw.set_parallel(true)
 	if not reduce:
-		tw.tween_property(lbl, "scale", Vector2.ONE * 1.14, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(lbl, "scale", Vector2.ONE, 0.12).set_delay(0.14)
+		tw.tween_property(lbl, "scale", Vector2.ONE * 1.16, 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(lbl, "scale", Vector2.ONE, 0.13).set_delay(0.15)
 	tw.tween_property(lbl, "position:y", lbl.position.y - rise, dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(lbl, "modulate:a", 0.0, dur * 0.45).set_delay(dur * 0.55)
+	tw.tween_property(lbl, "modulate:a", 0.0, dur * 0.42).set_delay(dur * 0.58)
 	tw.chain().tween_callback(lbl.queue_free)
 
 
@@ -156,43 +168,44 @@ func spawn_combo_banner(center_pos: Vector2, text_str: String, color: Color) -> 
 	var pill := PanelContainer.new()
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.19, 0.18, 0.90)
+	sb.bg_color = Color(0.04, 0.18, 0.18, 0.94)
 	sb.border_color = color
 	sb.set_border_width_all(4)
-	sb.border_width_bottom = 7
+	sb.border_width_bottom = 8
 	sb.set_corner_radius_all(28)
-	sb.shadow_size = 14
-	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	sb.shadow_size = 16
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
 	sb.shadow_offset = Vector2(0, 6)
 	sb.content_margin_left = 28
 	sb.content_margin_right = 28
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
 	pill.add_theme_stylebox_override("panel", sb)
 
+	var banner_px := 46 if _is_xl_text() else 42
 	var lbl := Label.new()
 	lbl.text = text_str
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_override("font", _font_bold)
-	lbl.add_theme_font_size_override("font_size", 42)
+	lbl.add_theme_font_size_override("font_size", banner_px)
 	lbl.add_theme_color_override("font_color", color)
-	lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.10, 0.12, 0.96))
-	lbl.add_theme_constant_override("outline_size", 8)
+	lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.09, 0.11, 0.98))
+	lbl.add_theme_constant_override("outline_size", 9)
 	pill.add_child(lbl)
 
-	pill.custom_minimum_size = Vector2(560, 76)
-	pill.size = Vector2(560, 76)
-	pill.pivot_offset = Vector2(280, 38)
-	pill.position = center_pos - Vector2(280, 38)
+	pill.custom_minimum_size = Vector2(640, 86)
+	pill.size = Vector2(640, 86)
+	pill.pivot_offset = Vector2(320, 43)
+	pill.position = center_pos - Vector2(320, 43)
 	pill.scale = Vector2.ONE * (1.0 if GameManager.is_reduce_motion() else 0.52)
 	add_child(pill)
 
-	var dur := 0.45 if GameManager.is_reduce_motion() else 1.05
+	var dur := 0.48 if GameManager.is_reduce_motion() else 1.12
 	var tw := pill.create_tween()
 	if not GameManager.is_reduce_motion():
 		tw.tween_property(pill, "scale", Vector2.ONE * 1.12, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		tw.tween_property(pill, "scale", Vector2.ONE, 0.12)
-	tw.tween_property(pill, "position:y", pill.position.y - (16.0 if GameManager.is_reduce_motion() else 48.0), dur * 0.65)
+	tw.tween_property(pill, "position:y", pill.position.y - (18.0 if GameManager.is_reduce_motion() else 52.0), dur * 0.65)
 	tw.parallel().tween_property(pill, "modulate:a", 0.0, dur * 0.4).set_delay(dur * 0.6)
 	tw.chain().tween_callback(pill.queue_free)
 

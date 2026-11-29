@@ -43,6 +43,7 @@ func _process(_delta: float) -> bool:
 	_test_obstacles_and_chapter_biomes()
 	_test_dr_erta_pass_and_daily_timer()
 	_test_arcade_mini_games()
+	_test_smooth_animations_and_xl_readability()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1195,7 +1196,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.1.0", "App version is 3.1.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.2.0", "App version is 3.2.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -1497,6 +1498,146 @@ func _test_arcade_mini_games() -> void:
 	if FileAccess.file_exists(tmp_bak):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_bak))
 	_save_mgr.load_save()
+
+
+func _test_smooth_animations_and_xl_readability() -> void:
+	var tmp_save := "user://test_smooth_xl_v32.json"
+	var tmp_bak := tmp_save + ".bak"
+	if FileAccess.file_exists(tmp_save):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save))
+	if FileAccess.file_exists(tmp_bak):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_bak))
+
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.load_save()
+
+	# 1. Presbyopia-Friendly XL Readability Default + Live Toggle Scaling
+	var default_xl: bool = bool(_save_mgr.get_setting("large_text", false))
+	_assert_true(default_xl, "Eye-Friendly XL text mode (large_text) is enabled by default")
+
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	main_inst.call("show_screen", "menu")
+
+	var btn_chain: Button = main_inst.get("_btn_play")
+	var fs_xl: int = btn_chain.get_theme_font_size("font_size")
+	_assert_true(fs_xl >= 30, "Menu 4-Mode button font size >= 30px in XL mode for presbyopia comfort")
+
+	var chk_xl: CheckButton = main_inst.get("_chk_large_text")
+	_assert_true(chk_xl != null and chk_xl.button_pressed, "Settings Eye-Friendly XL CheckButton exists and starts checked")
+
+	# Toggle XL off -> font scales down cleanly -> toggle XL back on -> restores >= 30px
+	chk_xl.button_pressed = false
+	var fs_std: int = btn_chain.get_theme_font_size("font_size")
+	_assert_true(fs_xl > fs_std, "Toggling Eye-Friendly XL dynamically scales UI font sizes")
+	chk_xl.button_pressed = true
+	_assert_eq(btn_chain.get_theme_font_size("font_size"), fs_xl, "Re-enabling Eye-Friendly XL restores full XL font size")
+	main_inst.queue_free()
+
+	# 2. Nadi Swap Staged Choreography (SWAP -> SHATTER -> FALL -> IDLE)
+	var swap_script: GDScript = load("res://scripts/arcade/nadi_swap_game.gd")
+	var sw: Control = swap_script.new()
+	sw.size = Vector2(1000, 1500)
+	sw.set("force_animate_in_tests", true)
+	root.add_child(sw)
+	sw.call("setup_game", 3201)
+	var bg_p := ["brain", "lungs", "kidneys"]
+	for r in range(9):
+		for c in range(7):
+			sw.call("set_cell", Vector2i(c, r), bg_p[(c + r) % 3], "")
+	sw.call("set_cell", Vector2i(0, 4), "heart", "")
+	sw.call("set_cell", Vector2i(1, 4), "heart", "")
+	sw.call("set_cell", Vector2i(2, 4), "stomach", "")
+	sw.call("set_cell", Vector2i(2, 5), "heart", "")
+
+	var sw_res: Dictionary = sw.call("try_swap", Vector2i(2, 4), Vector2i(2, 5), false)
+	_assert_true(bool(sw_res.get("valid", false)), "Animated Nadi Swap registers valid 3-match swap")
+	_assert_eq(str(sw.call("get_active_anim_phase")), "swap", "Nadi Swap begins in smooth tile-swapping phase (not instant jump)")
+	sw.call("advance_animations", 0.25)
+	_assert_eq(str(sw.call("get_active_anim_phase")), "shatter", "Nadi Swap transitions from swap into visible shatter phase")
+	sw.call("advance_animations", 0.31)
+	_assert_eq(str(sw.call("get_active_anim_phase")), "fall", "Nadi Swap transitions from shatter into smooth gravity fall phase")
+	for _step_i in range(12):
+		sw.call("advance_animations", 0.20)
+	_assert_eq(str(sw.call("get_active_anim_phase")), "idle", "Nadi Swap settles back to idle after cascade animations complete")
+	sw.queue_free()
+
+	# 3. Nadi Shooter Constant-Velocity Flight, 180° Orbital Swap & Pop/Avalanche Physics
+	var shooter_script: GDScript = load("res://scripts/arcade/nadi_shooter_game.gd")
+	var sh: Control = shooter_script.new()
+	sh.size = Vector2(1000, 1500)
+	sh.set("force_animate_in_tests", true)
+	root.add_child(sh)
+	sh.call("setup_game", 3202)
+	sh.call("swap_bubbles")
+	_assert_true(float(sh.get("_swap_anim_t")) > 0.0, "Nadi Shooter triggers smooth 180° orbital swap animation")
+
+	sh.call("clear_grid")
+	sh.call("set_bubble", Vector2i(3, 0), "heart")
+	sh.call("set_bubble", Vector2i(4, 0), "heart")
+	sh.call("set_bubble", Vector2i(3, 1), "brain")
+	sh.call("set_bubble", Vector2i(0, 0), "lungs")
+	sh.set("current_organ", "heart")
+	var shot_res: Dictionary = sh.call("shoot_at_angle", -PI * 0.5, false)
+	_assert_true(bool(shot_res.get("animating", false)), "Nadi Shooter launches smooth constant-velocity projectile")
+	sh.call("advance_animations", 0.06)
+	var dist_mid: float = float(sh.get("_flying_dist_px"))
+	_assert_true(dist_mid > 50.0, "Nadi Shooter projectile advances smoothly by true pixel arc-length")
+	for _s_i in range(20):
+		sh.call("advance_animations", 0.08)
+	_assert_true(not bool(sh.get("_flying_active")), "Nadi Shooter projectile lands and resolves cleanly")
+
+	# Verify visible pop shockwaves & gravity avalanche physics
+	sh.call("clear_grid")
+	sh.call("set_bubble", Vector2i(3, 0), "heart")
+	sh.call("set_bubble", Vector2i(4, 0), "heart")
+	sh.call("set_bubble", Vector2i(3, 1), "kidneys")
+	sh.call("set_bubble", Vector2i(0, 0), "lungs")
+	sh.call("resolve_shot_at_cell", Vector2i(2, 0), "heart", 0)
+	var pop_arr: Array = sh.get("_popping_bubbles")
+	var fall_arr: Array = sh.get("_falling_bubbles")
+	_assert_eq(pop_arr.size(), 3, "Nadi Shooter spawns 3 visible two-stage popping bubble animations")
+	_assert_eq(fall_arr.size(), 1, "Nadi Shooter spawns gravity-tumbling avalanche bubble animation")
+	sh.queue_free()
+
+	# 4. Nadi Block Sub-Pixel Horizontal Glide, Cycle Scroll & Hard-Drop/Shatter Choreography
+	var block_script: GDScript = load("res://scripts/arcade/nadi_block_game.gd")
+	var bl: Control = block_script.new()
+	bl.size = Vector2(1000, 1500)
+	bl.set("force_animate_in_tests", true)
+	root.add_child(bl)
+	bl.call("setup_game", 3203, false)
+	var start_col: int = int(bl.get("piece_col"))
+	bl.call("move_horizontal", 1)
+	var vis_x_immediate: float = float(bl.get("_vis_col_f"))
+	_assert_true(absf(vis_x_immediate - float(start_col)) < 0.05, "Nadi Block starts sub-pixel glide from previous column instead of snapping")
+	bl.call("advance_animations", 0.08)
+	var vis_x_mid: float = float(bl.get("_vis_col_f"))
+	_assert_true(vis_x_mid > float(start_col) + 0.3 and vis_x_mid <= float(start_col + 1), "Nadi Block smoothly interpolates column slide")
+	bl.call("cycle_piece")
+	_assert_true(float(bl.get("_cycle_anim_t")) > 0.0, "Nadi Block triggers smooth vertical cycle-scroll animation")
+
+	bl.call("clear_grid")
+	bl.set("active_piece", true)
+	bl.set("piece_col", 2)
+	bl.set("piece_row", 2)
+	var match_orgs: Array[String] = ["heart", "heart", "heart"]
+	bl.set("piece_organs", match_orgs)
+	bl.call("hard_drop", false)
+	var bl_q: Array = bl.get("_anim_queue")
+	_assert_true(bl_q.size() >= 2, "Nadi Block queues hard_drop speed-ribbon followed by visible shatter animation")
+	bl.queue_free()
+
+	_save_mgr.clear_test_save_path()
+	if FileAccess.file_exists(tmp_save):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save))
+	if FileAccess.file_exists(tmp_bak):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_bak))
+	_save_mgr.load_save()
+
 
 
 

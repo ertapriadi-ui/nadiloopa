@@ -93,7 +93,8 @@ func create_default_data() -> Dictionary:
 			"screen_shake": true,
 			"haptics": true,
 			"board_theme": "garden",
-			"welcome_seen": false
+			"welcome_seen": false,
+			"large_text": true
 		}
 	}
 
@@ -130,6 +131,8 @@ func _compute_checksum(payload: Dictionary) -> String:
 		parts.append("thm=%s" % str(s.get("board_theme", "garden")))
 	if s.has("welcome_seen"):
 		parts.append("ws=%d" % (1 if bool(s.get("welcome_seen", false)) else 0))
+	if s.has("large_text"):
+		parts.append("lt=%d" % (1 if bool(s.get("large_text", true)) else 0))
 	if payload.has("sanctuary_charms"):
 		parts.append("sc=%d" % clampi(int(payload.get("sanctuary_charms", 2)), 0, 99))
 	if payload.has("star_chests_claimed"):
@@ -279,6 +282,7 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 		thm = "garden"
 	clean["settings"]["board_theme"] = thm
 	clean["settings"]["welcome_seen"] = bool(s_in.get("welcome_seen", false))
+	clean["settings"]["large_text"] = bool(s_in.get("large_text", true))
 	return clean
 
 

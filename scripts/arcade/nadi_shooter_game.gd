@@ -1,8 +1,9 @@
 class_name NadiShooterGame
 extends Control
-## Nadi Shooter (8x11 Hex Grid 3D Organ Bubble Shooter Arcade Mode):
-## Dotted aim line with wall bounce reflection, shooter bubble swap,
-## 3+ connected organ pop, and top-ceiling BFS floating avalanche bonus.
+## Nadi Shooter (8x11 Hex Grid 3D Organ Bubble Shooter Arcade Mode — v3.2.0 Silky Motion & XL Edition):
+## Constant-pixel-velocity projectile with comet ribbon trail, elastic wall-bounce squash,
+## 180° orbital bubble swap, unmistakable two-stage bubble pop shockwaves, neighbor jiggle ripples,
+## gravity-tumbling avalanche drops, 3D glossy glass spheres, and presbyopia-friendly XL controls.
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
@@ -11,6 +12,9 @@ const COLS: int = 8
 const ROWS: int = 11 # Rows 0..9 active hex arena, Row 10 = lower danger line
 const ROW_SIN60: float = 0.8660254
 const SHOTS_PER_PUSH: int = 7
+const PROJECTILE_SPEED_PX: float = 1850.0
+const POP_SHATTER_DURATION: float = 0.28
+const SWAP_ORBIT_DURATION: float = 0.22
 const ORGANS: Array[String] = ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
 
 const TILE_TEXTURE_PATHS := {
@@ -31,13 +35,13 @@ const TILE_TEXTURE_PATHS := {
 }
 
 const ORGAN_AIM_COLORS := {
-	"heart": Color(1.0, 0.42, 0.56, 0.94),
-	"brain": Color(0.78, 0.56, 1.0, 0.94),
-	"lungs": Color(0.38, 0.94, 0.98, 0.94),
-	"kidneys": Color(1.0, 0.72, 0.34, 0.94),
-	"stomach": Color(1.0, 0.60, 0.32, 0.94),
-	"liver": Color(1.0, 0.88, 0.28, 0.94),
-	"muscle": Color(0.98, 0.38, 0.70, 0.94)
+	"heart": Color(1.0, 0.42, 0.56, 0.96),
+	"brain": Color(0.80, 0.56, 1.0, 0.96),
+	"lungs": Color(0.36, 0.94, 0.98, 0.96),
+	"kidneys": Color(1.0, 0.72, 0.34, 0.96),
+	"stomach": Color(1.0, 0.60, 0.32, 0.96),
+	"liver": Color(1.0, 0.88, 0.28, 0.96),
+	"muscle": Color(0.98, 0.38, 0.70, 0.96)
 }
 
 var grid: Array = [] # ROWS x COLS strings ("" or organ key)
@@ -49,6 +53,7 @@ var row_parity: int = 0
 var current_organ: String = "heart"
 var next_organ: String = "brain"
 var aim_angle: float = -PI * 0.5
+var _vis_aim_angle: float = -PI * 0.5
 var shots_fired: int = 0
 var shots_until_push: int = SHOTS_PER_PUSH
 var total_popped: int = 0
@@ -56,6 +61,7 @@ var total_avalanche: int = 0
 var wave_initial_bubbles: int = 32
 var is_game_over: bool = false
 var is_paused: bool = false
+var force_animate_in_tests: bool = false
 
 # Geometry
 var bubble_d: float = 84.0
@@ -63,15 +69,28 @@ var arena_origin: Vector2 = Vector2.ZERO
 var arena_size: Vector2 = Vector2.ZERO
 var launcher_pos: Vector2 = Vector2.ZERO
 
-# Aiming & Projectile state
+# Aiming, Constant-Velocity Projectile, Orbital Swap, Shatter & Avalanche Physics
 var _aiming: bool = false
+var _aim_touch_idx: int = -1
 var _cached_traj: Dictionary = {}
+
 var _flying_active: bool = false
 var _flying_organ: String = ""
 var _flying_points: Array[Vector2] = []
+var _flying_cum_dist: Array[float] = []
+var _flying_total_dist: float = 0.0
+var _flying_dist_px: float = 0.0
+var _flying_bounce_points: Array[Dictionary] = []
 var _flying_landing: Vector2i = Vector2i(-1, -1)
 var _flying_bounces: int = 0
-var _flying_idx_f: float = 0.0
+var _wall_squash_t: float = 0.0
+
+var _swap_anim_t: float = 0.0
+var _ceiling_push_offset_y: float = 0.0
+var _popping_bubbles: Array[Dictionary] = [] # {"pos": Vector2, "organ": String, "elapsed": float, "duration": float}
+var _falling_bubbles: Array[Dictionary] = [] # {"pos": Vector2, "vel": Vector2, "organ": String, "rot": float, "vrot": float, "alpha": float}
+var _jiggle_map: Dictionary = {} # Vector2i -> {"dir": Vector2, "timer": float}
+var _wall_ripples: Array[Dictionary] = [] # {"pos": Vector2, "col": Color, "t": float}
 var _anim_time: float = 0.0
 
 var _textures: Dictionary = {}
@@ -91,8 +110,33 @@ func _ready() -> void:
 	_load_assets()
 	_build_internal_ui()
 	resized.connect(_on_resized)
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_signal("settings_changed"):
+		sm.connect("settings_changed", _apply_font_sizes)
 	if was_empty:
 		setup_game()
+
+
+func _is_xl_text() -> bool:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_setting"):
+		return bool(sm.call("get_setting", "large_text", true))
+	return true
+
+
+func _fs(base_px: int) -> int:
+	return base_px + (3 if _is_xl_text() else 0)
+
+
+func _is_reduce_motion() -> bool:
+	var gm := get_node_or_null("/root/GameManager")
+	if gm != null and gm.has_method("is_reduce_motion"):
+		return bool(gm.call("is_reduce_motion"))
+	return false
+
+
+func is_animating() -> bool:
+	return _flying_active or _swap_anim_t > 0.0 or not _popping_bubbles.is_empty() or not _falling_bubbles.is_empty()
 
 
 func _loc_tr(key: String, params: Dictionary = {}) -> String:
@@ -145,17 +189,17 @@ func _make_panel_box(bg: Color, radius: int, border: Color, bw: int, pad_h: int 
 	return sb
 
 
-func _style_ctrl_btn(btn: Button, bg: Color, font_px: int = 30) -> void:
+func _style_ctrl_btn(btn: Button, bg: Color, font_px: int = 34) -> void:
 	btn.add_theme_font_override("font", _font_bold)
 	btn.add_theme_font_size_override("font_size", font_px)
 	btn.add_theme_color_override("font_color", Color.WHITE)
-	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.10, 0.12, 0.65))
-	btn.add_theme_constant_override("outline_size", 3)
-	var normal := _make_panel_box(bg, 18, bg.darkened(0.32), 2, 18, 10)
-	normal.border_width_bottom = 6
-	var hover := _make_panel_box(bg.lightened(0.10), 18, bg.darkened(0.28), 2, 18, 10)
-	hover.border_width_bottom = 6
-	var pressed := _make_panel_box(bg.darkened(0.10), 18, bg.darkened(0.38), 2, 18, 12)
+	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.10, 0.12, 0.82))
+	btn.add_theme_constant_override("outline_size", 5)
+	var normal := _make_panel_box(bg, 20, bg.darkened(0.34), 2, 18, 12)
+	normal.border_width_bottom = 7
+	var hover := _make_panel_box(bg.lightened(0.10), 20, bg.darkened(0.28), 2, 18, 12)
+	hover.border_width_bottom = 7
+	var pressed := _make_panel_box(bg.darkened(0.10), 20, bg.darkened(0.40), 2, 18, 14)
 	btn.add_theme_stylebox_override("normal", normal)
 	btn.add_theme_stylebox_override("hover", hover)
 	btn.add_theme_stylebox_override("pressed", pressed)
@@ -183,31 +227,38 @@ func _build_internal_ui() -> void:
 	_vfx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_controls_bar = PanelContainer.new()
-	_controls_bar.add_theme_stylebox_override("panel", _make_panel_box(Color(0.99, 0.985, 0.955, 0.95), 24, Color(0.92, 0.78, 0.44, 0.85), 3, 16, 10))
+	_controls_bar.add_theme_stylebox_override("panel", _make_panel_box(Color(0.995, 0.99, 0.965, 0.97), 26, Color(0.92, 0.76, 0.38, 0.92), 4, 18, 12))
 	root_vb.add_child(_controls_bar)
 
 	var ctrl_vb := VBoxContainer.new()
-	ctrl_vb.add_theme_constant_override("separation", 8)
+	ctrl_vb.add_theme_constant_override("separation", 10)
 	_controls_bar.add_child(ctrl_vb)
 
 	_lbl_tip = Label.new()
 	_lbl_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_tip.add_theme_font_override("font", _font_bold)
-	_lbl_tip.add_theme_font_size_override("font_size", 24)
-	_lbl_tip.add_theme_color_override("font_color", Color(0.08, 0.30, 0.28))
+	_lbl_tip.add_theme_color_override("font_color", Color(0.05, 0.25, 0.24))
 	ctrl_vb.add_child(_lbl_tip)
 
 	_btn_swap = Button.new()
-	_btn_swap.custom_minimum_size = Vector2(0, 84)
-	_style_ctrl_btn(_btn_swap, Color(0.84, 0.46, 0.12), 30)
+	_btn_swap.custom_minimum_size = Vector2(0, 92)
 	_btn_swap.pressed.connect(func(): swap_bubbles())
 	ctrl_vb.add_child(_btn_swap)
 
+	_apply_font_sizes()
 	refresh_localized_texts()
 
 
+func _apply_font_sizes() -> void:
+	if is_instance_valid(_lbl_tip):
+		_lbl_tip.add_theme_font_size_override("font_size", _fs(29))
+	if is_instance_valid(_btn_swap):
+		_style_ctrl_btn(_btn_swap, Color(0.84, 0.46, 0.12), _fs(35))
+
+
 func refresh_localized_texts() -> void:
+	_apply_font_sizes()
 	if is_instance_valid(_lbl_tip):
 		_lbl_tip.text = _loc_tr("SHOOTER_TIP")
 	_update_swap_button_label()
@@ -243,7 +294,15 @@ func setup_game(seed_val: int = 0) -> void:
 	is_paused = false
 	_flying_active = false
 	_aiming = false
+	_aim_touch_idx = -1
 	aim_angle = -PI * 0.5
+	_vis_aim_angle = -PI * 0.5
+	_swap_anim_t = 0.0
+	_ceiling_push_offset_y = 0.0
+	_popping_bubbles.clear()
+	_falling_bubbles.clear()
+	_jiggle_map.clear()
+	_wall_ripples.clear()
 
 	clear_grid()
 	_populate_wave_rows(4)
@@ -261,7 +320,7 @@ func clear_grid() -> void:
 	grid.clear()
 	for r in range(ROWS):
 		var row_arr: Array[String] = []
-		for c in range(COLS):
+		for _c in range(COLS):
 			row_arr.append("")
 		grid.append(row_arr)
 
@@ -307,7 +366,6 @@ func _populate_wave_rows(num_rows: int) -> void:
 	var pool_n := _active_organ_count()
 	for r in range(mini(num_rows, ROWS - 3)):
 		for c in range(COLS):
-			# Spawn clustered pairs occasionally so juicy 3+ & avalanche setups appear naturally!
 			if c > 0 and rng.randf() < 0.36 and str(grid[r][c - 1]) != "":
 				grid[r][c] = grid[r][c - 1]
 			else:
@@ -349,8 +407,11 @@ func swap_bubbles() -> bool:
 	var tmp := current_organ
 	current_organ = next_organ
 	next_organ = tmp
+	if DisplayServer.get_name() != "headless" or force_animate_in_tests:
+		_swap_anim_t = SWAP_ORBIT_DURATION * (0.6 if _is_reduce_motion() else 1.0)
 	_play_sfx("tile_select", 1.15, -2.0)
 	_haptic(10)
+	_cached_traj = compute_aim_trajectory(aim_angle)
 	_update_swap_button_label()
 	if is_instance_valid(_board_canvas):
 		_board_canvas.queue_redraw()
@@ -412,29 +473,42 @@ func compute_aim_trajectory(angle_rad: float, max_bounces: int = 3) -> Dictionar
 	var top_ceiling := arena_origin.y + radius
 
 	var cur := launcher_pos
-	var step_len := maxf(4.0, bubble_d * 0.16)
+	var step_len := maxf(4.0, bubble_d * 0.14)
 	var points: Array[Vector2] = [cur]
+	var bounce_events: Array[Dictionary] = []
 	var bounces := 0
 	var hit_occupied := Vector2i(-1, -1)
 	var collide_dist_sq := pow(bubble_d * 0.86, 2.0)
 
-	for _step in range(420):
+	for _step in range(460):
 		var nxt := cur + dir * step_len
 		if nxt.x < left_wall:
+			var hit_y := cur.y
+			if absf(dir.x) > 0.001:
+				var frac_w := clampf((left_wall - cur.x) / dir.x, 0.0, step_len)
+				hit_y = cur.y + dir.y * frac_w
+			var wall_pt := Vector2(left_wall, hit_y)
+			points.append(wall_pt)
+			bounce_events.append({"pos": wall_pt, "pt_idx": points.size() - 1})
 			nxt.x = left_wall + (left_wall - nxt.x)
 			dir.x = absf(dir.x)
 			bounces += 1
-			points.append(Vector2(left_wall, cur.y))
 			if bounces > max_bounces:
-				cur = Vector2(left_wall, cur.y)
+				cur = wall_pt
 				break
 		elif nxt.x > right_wall:
+			var hit_yr := cur.y
+			if absf(dir.x) > 0.001:
+				var frac_wr := clampf((right_wall - cur.x) / dir.x, 0.0, step_len)
+				hit_yr = cur.y + dir.y * frac_wr
+			var wall_ptr := Vector2(right_wall, hit_yr)
+			points.append(wall_ptr)
+			bounce_events.append({"pos": wall_ptr, "pt_idx": points.size() - 1})
 			nxt.x = right_wall - (nxt.x - right_wall)
 			dir.x = -absf(dir.x)
 			bounces += 1
-			points.append(Vector2(right_wall, cur.y))
 			if bounces > max_bounces:
-				cur = Vector2(right_wall, cur.y)
+				cur = wall_ptr
 				break
 
 		cur = nxt
@@ -442,6 +516,7 @@ func compute_aim_trajectory(angle_rad: float, max_bounces: int = 3) -> Dictionar
 
 		if cur.y <= top_ceiling:
 			cur.y = top_ceiling
+			points[points.size() - 1] = cur
 			break
 
 		var collided := false
@@ -461,12 +536,15 @@ func compute_aim_trajectory(angle_rad: float, max_bounces: int = 3) -> Dictionar
 
 	var landing := _snap_impact_to_hex(cur, hit_occupied)
 	if is_in_bounds(landing):
-		points.append(cell_center(landing))
+		var target_center := cell_center(landing)
+		if points[points.size() - 1].distance_to(target_center) > 1.0:
+			points.append(target_center)
 
 	return {
 		"angle": clamped_ang,
 		"points": points,
 		"bounces": bounces,
+		"bounce_events": bounce_events,
 		"landing_cell": landing
 	}
 
@@ -485,7 +563,6 @@ func _snap_impact_to_hex(impact_pos: Vector2, hit_occupied: Vector2i) -> Vector2
 		if best_cell.x >= 0:
 			return best_cell
 
-	# Fallback: nearest empty cell anchored to row 0 or adjacent to an occupied bubble
 	for r in range(ROWS):
 		for c in range(COLS):
 			var p := Vector2i(c, r)
@@ -527,7 +604,8 @@ func shoot_at_angle(angle_rad: float, instant: bool = false) -> Dictionary:
 	_haptic(14)
 	_update_swap_button_label()
 
-	if instant or DisplayServer.get_name() == "headless":
+	var animate := (not instant) and (force_animate_in_tests or DisplayServer.get_name() != "headless")
+	if not animate:
 		var res := resolve_shot_at_cell(landing, fired_organ, int(traj.get("bounces", 0)))
 		res["shot"] = true
 		return res
@@ -535,10 +613,43 @@ func shoot_at_angle(angle_rad: float, instant: bool = false) -> Dictionary:
 	_flying_active = true
 	_flying_organ = fired_organ
 	_flying_points = traj.get("points", [])
+	_flying_cum_dist.clear()
+	var acc := 0.0
+	_flying_cum_dist.append(0.0)
+	for i in range(1, _flying_points.size()):
+		acc += _flying_points[i - 1].distance_to(_flying_points[i])
+		_flying_cum_dist.append(acc)
+	_flying_total_dist = maxf(1.0, acc)
+	_flying_dist_px = 0.0
+
+	_flying_bounce_points.clear()
+	for bev in traj.get("bounce_events", []):
+		var pidx := clampi(int(bev.get("pt_idx", 0)), 0, _flying_cum_dist.size() - 1)
+		_flying_bounce_points.append({
+			"pos": bev["pos"],
+			"dist": _flying_cum_dist[pidx],
+			"fired": false
+		})
+
 	_flying_landing = landing
 	_flying_bounces = int(traj.get("bounces", 0))
-	_flying_idx_f = 0.0
+	_wall_squash_t = 0.0
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 	return {"shot": true, "animating": true, "landing_cell": landing, "bounces": _flying_bounces}
+
+
+func _sample_flying_pos(dist_px: float) -> Vector2:
+	if _flying_points.is_empty():
+		return launcher_pos
+	var d := clampf(dist_px, 0.0, _flying_total_dist)
+	for i in range(1, _flying_cum_dist.size()):
+		var d1 := _flying_cum_dist[i]
+		if d <= d1:
+			var d0 := _flying_cum_dist[i - 1]
+			var span := maxf(0.001, d1 - d0)
+			return _flying_points[i - 1].lerp(_flying_points[i], (d - d0) / span)
+	return _flying_points[_flying_points.size() - 1]
 
 
 func find_connected_same_organ(start_pos: Vector2i) -> Array[Vector2i]:
@@ -590,6 +701,17 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		return {"popped_count": 0, "avalanche_count": 0, "score_gained": 0}
 
 	set_bubble(landing_cell, shot_organ)
+	var animate_fx := force_animate_in_tests or DisplayServer.get_name() != "headless"
+
+	# Neighbor impact ripple jiggle on adjacent hex bubbles!
+	if animate_fx:
+		var land_c := cell_center(landing_cell)
+		_jiggle_map[landing_cell] = {"dir": Vector2(0.0, -1.0), "timer": 0.20}
+		for nb in get_hex_neighbors(landing_cell):
+			if get_bubble(nb) != "":
+				var push_dir := (cell_center(nb) - land_c).normalized()
+				_jiggle_map[nb] = {"dir": push_dir, "timer": 0.24}
+
 	var cluster := find_connected_same_organ(landing_cell)
 	var popped_count := 0
 	var avalanche_count := 0
@@ -599,17 +721,37 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 
 	if cluster.size() >= 3:
 		popped_count = cluster.size()
+		var pop_dur := POP_SHATTER_DURATION * (0.65 if _is_reduce_motion() else 1.0)
 		for p in cluster:
+			var p_center := cell_center(p)
+			if animate_fx:
+				_popping_bubbles.append({
+					"pos": p_center,
+					"organ": shot_organ,
+					"elapsed": 0.0,
+					"duration": pop_dur
+				})
 			if is_instance_valid(_vfx):
-				_vfx.spawn_tile_burst(cell_center(p), shot_organ, int(bubble_d), cluster.size() >= 4)
+				_vfx.spawn_tile_burst(p_center, shot_organ, int(bubble_d), cluster.size() >= 4)
 			set_bubble(p, "")
 
 		var floating := find_floating_avalanche()
 		avalanche_count = floating.size()
 		for fp in floating:
 			var f_org := get_bubble(fp)
-			if is_instance_valid(_vfx):
-				_vfx.spawn_tile_burst(cell_center(fp), f_org if f_org != "" else "heart", int(bubble_d), true)
+			var f_center := cell_center(fp)
+			if animate_fx:
+				var spread_x := (f_center.x - _arena_center().x) * 0.45 + rng.randf_range(-90.0, 90.0)
+				_falling_bubbles.append({
+					"pos": f_center,
+					"vel": Vector2(spread_x, rng.randf_range(-240.0, -140.0)),
+					"organ": f_org if f_org != "" else "heart",
+					"rot": 0.0,
+					"vrot": rng.randf_range(-4.5, 4.5),
+					"alpha": 1.0
+				})
+			elif is_instance_valid(_vfx):
+				_vfx.spawn_tile_burst(f_center, f_org if f_org != "" else "heart", int(bubble_d), true)
 			set_bubble(fp, "")
 
 		total_popped += popped_count
@@ -629,13 +771,12 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 			_haptic(16)
 
 		if is_instance_valid(_vfx):
-			_vfx.spawn_floating_text(cell_center(landing_cell), "+%d" % score_gained, Color(1.0, 0.92, 0.34), 30)
+			_vfx.spawn_floating_text(cell_center(landing_cell), "+%d" % score_gained, Color(1.0, 0.94, 0.36), _fs(38))
 			if avalanche_count > 0:
 				_vfx.spawn_combo_banner(_arena_center(), _loc_tr("SHOOTER_BANNER_AVALANCHE", {"count": avalanche_count}), Color(0.36, 0.98, 0.72))
 	else:
 		_play_sfx("tile_refill", 1.05, -2.0)
 
-	# Check if entire board is cleared -> Wave Clear!
 	if count_occupied() == 0:
 		wave_cleared = true
 		var cleared_w := wave
@@ -655,7 +796,6 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 			shots_until_push = SHOTS_PER_PUSH
 			push_ceiling_row()
 
-	# Refresh shooter colors if current_organ vanished from board
 	var present := _get_present_organs()
 	if not present.is_empty():
 		if current_organ not in present:
@@ -664,7 +804,6 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 			next_organ = _pick_shooter_organ(current_organ)
 		_update_swap_button_label()
 
-	# Danger line check (row == ROWS - 1)
 	if _has_bubble_in_danger_row():
 		_trigger_game_over("SHOOTER_REASON_DANGER")
 
@@ -692,6 +831,8 @@ func push_ceiling_row() -> void:
 	var pool_n := _active_organ_count()
 	for c in range(COLS):
 		grid[0][c] = ORGANS[rng.randi_range(0, pool_n - 1)]
+	if DisplayServer.get_name() != "headless" or force_animate_in_tests:
+		_ceiling_push_offset_y = -bubble_d * ROW_SIN60
 	_play_sfx("hazard_warning", 1.0, -3.0)
 
 
@@ -727,23 +868,108 @@ func _emit_hud() -> void:
 	hud_updated.emit(score, wave, sub, prog)
 
 
-func _process(delta: float) -> void:
-	if DisplayServer.get_name() == "headless":
-		return
+func advance_animations(delta: float) -> void:
 	_anim_time += delta
-	if _flying_active and not is_paused:
-		var pts_count := _flying_points.size()
-		if pts_count <= 1:
+	var needs_draw := not _is_reduce_motion()
+
+	# Smooth cannon barrel angular damping
+	if absf(_vis_aim_angle - aim_angle) > 0.001:
+		_vis_aim_angle = lerpf(_vis_aim_angle, aim_angle, clampf(1.0 - exp(-24.0 * delta), 0.0, 1.0))
+		needs_draw = true
+	else:
+		_vis_aim_angle = aim_angle
+
+	# Smooth 180° orbital swap timer
+	if _swap_anim_t > 0.0:
+		_swap_anim_t = maxf(0.0, _swap_anim_t - delta)
+		needs_draw = true
+
+	# Smooth ceiling push downward glide
+	if absf(_ceiling_push_offset_y) > 0.4:
+		_ceiling_push_offset_y = lerpf(_ceiling_push_offset_y, 0.0, clampf(1.0 - exp(-16.0 * delta), 0.0, 1.0))
+		needs_draw = true
+	else:
+		_ceiling_push_offset_y = 0.0
+
+	if _wall_squash_t > 0.0:
+		_wall_squash_t = maxf(0.0, _wall_squash_t - delta)
+		needs_draw = true
+
+	# Constant-pixel-velocity projectile travel
+	if _flying_active:
+		needs_draw = true
+		var speed := PROJECTILE_SPEED_PX * (1.28 if _is_reduce_motion() else 1.0)
+		_flying_dist_px += speed * delta
+		for bev in _flying_bounce_points:
+			if not bool(bev["fired"]) and _flying_dist_px >= float(bev["dist"]):
+				bev["fired"] = true
+				_wall_squash_t = 0.12
+				_wall_ripples.append({
+					"pos": bev["pos"],
+					"col": ORGAN_AIM_COLORS.get(_flying_organ, Color(1.0, 0.92, 0.48)),
+					"t": 0.24
+				})
+				_play_sfx("tile_select", 1.24, -3.5)
+		if _flying_dist_px >= _flying_total_dist:
 			_flying_active = false
 			resolve_shot_at_cell(_flying_landing, _flying_organ, _flying_bounces)
-		else:
-			var speed_pts_per_sec := maxf(45.0, float(pts_count) * 4.8)
-			_flying_idx_f += delta * speed_pts_per_sec
-			if _flying_idx_f >= float(pts_count - 1):
-				_flying_active = false
-				resolve_shot_at_cell(_flying_landing, _flying_organ, _flying_bounces)
-		if is_instance_valid(_board_canvas):
-			_board_canvas.queue_redraw()
+
+	# Neighbor impact jiggle decay
+	if not _jiggle_map.is_empty():
+		needs_draw = true
+		var done_keys: Array[Vector2i] = []
+		for k in _jiggle_map.keys():
+			var jp: Vector2i = k
+			var jinfo: Dictionary = _jiggle_map[jp]
+			jinfo["timer"] = float(jinfo["timer"]) - delta
+			if float(jinfo["timer"]) <= 0.0:
+				done_keys.append(jp)
+		for dk in done_keys:
+			_jiggle_map.erase(dk)
+
+	# Wall bounce light ripples
+	if not _wall_ripples.is_empty():
+		needs_draw = true
+		for i in range(_wall_ripples.size() - 1, -1, -1):
+			_wall_ripples[i]["t"] = float(_wall_ripples[i]["t"]) - delta
+			if float(_wall_ripples[i]["t"]) <= 0.0:
+				_wall_ripples.remove_at(i)
+
+	# Two-stage bubble pop shatter shockwaves
+	if not _popping_bubbles.is_empty():
+		needs_draw = true
+		for i in range(_popping_bubbles.size() - 1, -1, -1):
+			_popping_bubbles[i]["elapsed"] = float(_popping_bubbles[i]["elapsed"]) + delta
+			if float(_popping_bubbles[i]["elapsed"]) >= float(_popping_bubbles[i]["duration"]):
+				_popping_bubbles.remove_at(i)
+
+	# Falling gravity avalanche bubbles
+	if not _falling_bubbles.is_empty():
+		needs_draw = true
+		var bottom_y := arena_origin.y + arena_size.y - bubble_d * 0.65
+		for i in range(_falling_bubbles.size() - 1, -1, -1):
+			var fb: Dictionary = _falling_bubbles[i]
+			var vel: Vector2 = fb["vel"]
+			vel.y += 1720.0 * delta
+			var pos: Vector2 = fb["pos"] + vel * delta
+			fb["vel"] = vel
+			fb["pos"] = pos
+			fb["rot"] = float(fb["rot"]) + float(fb["vrot"]) * delta
+			if pos.y >= bottom_y:
+				if is_instance_valid(_vfx):
+					_vfx.spawn_tile_burst(pos, str(fb["organ"]), int(bubble_d), true)
+				_falling_bubbles.remove_at(i)
+
+	if needs_draw and is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if DisplayServer.get_name() == "headless" and not force_animate_in_tests:
+		return
+	if is_paused:
+		return
+	advance_animations(delta)
 
 
 func _update_aim_from_point(pt: Vector2) -> void:
@@ -759,20 +985,41 @@ func _update_aim_from_point(pt: Vector2) -> void:
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused or _flying_active:
 		return
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			# Tapping directly on launcher swaps bubbles!
-			if event.position.distance_to(launcher_pos) <= bubble_d * 0.95:
+	var next_pos := launcher_pos + Vector2(bubble_d * 1.34, bubble_d * 0.12)
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed and _aim_touch_idx == -1:
+			if st.position.distance_to(launcher_pos) <= bubble_d * 0.95 or st.position.distance_to(next_pos) <= bubble_d * 0.78:
 				swap_bubbles()
 				return
+			_aim_touch_idx = st.index
+			_aiming = true
+			_update_aim_from_point(st.position)
+		elif not st.pressed and st.index == _aim_touch_idx:
+			_aim_touch_idx = -1
+			if _aiming:
+				_aiming = false
+				_update_aim_from_point(st.position)
+				shoot_at_angle(aim_angle, false)
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if _aiming and sd.index == _aim_touch_idx:
+			_update_aim_from_point(sd.position)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and _aim_touch_idx == -1:
+			if event.position.distance_to(launcher_pos) <= bubble_d * 0.95 or event.position.distance_to(next_pos) <= bubble_d * 0.78:
+				swap_bubbles()
+				return
+			_aim_touch_idx = -99
 			_aiming = true
 			_update_aim_from_point(event.position)
-		else:
+		elif not event.pressed and _aim_touch_idx == -99:
+			_aim_touch_idx = -1
 			if _aiming:
 				_aiming = false
 				_update_aim_from_point(event.position)
 				shoot_at_angle(aim_angle, false)
-	elif event is InputEventMouseMotion and _aiming:
+	elif event is InputEventMouseMotion and _aiming and _aim_touch_idx == -99:
 		_update_aim_from_point(event.position)
 
 
@@ -791,7 +1038,6 @@ func _recompute_geometry() -> void:
 		avail = Vector2(980.0, 1320.0)
 	var usable_w := maxf(240.0, avail.x - 28.0)
 	var usable_h := maxf(360.0, avail.y - 24.0)
-	# Width = (COLS + 0.5) * bubble_d; Height = (1.0 + (ROWS - 1) * sin60 + 2.1 launcher zone) * bubble_d
 	var total_h_units := 1.0 + float(ROWS - 1) * ROW_SIN60 + 1.95
 	bubble_d = maxf(28.0, floor(minf(usable_w / (float(COLS) + 0.5), usable_h / total_h_units)))
 	arena_size = Vector2((float(COLS) + 0.5) * bubble_d, total_h_units * bubble_d)
@@ -810,37 +1056,57 @@ func _arena_center() -> Vector2:
 	return arena_origin + arena_size * 0.5
 
 
+func _draw_pop_shockwave(center: Vector2, organ: String, progress: float) -> void:
+	var p := clampf(progress, 0.0, 1.0)
+	var fade := 1.0 - p
+	var col: Color = ORGAN_AIM_COLORS.get(organ, Color(1.0, 0.90, 0.45))
+	var r1 := bubble_d * lerpf(0.28, 0.76, sqrt(p))
+	var r2 := bubble_d * lerpf(0.14, 0.52, p)
+	_board_canvas.draw_circle(center, r2, Color(1.0, 0.98, 0.84, 0.34 * fade * fade))
+	_board_canvas.draw_arc(center, r1, 0.0, TAU, 28, Color(col.r, col.g, col.b, 0.95 * fade), 5.5 * fade + 1.5)
+	_board_canvas.draw_arc(center, r2, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.88 * fade), 3.5 * fade + 1.0)
+	for i in range(7):
+		var ang := float(i) * (TAU / 7.0) + p * 0.8
+		var dp := center + Vector2(cos(ang), sin(ang)) * bubble_d * lerpf(0.18, 0.68, sin(p * PI * 0.5))
+		_board_canvas.draw_circle(dp, maxf(2.5, bubble_d * 0.07 * fade), Color(1.0, 0.98, 0.85, 0.90 * fade))
+
+
 func _draw_arena() -> void:
 	if arena_size.x <= 0.0:
 		_recompute_geometry()
-	var tray_rect := Rect2(arena_origin - Vector2(10, 10), arena_size + Vector2(20, 20))
-	var tray_sb := _make_panel_box(Color(0.05, 0.20, 0.26, 0.74), 26, Color(0.98, 0.86, 0.48, 0.92), 4, 0, 0)
-	tray_sb.border_width_bottom = 9
+	var tray_rect := Rect2(arena_origin - Vector2(12, 12), arena_size + Vector2(24, 24))
+	var tray_sb := _make_panel_box(Color(0.05, 0.20, 0.26, 0.78), 28, Color(0.98, 0.86, 0.48, 0.95), 4, 0, 0)
+	tray_sb.border_width_bottom = 10
+	tray_sb.shadow_size = 18
+	tray_sb.shadow_color = Color(0.01, 0.06, 0.08, 0.40)
+	tray_sb.shadow_offset = Vector2(0, 7)
 	_board_canvas.draw_style_box(tray_sb, tray_rect)
 
-	# Subtle hex slot guides on rows 0..ROWS-2
+	# Subtle 3D frosted hex slot guides on rows 0..ROWS-2
 	for r in range(ROWS - 1):
 		for c in range(COLS):
 			var cc := cell_center(Vector2i(c, r))
-			_board_canvas.draw_circle(cc, bubble_d * 0.42, Color(0.84, 0.98, 0.96, 0.06))
+			_board_canvas.draw_circle(cc, bubble_d * 0.43, Color(0.84, 0.98, 0.96, 0.065))
+			_board_canvas.draw_arc(cc, bubble_d * 0.43, PI * 1.1, PI * 1.9, 12, Color(1.0, 1.0, 1.0, 0.08), 1.5)
 
 	# Danger line at top of Row ROWS - 1
 	var danger_y := cell_center(Vector2i(0, ROWS - 1)).y - bubble_d * 0.48
-	var seg_w := 22.0
-	var gx := arena_origin.x + 8.0
-	while gx < arena_origin.x + arena_size.x - 8.0:
-		var end_x := minf(gx + seg_w, arena_origin.x + arena_size.x - 8.0)
-		_board_canvas.draw_line(Vector2(gx, danger_y), Vector2(end_x, danger_y), Color(1.0, 0.36, 0.34, 0.82), 4.0)
-		gx += seg_w * 1.8
+	var seg_w := 24.0
+	var gx := arena_origin.x + 10.0
+	while gx < arena_origin.x + arena_size.x - 10.0:
+		var end_x := minf(gx + seg_w, arena_origin.x + arena_size.x - 10.0)
+		_board_canvas.draw_line(Vector2(gx, danger_y), Vector2(end_x, danger_y), Color(1.0, 0.38, 0.34, 0.86), 4.5)
+		gx += seg_w * 1.75
 
-	# Dotted Aim Line + Wall Bounce Preview + Target Landing Ring
+	# Marching Dotted Aim Line + Wall Bounce Preview + Target Landing Ring
 	if not is_game_over and not _flying_active:
 		if _cached_traj.is_empty():
 			_cached_traj = compute_aim_trajectory(aim_angle)
 		var pts: Array = _cached_traj.get("points", [])
-		var aim_col: Color = ORGAN_AIM_COLORS.get(current_organ, Color(1.0, 0.94, 0.52, 0.92))
-		var dot_spacing := maxf(16.0, bubble_d * 0.30)
-		var dist_acc := 0.0
+		var aim_col: Color = ORGAN_AIM_COLORS.get(current_organ, Color(1.0, 0.94, 0.52, 0.95))
+		var dot_spacing := maxf(18.0, bubble_d * 0.30)
+		var march_phase := 0.0 if _is_reduce_motion() else fmod(_anim_time * 78.0, dot_spacing)
+		var dist_acc := march_phase
 		for i in range(1, pts.size()):
 			var p0: Vector2 = pts[i - 1]
 			var p1: Vector2 = pts[i]
@@ -852,49 +1118,137 @@ func _draw_arena() -> void:
 			var d := dot_spacing - dist_acc
 			while d <= slen:
 				var dp := p0 + dir_n * d
-				_board_canvas.draw_circle(dp, 5.5, Color(0.02, 0.10, 0.12, 0.65))
-				_board_canvas.draw_circle(dp, 4.0, aim_col)
+				_board_canvas.draw_circle(dp, 6.5, Color(0.02, 0.10, 0.12, 0.72))
+				_board_canvas.draw_circle(dp, 4.6, aim_col)
 				d += dot_spacing
 			dist_acc = slen - (d - dot_spacing)
 
 		var landing: Vector2i = _cached_traj.get("landing_cell", Vector2i(-1, -1))
 		if is_in_bounds(landing):
 			var lc := cell_center(landing)
-			_board_canvas.draw_arc(lc, bubble_d * 0.44, 0.0, TAU, 24, aim_col, 3.5)
+			var pulse_r := bubble_d * (0.44 + 0.03 * sin(_anim_time * 6.0))
+			_board_canvas.draw_circle(lc, pulse_r, Color(aim_col.r, aim_col.g, aim_col.b, 0.16))
+			_board_canvas.draw_arc(lc, pulse_r, 0.0, TAU, 28, aim_col, 4.0)
 
-	# Settled hex bubbles
+	# Settled hex bubbles (with neighbor impact jiggle & smooth ceiling push)
 	for r in range(ROWS):
 		for c in range(COLS):
-			var org := get_bubble(Vector2i(c, r))
-			if org != "":
-				_draw_bubble_at(cell_center(Vector2i(c, r)), org, bubble_d * 0.95, false)
+			var p := Vector2i(c, r)
+			var org := get_bubble(p)
+			if org == "":
+				continue
+			var draw_p := cell_center(p) + Vector2(0.0, _ceiling_push_offset_y)
+			var sc_v := Vector2.ONE
+			if _jiggle_map.has(p):
+				var jinfo: Dictionary = _jiggle_map[p]
+				var jt := clampf(float(jinfo["timer"]) / 0.24, 0.0, 1.0)
+				var jamp := sin((1.0 - jt) * PI * 2.0) * jt * bubble_d * 0.10
+				draw_p += (jinfo["dir"] as Vector2) * jamp
+				var jsq := 1.0 + 0.06 * sin((1.0 - jt) * PI * 2.0) * jt
+				sc_v = Vector2(jsq, 2.0 - jsq)
+			elif not _is_reduce_motion():
+				var ph := _anim_time * 2.3 + float(c) * 0.5 + float(r) * 0.4
+				draw_p.y += sin(ph) * 1.4
+			_draw_bubble_at(draw_p, org, bubble_d * 0.95, false, sc_v, 1.0)
 
-	# Launcher base ring + Current Organ + Next Organ preview
-	_board_canvas.draw_circle(launcher_pos, bubble_d * 0.60, Color(0.08, 0.32, 0.34, 0.85))
-	_board_canvas.draw_arc(launcher_pos, bubble_d * 0.60, 0.0, TAU, 32, Color(1.0, 0.88, 0.42, 0.95), 4.0)
-	if not _flying_active and not is_game_over:
-		_draw_bubble_at(launcher_pos, current_organ, bubble_d * 0.96, true)
+	# Active Popping Bubbles (Stage 1 swell -> Stage 2 shockwave burst!)
+	for pb in _popping_bubbles:
+		var pt := clampf(float(pb["elapsed"]) / maxf(0.01, float(pb["duration"])), 0.0, 1.0)
+		var ppos: Vector2 = pb["pos"]
+		var porg := str(pb["organ"])
+		if pt < 0.36:
+			var st := pt / 0.36
+			var sc := lerpf(1.0, 1.32, st * (2.0 - st))
+			_draw_bubble_at(ppos, porg, bubble_d * 0.96, true, Vector2(sc, sc), 1.0, st)
+		else:
+			var bt := (pt - 0.36) / 0.64
+			var shrink := lerpf(1.32, 0.0, bt * bt)
+			var fa := clampf(1.0 - bt * 1.15, 0.0, 1.0)
+			if fa > 0.02:
+				_draw_bubble_at(ppos, porg, bubble_d * 0.96, true, Vector2(shrink, shrink), fa, 1.0 - bt)
+			_draw_pop_shockwave(ppos, porg, bt)
 
-	var next_pos := launcher_pos + Vector2(bubble_d * 1.32, bubble_d * 0.14)
-	_board_canvas.draw_circle(next_pos, bubble_d * 0.40, Color(0.08, 0.26, 0.30, 0.82))
-	_board_canvas.draw_arc(next_pos, bubble_d * 0.40, 0.0, TAU, 24, Color(0.76, 0.96, 0.90, 0.78), 2.5)
-	_draw_bubble_at(next_pos, next_organ, bubble_d * 0.66, false)
+	# Gravity-Tumbling Avalanche Bubbles!
+	for fb in _falling_bubbles:
+		var fpos: Vector2 = fb["pos"]
+		var forg := str(fb["organ"])
+		_draw_bubble_at(fpos, forg, bubble_d * 0.94, true, Vector2.ONE, float(fb["alpha"]), 0.25)
 
-	# Active flying shot bubble
+	# Wall Bounce Light Ripples
+	for wr in _wall_ripples:
+		var wt := 1.0 - clampf(float(wr["t"]) / 0.24, 0.0, 1.0)
+		var wcol: Color = wr["col"]
+		_board_canvas.draw_arc(wr["pos"], bubble_d * lerpf(0.18, 0.62, wt), 0.0, TAU, 22, Color(wcol.r, wcol.g, wcol.b, 0.85 * (1.0 - wt)), 4.0)
+
+	# Launcher Turret Ring + Pointer + Smooth 180° Orbital Swap
+	var aim_dir := Vector2(cos(_vis_aim_angle), sin(_vis_aim_angle))
+	_board_canvas.draw_line(launcher_pos, launcher_pos + aim_dir * (bubble_d * 0.86), Color(1.0, 0.92, 0.52, 0.88), 9.0)
+	_board_canvas.draw_circle(launcher_pos, bubble_d * 0.62, Color(0.07, 0.28, 0.32, 0.90))
+	_board_canvas.draw_arc(launcher_pos, bubble_d * 0.62, 0.0, TAU, 32, Color(1.0, 0.88, 0.42, 0.96), 4.5)
+
+	var next_pos := launcher_pos + Vector2(bubble_d * 1.34, bubble_d * 0.12)
+	_board_canvas.draw_circle(next_pos, bubble_d * 0.42, Color(0.07, 0.24, 0.28, 0.86))
+	_board_canvas.draw_arc(next_pos, bubble_d * 0.42, 0.0, TAU, 24, Color(0.76, 0.96, 0.90, 0.84), 3.0)
+
+	if _swap_anim_t > 0.0:
+		var total_sw := SWAP_ORBIT_DURATION * (0.6 if _is_reduce_motion() else 1.0)
+		var st_orb := 1.0 - clampf(_swap_anim_t / maxf(0.01, total_sw), 0.0, 1.0)
+		var ease_orb := st_orb * st_orb * (3.0 - 2.0 * st_orb)
+		var mid := (launcher_pos + next_pos) * 0.5
+		var half_v := next_pos - mid
+		var ang_orb := (1.0 - ease_orb) * PI
+		var cos_a := cos(ang_orb)
+		var sin_a := sin(ang_orb)
+		var rot_v := Vector2(half_v.x * cos_a - half_v.y * sin_a * 0.55, half_v.x * sin_a * 0.55 + half_v.y * cos_a)
+		var cur_draw_pos := mid - rot_v
+		var nxt_draw_pos := mid + rot_v
+		_draw_bubble_at(nxt_draw_pos, next_organ, bubble_d * lerpf(0.96, 0.68, ease_orb), false)
+		if not _flying_active and not is_game_over:
+			_draw_bubble_at(cur_draw_pos, current_organ, bubble_d * lerpf(0.68, 0.96, ease_orb), true)
+	else:
+		_draw_bubble_at(next_pos, next_organ, bubble_d * 0.68, false)
+		if not _flying_active and not is_game_over:
+			_draw_bubble_at(launcher_pos, current_organ, bubble_d * 0.96, true)
+
+	# Active Flying Projectile + Glowing 7-Orb Comet Ribbon Trail!
 	if _flying_active and not _flying_points.is_empty():
-		var idx0 := clampi(int(floor(_flying_idx_f)), 0, _flying_points.size() - 1)
-		var idx1 := mini(idx0 + 1, _flying_points.size() - 1)
-		var frac := _flying_idx_f - float(idx0)
-		var fpos: Vector2 = _flying_points[idx0].lerp(_flying_points[idx1], frac)
-		_draw_bubble_at(fpos, _flying_organ, bubble_d * 0.96, true)
+		var fpos := _sample_flying_pos(_flying_dist_px)
+		var trail_col: Color = ORGAN_AIM_COLORS.get(_flying_organ, Color(1.0, 0.92, 0.48))
+		for ti in range(6, 0, -1):
+			var back_d := _flying_dist_px - float(ti) * (bubble_d * 0.24)
+			if back_d > 0.0:
+				var tpos := _sample_flying_pos(back_d)
+				var ratio := 1.0 - float(ti) / 7.0
+				_board_canvas.draw_circle(tpos, bubble_d * 0.34 * ratio, Color(trail_col.r, trail_col.g, trail_col.b, 0.34 * ratio))
+				_board_canvas.draw_circle(tpos, bubble_d * 0.18 * ratio, Color(1.0, 1.0, 0.92, 0.42 * ratio))
+
+		var fly_scale := Vector2.ONE
+		if _wall_squash_t > 0.0:
+			var wq := sin((_wall_squash_t / 0.12) * PI) * 0.20
+			fly_scale = Vector2(1.0 - wq, 1.0 + wq)
+		_draw_bubble_at(fpos, _flying_organ, bubble_d * 0.98, true, fly_scale, 1.0, 0.22)
 
 
-func _draw_bubble_at(center: Vector2, organ: String, sz: float, happy: bool) -> void:
-	var glow_col: Color = ORGAN_AIM_COLORS.get(organ, Color(1, 1, 1, 0.8))
-	_board_canvas.draw_circle(center, sz * 0.48, Color(glow_col.r, glow_col.g, glow_col.b, 0.24))
-	_board_canvas.draw_arc(center, sz * 0.48, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.42), 2.0)
+func _draw_bubble_at(center: Vector2, organ: String, sz: float, happy: bool, scale_v: Vector2 = Vector2.ONE, alpha: float = 1.0, flash: float = 0.0) -> void:
+	var glow_col: Color = ORGAN_AIM_COLORS.get(organ, Color(1, 1, 1, 0.85))
+	var r_x := sz * 0.49 * scale_v.x
+	var r_y := sz * 0.49 * scale_v.y
+	var r_avg := (r_x + r_y) * 0.5
+
+	# Soft 3D drop shadow
+	_board_canvas.draw_circle(center + Vector2(0.0, sz * 0.07), r_avg * 0.95, Color(0.01, 0.07, 0.09, 0.28 * alpha))
+	# Tinted 3D glass sphere body
+	_board_canvas.draw_circle(center, r_avg, Color(glow_col.r, glow_col.g, glow_col.b, 0.28 * alpha))
+
 	var key := (organ + "_happy") if (happy and _textures.has(organ + "_happy")) else organ
 	var tex: Texture2D = _textures.get(key, _textures.get(organ, null))
 	if tex != null:
-		var rect := Rect2(center - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz))
-		_board_canvas.draw_texture_rect(tex, rect, false)
+		var d_sz := Vector2(sz * 0.94 * scale_v.x, sz * 0.94 * scale_v.y)
+		var rect := Rect2(center - d_sz * 0.5, d_sz)
+		var mod := Color(1.0 + flash * 0.55, 1.0 + flash * 0.52, 1.0 + flash * 0.40, alpha)
+		_board_canvas.draw_texture_rect(tex, rect, false, mod)
+
+	# Crisp 3D Glass Rim + Top-Left Specular Crescent Highlight!
+	_board_canvas.draw_arc(center, r_avg, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, (0.50 + flash * 0.35) * alpha), 2.4)
+	_board_canvas.draw_arc(center, r_avg * 0.82, PI * 1.12, PI * 1.62, 12, Color(1.0, 1.0, 1.0, 0.62 * alpha), maxf(2.5, sz * 0.045))
+	_board_canvas.draw_circle(center + Vector2(-r_avg * 0.44, -r_avg * 0.44), maxf(2.2, sz * 0.048), Color(1.0, 1.0, 1.0, 0.72 * alpha))

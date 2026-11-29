@@ -316,6 +316,7 @@ var _chk_sfx_mute: CheckButton
 var _chk_reduce_motion: CheckButton
 var _chk_screen_shake: CheckButton
 var _chk_haptics: CheckButton
+var _chk_large_text: CheckButton
 var _lbl_set_theme: Label
 var _btn_theme_garden: Button
 var _btn_theme_sunset: Button
@@ -477,20 +478,45 @@ func _attach_button_juice(btn: Button) -> void:
 	)
 
 
-func _style_button(btn: Button, bg: Color, hover_bg: Color, text_col: Color = Color.WHITE, font_px: int = 28, radius: int = 20, pad_h: int = 16, pad_v: int = 12) -> void:
+func _is_large_text_enabled() -> bool:
+	return bool(SaveManager.get_setting("large_text", true))
+
+
+func _scale_font_px(base_px: int) -> int:
+	if not _is_large_text_enabled():
+		return base_px
+	if base_px >= 50:
+		return base_px + 2
+	return base_px + 3
+
+
+func _apply_text_scale_recursive(node: Node) -> void:
+	if node is Control:
+		var ctrl := node as Control
+		if ctrl.has_meta("base_font_px"):
+			var bpx := int(ctrl.get_meta("base_font_px"))
+			ctrl.add_theme_font_size_override("font_size", _scale_font_px(bpx))
+	for ch in node.get_children():
+		_apply_text_scale_recursive(ch)
+
+
+func _style_button(btn: Button, bg: Color, hover_bg: Color, text_col: Color = Color.WHITE, font_px: int = 30, radius: int = 20, pad_h: int = 16, pad_v: int = 12) -> void:
+	btn.set_meta("base_font_px", font_px)
+	var eff_px := _scale_font_px(font_px)
 	btn.add_theme_font_override("font", _font_bold)
-	btn.add_theme_font_size_override("font_size", font_px)
+	btn.add_theme_font_size_override("font_size", eff_px)
 	btn.add_theme_color_override("font_color", text_col)
 	btn.add_theme_color_override("font_hover_color", text_col)
 	btn.add_theme_color_override("font_pressed_color", text_col)
 	btn.add_theme_color_override("font_disabled_color", Color(0.14, 0.24, 0.24))
-	btn.add_theme_color_override("font_outline_color", Color(0.03, 0.14, 0.12, 0.45) if text_col == Color.WHITE else Color(1, 1, 1, 0.0))
-	btn.add_theme_constant_override("outline_size", 3 if text_col == Color.WHITE else 0)
-	var lip := 7 if font_px >= 28 else 5
+	var light_fg := text_col.get_luminance() > 0.55
+	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.11, 0.10, 0.78) if light_fg else Color(1, 1, 1, 0.0))
+	btn.add_theme_constant_override("outline_size", 5 if light_fg else 0)
+	var lip := 7 if eff_px >= 28 else 5
 	btn.add_theme_stylebox_override("normal", _make_3d_btn_box(bg, radius, lip, pad_h, pad_v, false, 9))
 	btn.add_theme_stylebox_override("hover", _make_3d_btn_box(hover_bg, radius, lip, pad_h, pad_v, false, 11))
 	btn.add_theme_stylebox_override("pressed", _make_3d_btn_box(bg.darkened(0.10), radius, lip, pad_h, pad_v, true, 0))
-	btn.add_theme_stylebox_override("disabled", _make_box(Color(0.80, 0.85, 0.83, 0.78), radius, Color(0.55, 0.64, 0.62, 0.35), 2, pad_h, pad_v, 0))
+	btn.add_theme_stylebox_override("disabled", _make_box(Color(0.80, 0.85, 0.83, 0.84), radius, Color(0.55, 0.64, 0.62, 0.40), 2, pad_h, pad_v, 0))
 	_attach_button_juice(btn)
 
 
@@ -511,16 +537,17 @@ func _make_ribbon_header(title_lbl: Label, bg_col: Color, border_col: Color) -> 
 	sb.content_margin_bottom = 12
 	rib.add_theme_stylebox_override("panel", sb)
 	title_lbl.add_theme_color_override("font_color", Color.WHITE)
-	title_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.14, 0.12, 0.72))
-	title_lbl.add_theme_constant_override("outline_size", 5)
+	title_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.12, 0.11, 0.82))
+	title_lbl.add_theme_constant_override("outline_size", 6)
 	rib.add_child(title_lbl)
 	return rib
 
 
-func _style_check_button(chk: CheckButton, font_px: int = 24) -> void:
-	var dark_teal := Color(0.10, 0.30, 0.28)
+func _style_check_button(chk: CheckButton, font_px: int = 28) -> void:
+	chk.set_meta("base_font_px", font_px)
+	var dark_teal := Color(0.06, 0.24, 0.23)
 	chk.add_theme_font_override("font", _font_bold)
-	chk.add_theme_font_size_override("font_size", font_px)
+	chk.add_theme_font_size_override("font_size", _scale_font_px(font_px))
 	chk.add_theme_color_override("font_color", dark_teal)
 	chk.add_theme_color_override("font_pressed_color", dark_teal)
 	chk.add_theme_color_override("font_hover_color", dark_teal)
@@ -530,11 +557,12 @@ func _style_check_button(chk: CheckButton, font_px: int = 24) -> void:
 
 func _make_label(text: String, font_px: int, col: Color, bold: bool = false, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var lbl := Label.new()
+	lbl.set_meta("base_font_px", font_px)
 	lbl.text = text
 	lbl.horizontal_alignment = align
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_override("font", _font_bold if bold else _font_reg)
-	lbl.add_theme_font_size_override("font_size", font_px)
+	lbl.add_theme_font_size_override("font_size", _scale_font_px(font_px))
 	lbl.add_theme_color_override("font_color", col)
 	return lbl
 
@@ -745,12 +773,12 @@ func _build_welcome_screen(parent: Control) -> void:
 func _make_mode_hub_btn(icon_tex: Texture2D, bg: Color, hover_bg: Color) -> Button:
 	var b := Button.new()
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.custom_minimum_size = Vector2(0, 84)
+	b.custom_minimum_size = Vector2(0, 96)
 	b.icon = icon_tex
 	b.expand_icon = true
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.clip_text = true
-	_style_button(b, bg, hover_bg, Color.WHITE, 23, 20, 12, 6)
+	_style_button(b, bg, hover_bg, Color.WHITE, 28, 22, 12, 8)
 	return b
 
 
@@ -762,7 +790,7 @@ func _build_menu_screen(parent: Control) -> void:
 
 	var outer_vb := VBoxContainer.new()
 	outer_vb.set_anchors_preset(Control.PRESET_FULL_RECT)
-	outer_vb.add_theme_constant_override("separation", 10)
+	outer_vb.add_theme_constant_override("separation", 8)
 	_screen_menu.add_child(outer_vb)
 
 	# Play-Store Floating Top Status Bar (Rank • Stars • Charms • Intro ?)
@@ -772,25 +800,25 @@ func _build_menu_screen(parent: Control) -> void:
 	outer_vb.add_child(top_bar)
 
 	var rank_pill := PanelContainer.new()
-	rank_pill.add_theme_stylebox_override("panel", _make_box(Color(0.08, 0.36, 0.34, 0.95), 22, Color(0.98, 0.84, 0.42, 0.88), 3, 16, 8, 8))
+	rank_pill.add_theme_stylebox_override("panel", _make_box(Color(0.06, 0.34, 0.32, 0.96), 22, Color(0.98, 0.84, 0.42, 0.92), 3, 16, 8, 8))
 	top_bar.add_child(rank_pill)
-	_lbl_menu_rank = _make_label("Rank 1 • Seedling", 28, Color(1.0, 0.96, 0.80), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_rank = _make_label("Rank 1 • Seedling", 28, Color(1.0, 0.97, 0.82), true, HORIZONTAL_ALIGNMENT_CENTER)
 	rank_pill.add_child(_lbl_menu_rank)
 
 	var star_pill := PanelContainer.new()
-	star_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.96, 0.86, 0.96), 22, Color(0.92, 0.66, 0.12, 0.88), 3, 16, 8, 8))
+	star_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.96, 0.86, 0.97), 22, Color(0.92, 0.66, 0.12, 0.90), 3, 16, 8, 8))
 	top_bar.add_child(star_pill)
-	_lbl_menu_stars_chip = _make_label("★ 0/300", 28, Color(0.68, 0.40, 0.04), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_stars_chip = _make_label("★ 0/300", 28, Color(0.62, 0.36, 0.02), true, HORIZONTAL_ALIGNMENT_CENTER)
 	star_pill.add_child(_lbl_menu_stars_chip)
 
 	var charm_pill := PanelContainer.new()
-	charm_pill.add_theme_stylebox_override("panel", _make_box(Color(0.94, 0.90, 1.0, 0.96), 22, Color(0.56, 0.34, 0.88, 0.84), 3, 16, 8, 8))
+	charm_pill.add_theme_stylebox_override("panel", _make_box(Color(0.95, 0.91, 1.0, 0.97), 22, Color(0.56, 0.34, 0.88, 0.88), 3, 16, 8, 8))
 	top_bar.add_child(charm_pill)
-	_lbl_menu_charms_chip = _make_label("✦ 2", 28, Color(0.36, 0.16, 0.68), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_charms_chip = _make_label("✦ 2", 28, Color(0.32, 0.12, 0.64), true, HORIZONTAL_ALIGNMENT_CENTER)
 	charm_pill.add_child(_lbl_menu_charms_chip)
 
 	_btn_menu_welcome = Button.new()
-	_btn_menu_welcome.custom_minimum_size = Vector2(120, 58)
+	_btn_menu_welcome.custom_minimum_size = Vector2(132, 60)
 	_style_button(_btn_menu_welcome, Color(0.12, 0.52, 0.72), Color(0.18, 0.62, 0.82), Color.WHITE, 28, 18, 12, 6)
 	_btn_menu_welcome.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
@@ -801,7 +829,7 @@ func _build_menu_screen(parent: Control) -> void:
 	# Open Villain Sky above 3D logo + Wide Hero Organ Window below logo
 	var hero_spacer_top := Control.new()
 	hero_spacer_top.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hero_spacer_top.size_flags_stretch_ratio = 0.38
+	hero_spacer_top.size_flags_stretch_ratio = 0.36
 	outer_vb.add_child(hero_spacer_top)
 
 	var hero_vb := VBoxContainer.new()
@@ -811,7 +839,7 @@ func _build_menu_screen(parent: Control) -> void:
 
 	if _tex_logo_3d != null:
 		var logo_rect := TextureRect.new()
-		logo_rect.custom_minimum_size = Vector2(760, 148)
+		logo_rect.custom_minimum_size = Vector2(760, 144)
 		logo_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -827,24 +855,24 @@ func _build_menu_screen(parent: Control) -> void:
 	var prog_center := CenterContainer.new()
 	hero_vb.add_child(prog_center)
 	var prog_pill := PanelContainer.new()
-	prog_pill.add_theme_stylebox_override("panel", _make_box(Color(0.06, 0.28, 0.28, 0.86), 20, Color(0.98, 0.86, 0.50, 0.84), 3, 20, 6, 6))
+	prog_pill.add_theme_stylebox_override("panel", _make_box(Color(0.05, 0.26, 0.26, 0.92), 20, Color(0.98, 0.86, 0.50, 0.90), 3, 22, 7, 6))
 	prog_center.add_child(prog_pill)
 	var pill_vb := VBoxContainer.new()
-	pill_vb.add_theme_constant_override("separation", 1)
+	pill_vb.add_theme_constant_override("separation", 2)
 	prog_pill.add_child(pill_vb)
-	_lbl_menu_sub = _make_label("Pulse Puzzle Sanctuary", 24, Color(1.0, 0.92, 0.62), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_sub = _make_label("Pulse Puzzle Sanctuary", 27, Color(1.0, 0.94, 0.64), true, HORIZONTAL_ALIGNMENT_CENTER)
 	pill_vb.add_child(_lbl_menu_sub)
-	_lbl_menu_progress = _make_label("", 22, Color(0.94, 0.99, 0.97), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_progress = _make_label("", 25, Color(0.96, 1.0, 0.98), true, HORIZONTAL_ALIGNMENT_CENTER)
 	pill_vb.add_child(_lbl_menu_progress)
-	_lbl_menu_tagline = _make_label("", 20, Color(0.9, 0.98, 0.95), false, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_tagline = _make_label("", 24, Color(0.9, 0.98, 0.95), false, HORIZONTAL_ALIGNMENT_CENTER)
 	_lbl_menu_tagline.visible = false
 	pill_vb.add_child(_lbl_menu_tagline)
 
 	var pass_center := CenterContainer.new()
 	hero_vb.add_child(pass_center)
 	_btn_menu_pass_pill = Button.new()
-	_btn_menu_pass_pill.custom_minimum_size = Vector2(590, 48)
-	_style_button(_btn_menu_pass_pill, Color(0.16, 0.14, 0.34, 0.92), Color(0.24, 0.20, 0.48, 0.96), Color(1.0, 0.92, 0.56), 22, 20, 16, 4)
+	_btn_menu_pass_pill.custom_minimum_size = Vector2(650, 54)
+	_style_button(_btn_menu_pass_pill, Color(0.14, 0.12, 0.34, 0.95), Color(0.22, 0.18, 0.48, 0.98), Color(1.0, 0.94, 0.58), 26, 22, 18, 5)
 	_btn_menu_pass_pill.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_open_pass_modal()
@@ -853,39 +881,39 @@ func _build_menu_screen(parent: Control) -> void:
 
 	var hero_spacer_bot := Control.new()
 	hero_spacer_bot.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hero_spacer_bot.size_flags_stretch_ratio = 1.22
+	hero_spacer_bot.size_flags_stretch_ratio = 1.28
 	outer_vb.add_child(hero_spacer_bot)
 
 	# Sleek Multi-Mode Organ Arcade Hub Panel sitting strictly in the dark floor below Hero Organs!
 	var action_card := PanelContainer.new()
-	action_card.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.985, 0.955, 0.90), 28, Color(0.94, 0.78, 0.42, 0.86), 4, 18, 10, 14))
+	action_card.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.95), 28, Color(0.94, 0.78, 0.42, 0.92), 4, 18, 10, 14))
 	outer_vb.add_child(action_card)
 
 	var act_vb := VBoxContainer.new()
 	act_vb.add_theme_constant_override("separation", 8)
 	action_card.add_child(act_vb)
 
-	# Single-row compact Chain Grid Size bar + Mode Hub label
+	# Single-row XL Chain Grid Size bar + Mode Hub label
 	var diff_hb := HBoxContainer.new()
 	diff_hb.add_theme_constant_override("separation", 8)
 	act_vb.add_child(diff_hb)
 
-	_lbl_diff_title = _make_label("4 Modes • Chain Grid:", 23, Color(0.08, 0.32, 0.30), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_diff_title = _make_label("4 Modes • Grid:", 28, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_diff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	diff_hb.add_child(_lbl_diff_title)
 
 	_btn_diff_easy = Button.new()
-	_btn_diff_easy.custom_minimum_size = Vector2(106, 46)
+	_btn_diff_easy.custom_minimum_size = Vector2(114, 52)
 	_btn_diff_easy.pressed.connect(func(): _set_difficulty("easy"))
 	diff_hb.add_child(_btn_diff_easy)
 
 	_btn_diff_medium = Button.new()
-	_btn_diff_medium.custom_minimum_size = Vector2(106, 46)
+	_btn_diff_medium.custom_minimum_size = Vector2(114, 52)
 	_btn_diff_medium.pressed.connect(func(): _set_difficulty("medium"))
 	diff_hb.add_child(_btn_diff_medium)
 
 	_btn_diff_hard = Button.new()
-	_btn_diff_hard.custom_minimum_size = Vector2(106, 46)
+	_btn_diff_hard.custom_minimum_size = Vector2(114, 52)
 	_btn_diff_hard.pressed.connect(func(): _set_difficulty("hard"))
 	diff_hb.add_child(_btn_diff_hard)
 
@@ -924,9 +952,9 @@ func _build_menu_screen(parent: Control) -> void:
 	)
 	mode_grid.add_child(_btn_mode_shooter)
 
-	# Compact Play-Store Bottom Navigation Dock (sits cleanly below mode hub)
+	# High-Contrast XL Bottom Navigation Dock (sits cleanly below mode hub)
 	var dock_panel := PanelContainer.new()
-	dock_panel.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.985, 0.955, 0.90), 26, Color(0.92, 0.78, 0.44, 0.84), 4, 16, 8, 12))
+	dock_panel.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.95), 26, Color(0.92, 0.78, 0.44, 0.90), 4, 16, 8, 12))
 	outer_vb.add_child(dock_panel)
 
 	var dock_vb := VBoxContainer.new()
@@ -939,8 +967,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_levels = Button.new()
 	_btn_levels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_levels.custom_minimum_size = Vector2(0, 64)
-	_style_button(_btn_levels, Color(0.12, 0.52, 0.72), Color(0.18, 0.62, 0.82), Color.WHITE, 26, 18, 10, 6)
+	_btn_levels.custom_minimum_size = Vector2(0, 68)
+	_btn_levels.clip_text = true
+	_style_button(_btn_levels, Color(0.12, 0.52, 0.72), Color(0.18, 0.62, 0.82), Color.WHITE, 28, 18, 8, 6)
 	_btn_levels.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		show_screen("levels")
@@ -949,8 +978,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_lab = Button.new()
 	_btn_lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_lab.custom_minimum_size = Vector2(0, 64)
-	_style_button(_btn_lab, Color(0.56, 0.24, 0.78), Color(0.66, 0.34, 0.88), Color.WHITE, 26, 18, 10, 6)
+	_btn_lab.custom_minimum_size = Vector2(0, 68)
+	_btn_lab.clip_text = true
+	_style_button(_btn_lab, Color(0.56, 0.24, 0.78), Color(0.66, 0.34, 0.88), Color.WHITE, 28, 18, 8, 6)
 	_btn_lab.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_lab_return_to_arcade_over = false
@@ -961,8 +991,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_quests = Button.new()
 	_btn_quests.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_quests.custom_minimum_size = Vector2(0, 64)
-	_style_button(_btn_quests, Color(0.90, 0.56, 0.12), Color(0.98, 0.66, 0.20), Color.WHITE, 26, 18, 10, 6)
+	_btn_quests.custom_minimum_size = Vector2(0, 68)
+	_btn_quests.clip_text = true
+	_style_button(_btn_quests, Color(0.90, 0.56, 0.12), Color(0.98, 0.66, 0.20), Color.WHITE, 28, 18, 8, 6)
 	_btn_quests.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_refresh_quests_ui()
@@ -976,8 +1007,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_almanac = Button.new()
 	_btn_almanac.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_almanac.custom_minimum_size = Vector2(0, 60)
-	_style_button(_btn_almanac, Color(0.14, 0.56, 0.46), Color(0.20, 0.66, 0.56), Color.WHITE, 26, 18, 10, 6)
+	_btn_almanac.custom_minimum_size = Vector2(0, 66)
+	_btn_almanac.clip_text = true
+	_style_button(_btn_almanac, Color(0.14, 0.56, 0.46), Color(0.20, 0.66, 0.56), Color.WHITE, 28, 18, 10, 6)
 	_btn_almanac.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_refresh_almanac_ui()
@@ -987,8 +1019,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_settings = Button.new()
 	_btn_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_settings.custom_minimum_size = Vector2(0, 60)
-	_style_button(_btn_settings, Color(0.26, 0.38, 0.44), Color(0.34, 0.48, 0.54), Color.WHITE, 26, 18, 10, 6)
+	_btn_settings.custom_minimum_size = Vector2(0, 66)
+	_btn_settings.clip_text = true
+	_style_button(_btn_settings, Color(0.24, 0.36, 0.42), Color(0.32, 0.46, 0.52), Color.WHITE, 28, 18, 10, 6)
 	_btn_settings.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_settings_return_to_pause = false
@@ -997,7 +1030,7 @@ func _build_menu_screen(parent: Control) -> void:
 	)
 	row_bot.add_child(_btn_settings)
 
-	_lbl_menu_worktag = _make_label("", 20, Color(0.22, 0.36, 0.34), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_worktag = _make_label("", 23, Color(0.14, 0.30, 0.28), true, HORIZONTAL_ALIGNMENT_CENTER)
 	dock_vb.add_child(_lbl_menu_worktag)
 
 
@@ -1560,11 +1593,11 @@ func _build_arcade_screen(parent: Control) -> void:
 	root_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_arcade_hud_panel = PanelContainer.new()
-	_arcade_hud_panel.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.985, 0.955, 0.96), 26, Color(0.92, 0.78, 0.44, 0.84), 3, 16, 10, 12))
+	_arcade_hud_panel.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.97), 26, Color(0.92, 0.76, 0.40, 0.92), 4, 16, 12, 12))
 	root_vb.add_child(_arcade_hud_panel)
 
 	var hud_vb := VBoxContainer.new()
-	hud_vb.add_theme_constant_override("separation", 6)
+	hud_vb.add_theme_constant_override("separation", 8)
 	_arcade_hud_panel.add_child(hud_vb)
 
 	# Row 1: Mode Title | Biome Switcher Pill | dr. Erta Pass Timer Pill | Pause Button
@@ -1572,14 +1605,14 @@ func _build_arcade_screen(parent: Control) -> void:
 	row1.add_theme_constant_override("separation", 8)
 	hud_vb.add_child(row1)
 
-	_lbl_arc_title = _make_label("Nadi Block", 34, Color(0.06, 0.28, 0.26), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_arc_title = _make_label("Nadi Block", 38, Color(0.04, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_arc_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_arc_title.clip_text = true
 	row1.add_child(_lbl_arc_title)
 
 	_btn_arc_biome = Button.new()
-	_btn_arc_biome.custom_minimum_size = Vector2(210, 52)
-	_style_button(_btn_arc_biome, Color(0.10, 0.50, 0.42), Color(0.14, 0.60, 0.50), Color.WHITE, 22, 16, 10, 4)
+	_btn_arc_biome.custom_minimum_size = Vector2(210, 58)
+	_style_button(_btn_arc_biome, Color(0.09, 0.48, 0.40), Color(0.14, 0.58, 0.48), Color.WHITE, 25, 16, 12, 4)
 	_btn_arc_biome.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_cycle_arcade_biome()
@@ -1587,14 +1620,14 @@ func _build_arcade_screen(parent: Control) -> void:
 	row1.add_child(_btn_arc_biome)
 
 	_arc_timer_pill = PanelContainer.new()
-	_arc_timer_pill.add_theme_stylebox_override("panel", _make_box(Color(0.14, 0.18, 0.34, 0.92), 14, Color(0.96, 0.78, 0.32, 0.72), 2, 10, 4))
+	_arc_timer_pill.add_theme_stylebox_override("panel", _make_box(Color(0.12, 0.16, 0.34, 0.95), 14, Color(0.96, 0.78, 0.32, 0.80), 2, 12, 5))
 	row1.add_child(_arc_timer_pill)
-	_lbl_arc_free_timer = _make_label("⏱ 15:00", 23, Color(1.0, 0.94, 0.68), true)
+	_lbl_arc_free_timer = _make_label("⏱ 15:00", 27, Color(1.0, 0.95, 0.70), true)
 	_arc_timer_pill.add_child(_lbl_arc_free_timer)
 
 	_btn_arc_pause = Button.new()
-	_btn_arc_pause.custom_minimum_size = Vector2(126, 60)
-	_style_button(_btn_arc_pause, Color(0.18, 0.44, 0.48), Color(0.24, 0.54, 0.58), Color.WHITE, 28, 16, 10, 4)
+	_btn_arc_pause.custom_minimum_size = Vector2(138, 64)
+	_style_button(_btn_arc_pause, Color(0.16, 0.42, 0.46), Color(0.22, 0.52, 0.56), Color.WHITE, 31, 18, 12, 5)
 	_btn_arc_pause.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		pause_game()
@@ -1608,26 +1641,26 @@ func _build_arcade_screen(parent: Control) -> void:
 
 	var sc_pill := PanelContainer.new()
 	sc_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc_pill.add_theme_stylebox_override("panel", _make_box(Color(0.90, 0.96, 0.93), 14, Color(0.15, 0.55, 0.45, 0.40), 2, 12, 4))
+	sc_pill.add_theme_stylebox_override("panel", _make_box(Color(0.89, 0.96, 0.93), 16, Color(0.12, 0.52, 0.42, 0.48), 2, 14, 5))
 	row2.add_child(sc_pill)
 	var sc_hb := HBoxContainer.new()
 	sc_hb.add_theme_constant_override("separation", 8)
 	sc_pill.add_child(sc_hb)
-	_lbl_arc_score_title = _make_label("Score", 26, Color(0.18, 0.40, 0.36), true)
-	_lbl_arc_score_val = _make_label("0", 34, Color(0.05, 0.26, 0.24), true)
+	_lbl_arc_score_title = _make_label("Score", 30, Color(0.12, 0.36, 0.32), true)
+	_lbl_arc_score_val = _make_label("0", 42, Color(0.03, 0.23, 0.21), true)
 	sc_hb.add_child(_lbl_arc_score_title)
 	sc_hb.add_child(_lbl_arc_score_val)
 
 	var best_pill := PanelContainer.new()
 	best_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	best_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.96, 0.85), 14, Color(0.92, 0.66, 0.14, 0.58), 2, 12, 4))
+	best_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.95, 0.82), 16, Color(0.90, 0.64, 0.12, 0.66), 2, 12, 5))
 	row2.add_child(best_pill)
-	_lbl_arc_best_val = _make_label("🏆 Best: 0", 26, Color(0.58, 0.34, 0.04), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_arc_best_val = _make_label("🏆 Best: 0", 30, Color(0.50, 0.28, 0.02), true, HORIZONTAL_ALIGNMENT_CENTER)
 	best_pill.add_child(_lbl_arc_best_val)
 
 	_btn_arc_coins_lab = Button.new()
-	_btn_arc_coins_lab.custom_minimum_size = Vector2(168, 54)
-	_style_button(_btn_arc_coins_lab, Color(0.54, 0.24, 0.76), Color(0.64, 0.34, 0.86), Color.WHITE, 25, 14, 12, 4)
+	_btn_arc_coins_lab.custom_minimum_size = Vector2(182, 60)
+	_style_button(_btn_arc_coins_lab, Color(0.54, 0.24, 0.76), Color(0.64, 0.34, 0.86), Color.WHITE, 29, 16, 12, 5)
 	_btn_arc_coins_lab.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_lab_return_to_arcade_over = false
@@ -1642,7 +1675,7 @@ func _build_arcade_screen(parent: Control) -> void:
 	row3.add_theme_constant_override("separation", 10)
 	hud_vb.add_child(row3)
 
-	_lbl_arc_sub_status = _make_label("", 25, Color(0.08, 0.32, 0.30), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_arc_sub_status = _make_label("", 29, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_arc_sub_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row3.add_child(_lbl_arc_sub_status)
 
@@ -1651,9 +1684,9 @@ func _build_arcade_screen(parent: Control) -> void:
 	_arc_progress_bar.max_value = 1.0
 	_arc_progress_bar.value = 0.0
 	_arc_progress_bar.show_percentage = false
-	_arc_progress_bar.custom_minimum_size = Vector2(240, 20)
+	_arc_progress_bar.custom_minimum_size = Vector2(220, 22)
 	_arc_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_arc_progress_bar.add_theme_stylebox_override("background", _make_box(Color(0.86, 0.90, 0.88), 9, Color(0.18, 0.44, 0.40, 0.30), 1, 0, 0))
+	_arc_progress_bar.add_theme_stylebox_override("background", _make_box(Color(0.84, 0.89, 0.87), 10, Color(0.16, 0.42, 0.38, 0.36), 2, 0, 0))
 	_arc_progress_bar.add_theme_stylebox_override("fill", _make_box(Color(0.95, 0.70, 0.14), 8, Color(0, 0, 0, 0), 0, 0, 0))
 	row3.add_child(_arc_progress_bar)
 
@@ -1881,21 +1914,34 @@ func _build_modals() -> void:
 	lose_bot_hb.add_child(_btn_lose_menu)
 
 	# Settings Modal
-	_modal_settings = _create_modal_card(center, 880)
+	_modal_settings = _create_modal_card(center, 920)
 	var s_vb := VBoxContainer.new()
-	s_vb.add_theme_constant_override("separation", 16)
+	s_vb.add_theme_constant_override("separation", 14)
 	_modal_settings.add_child(s_vb)
-	_lbl_set_title = _make_label("Settings", 42, Color(0.06, 0.27, 0.26), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_set_title = _make_label("Settings", 44, Color(0.05, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
 	s_vb.add_child(_lbl_set_title)
 
-	_lbl_set_lang = _make_label("Language", 26, Color(0.12, 0.32, 0.30), true)
+	# Eye-Friendly XL Text Toggle (Presbyopia Comfort — Active by Default!)
+	var xl_card := PanelContainer.new()
+	xl_card.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.95, 0.84), 16, Color(0.90, 0.64, 0.14, 0.72), 2, 16, 10))
+	s_vb.add_child(xl_card)
+	_chk_large_text = CheckButton.new()
+	_style_check_button(_chk_large_text, 28)
+	_chk_large_text.toggled.connect(func(b: bool):
+		SaveManager.set_setting("large_text", b)
+		_apply_text_scale_recursive(self)
+		_refresh_texts()
+	)
+	xl_card.add_child(_chk_large_text)
+
+	_lbl_set_lang = _make_label("Language", 28, Color(0.08, 0.28, 0.26), true)
 	s_vb.add_child(_lbl_set_lang)
 	var lang_hb := HBoxContainer.new()
 	lang_hb.add_theme_constant_override("separation", 16)
 	s_vb.add_child(lang_hb)
 	_btn_lang_en = Button.new()
 	_btn_lang_en.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_lang_en.custom_minimum_size = Vector2(0, 68)
+	_btn_lang_en.custom_minimum_size = Vector2(0, 72)
 	_btn_lang_en.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		LocalizationManager.set_language("en")
@@ -1904,7 +1950,7 @@ func _build_modals() -> void:
 	lang_hb.add_child(_btn_lang_en)
 	_btn_lang_id = Button.new()
 	_btn_lang_id.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_lang_id.custom_minimum_size = Vector2(0, 68)
+	_btn_lang_id.custom_minimum_size = Vector2(0, 72)
 	_btn_lang_id.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		LocalizationManager.set_language("id")
@@ -1913,13 +1959,13 @@ func _build_modals() -> void:
 	lang_hb.add_child(_btn_lang_id)
 
 	var mus_card := PanelContainer.new()
-	mus_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.22), 1, 14, 10))
+	mus_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.28), 2, 14, 10))
 	s_vb.add_child(mus_card)
 	var mus_hb := HBoxContainer.new()
 	mus_hb.add_theme_constant_override("separation", 14)
 	mus_card.add_child(mus_hb)
-	_lbl_set_music = _make_label("Music Volume", 24, Color(0.12, 0.32, 0.30), true)
-	_lbl_set_music.custom_minimum_size = Vector2(220, 0)
+	_lbl_set_music = _make_label("Music Volume", 27, Color(0.08, 0.28, 0.26), true)
+	_lbl_set_music.custom_minimum_size = Vector2(236, 0)
 	mus_hb.add_child(_lbl_set_music)
 	_slider_music = HSlider.new()
 	_slider_music.min_value = 0.0
@@ -1931,18 +1977,18 @@ func _build_modals() -> void:
 	mus_hb.add_child(_slider_music)
 	_chk_music_mute = CheckButton.new()
 	_chk_music_mute.text = "Mute"
-	_style_check_button(_chk_music_mute, 22)
+	_style_check_button(_chk_music_mute, 26)
 	_chk_music_mute.toggled.connect(func(b): AudioManager.set_music_muted(b))
 	mus_hb.add_child(_chk_music_mute)
 
 	var sfx_card := PanelContainer.new()
-	sfx_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.22), 1, 14, 10))
+	sfx_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.28), 2, 14, 10))
 	s_vb.add_child(sfx_card)
 	var sfx_hb := HBoxContainer.new()
 	sfx_hb.add_theme_constant_override("separation", 14)
 	sfx_card.add_child(sfx_hb)
-	_lbl_set_sfx = _make_label("SFX Volume", 24, Color(0.12, 0.32, 0.30), true)
-	_lbl_set_sfx.custom_minimum_size = Vector2(220, 0)
+	_lbl_set_sfx = _make_label("SFX Volume", 27, Color(0.08, 0.28, 0.26), true)
+	_lbl_set_sfx.custom_minimum_size = Vector2(236, 0)
 	sfx_hb.add_child(_lbl_set_sfx)
 	_slider_sfx = HSlider.new()
 	_slider_sfx.min_value = 0.0
@@ -1954,15 +2000,15 @@ func _build_modals() -> void:
 	sfx_hb.add_child(_slider_sfx)
 	_chk_sfx_mute = CheckButton.new()
 	_chk_sfx_mute.text = "Mute"
-	_style_check_button(_chk_sfx_mute, 22)
+	_style_check_button(_chk_sfx_mute, 26)
 	_chk_sfx_mute.toggled.connect(func(b): AudioManager.set_sfx_muted(b))
 	sfx_hb.add_child(_chk_sfx_mute)
 
 	var rm_card := PanelContainer.new()
-	rm_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.22), 1, 14, 8))
+	rm_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.28), 2, 14, 8))
 	s_vb.add_child(rm_card)
 	_chk_reduce_motion = CheckButton.new()
-	_style_check_button(_chk_reduce_motion, 24)
+	_style_check_button(_chk_reduce_motion, 27)
 	_chk_reduce_motion.toggled.connect(func(b):
 		SaveManager.set_setting("reduce_motion", b)
 		if b and _chk_screen_shake.button_pressed:
@@ -1971,18 +2017,18 @@ func _build_modals() -> void:
 	rm_card.add_child(_chk_reduce_motion)
 
 	var ss_card := PanelContainer.new()
-	ss_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.22), 1, 14, 8))
+	ss_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.28), 2, 14, 8))
 	s_vb.add_child(ss_card)
 	_chk_screen_shake = CheckButton.new()
-	_style_check_button(_chk_screen_shake, 24)
+	_style_check_button(_chk_screen_shake, 27)
 	_chk_screen_shake.toggled.connect(func(b): SaveManager.set_setting("screen_shake", b))
 	ss_card.add_child(_chk_screen_shake)
 
 	var hap_card := PanelContainer.new()
-	hap_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.22), 1, 14, 8))
+	hap_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.28), 2, 14, 8))
 	s_vb.add_child(hap_card)
 	_chk_haptics = CheckButton.new()
-	_style_check_button(_chk_haptics, 24)
+	_style_check_button(_chk_haptics, 27)
 	_chk_haptics.toggled.connect(func(b):
 		SaveManager.set_setting("haptics", b)
 		if b:
@@ -1990,30 +2036,30 @@ func _build_modals() -> void:
 	)
 	hap_card.add_child(_chk_haptics)
 
-	_lbl_set_theme = _make_label("Board Theme", 22, Color(0.12, 0.32, 0.30), true)
+	_lbl_set_theme = _make_label("Board Theme", 27, Color(0.08, 0.28, 0.26), true)
 	s_vb.add_child(_lbl_set_theme)
 	var thm_hb := HBoxContainer.new()
 	thm_hb.add_theme_constant_override("separation", 10)
 	s_vb.add_child(thm_hb)
 	_btn_theme_garden = Button.new()
 	_btn_theme_garden.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_theme_garden.custom_minimum_size = Vector2(0, 60)
+	_btn_theme_garden.custom_minimum_size = Vector2(0, 66)
 	_btn_theme_garden.pressed.connect(func(): _select_board_theme("garden"))
 	thm_hb.add_child(_btn_theme_garden)
 	_btn_theme_sunset = Button.new()
 	_btn_theme_sunset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_theme_sunset.custom_minimum_size = Vector2(0, 60)
+	_btn_theme_sunset.custom_minimum_size = Vector2(0, 66)
 	_btn_theme_sunset.pressed.connect(func(): _select_board_theme("sunset"))
 	thm_hb.add_child(_btn_theme_sunset)
 	_btn_theme_starlight = Button.new()
 	_btn_theme_starlight.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_theme_starlight.custom_minimum_size = Vector2(0, 60)
+	_btn_theme_starlight.custom_minimum_size = Vector2(0, 66)
 	_btn_theme_starlight.pressed.connect(func(): _select_board_theme("starlight"))
 	thm_hb.add_child(_btn_theme_starlight)
 
 	_btn_set_pass = Button.new()
-	_btn_set_pass.custom_minimum_size = Vector2(0, 76)
-	_style_button(_btn_set_pass, Color(0.22, 0.16, 0.48), Color(0.30, 0.22, 0.62), Color(1.0, 0.92, 0.56), 28, 18)
+	_btn_set_pass.custom_minimum_size = Vector2(0, 80)
+	_style_button(_btn_set_pass, Color(0.22, 0.16, 0.48), Color(0.30, 0.22, 0.62), Color(1.0, 0.92, 0.56), 30, 18)
 	_btn_set_pass.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_open_pass_modal()
@@ -2026,8 +2072,8 @@ func _build_modals() -> void:
 
 	_btn_howto = Button.new()
 	_btn_howto.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_howto.custom_minimum_size = Vector2(0, 72)
-	_style_button(_btn_howto, Color(0.18, 0.50, 0.62), Color(0.24, 0.60, 0.72), Color.WHITE, 26, 16)
+	_btn_howto.custom_minimum_size = Vector2(0, 76)
+	_style_button(_btn_howto, Color(0.18, 0.50, 0.62), Color(0.24, 0.60, 0.72), Color.WHITE, 29, 16)
 	_btn_howto.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_open_modal(_modal_howto)
@@ -2036,8 +2082,8 @@ func _build_modals() -> void:
 
 	_btn_credits = Button.new()
 	_btn_credits.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_credits.custom_minimum_size = Vector2(0, 72)
-	_style_button(_btn_credits, Color(0.28, 0.38, 0.38), Color(0.36, 0.48, 0.48), Color.WHITE, 26, 16)
+	_btn_credits.custom_minimum_size = Vector2(0, 76)
+	_style_button(_btn_credits, Color(0.28, 0.38, 0.38), Color(0.36, 0.48, 0.48), Color.WHITE, 29, 16)
 	_btn_credits.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_open_modal(_modal_credits)
@@ -2045,8 +2091,8 @@ func _build_modals() -> void:
 	help_hb.add_child(_btn_credits)
 
 	_btn_set_reset = Button.new()
-	_btn_set_reset.custom_minimum_size = Vector2(0, 72)
-	_style_button(_btn_set_reset, Color(0.78, 0.24, 0.22), Color(0.88, 0.30, 0.28), Color.WHITE, 26)
+	_btn_set_reset.custom_minimum_size = Vector2(0, 76)
+	_style_button(_btn_set_reset, Color(0.78, 0.24, 0.22), Color(0.88, 0.30, 0.28), Color.WHITE, 29)
 	_btn_set_reset.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_open_modal(_modal_reset_confirm)
@@ -2054,8 +2100,8 @@ func _build_modals() -> void:
 	s_vb.add_child(_btn_set_reset)
 
 	_btn_set_close = Button.new()
-	_btn_set_close.custom_minimum_size = Vector2(0, 78)
-	_style_button(_btn_set_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 30)
+	_btn_set_close.custom_minimum_size = Vector2(0, 82)
+	_style_button(_btn_set_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 32)
 	_btn_set_close.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		if _settings_return_to_pause:
@@ -2066,18 +2112,18 @@ func _build_modals() -> void:
 	s_vb.add_child(_btn_set_close)
 
 	# How to Play Modal
-	_modal_howto = _create_modal_card(center, 900)
+	_modal_howto = _create_modal_card(center, 940)
 	var h_vb := VBoxContainer.new()
 	h_vb.add_theme_constant_override("separation", 18)
 	_modal_howto.add_child(h_vb)
-	_lbl_howto_title = _make_label("How to Play", 44, Color(0.06, 0.27, 0.26), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_howto_title = _make_label("How to Play", 44, Color(0.05, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
 	h_vb.add_child(_lbl_howto_title)
-	_lbl_howto_body = _make_label("", 26, Color(0.14, 0.28, 0.28), false)
+	_lbl_howto_body = _make_label("", 30, Color(0.08, 0.24, 0.24), true)
 	_lbl_howto_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	h_vb.add_child(_lbl_howto_body)
 	_btn_howto_close = Button.new()
-	_btn_howto_close.custom_minimum_size = Vector2(0, 74)
-	_style_button(_btn_howto_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 28)
+	_btn_howto_close.custom_minimum_size = Vector2(0, 82)
+	_style_button(_btn_howto_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 32)
 	_btn_howto_close.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_close_modals()
@@ -2085,18 +2131,18 @@ func _build_modals() -> void:
 	h_vb.add_child(_btn_howto_close)
 
 	# Credits Modal
-	_modal_credits = _create_modal_card(center, 900)
+	_modal_credits = _create_modal_card(center, 940)
 	var c_vb := VBoxContainer.new()
 	c_vb.add_theme_constant_override("separation", 18)
 	_modal_credits.add_child(c_vb)
-	_lbl_credits_title = _make_label("Credits", 40, Color(0.06, 0.27, 0.26), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_credits_title = _make_label("Credits", 42, Color(0.05, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
 	c_vb.add_child(_lbl_credits_title)
-	_lbl_credits_body = _make_label("", 22, Color(0.14, 0.28, 0.28), false)
+	_lbl_credits_body = _make_label("", 28, Color(0.08, 0.24, 0.24), true)
 	_lbl_credits_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	c_vb.add_child(_lbl_credits_body)
 	_btn_credits_close = Button.new()
-	_btn_credits_close.custom_minimum_size = Vector2(0, 74)
-	_style_button(_btn_credits_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 28)
+	_btn_credits_close.custom_minimum_size = Vector2(0, 82)
+	_style_button(_btn_credits_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 32)
 	_btn_credits_close.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_close_modals()
@@ -2944,9 +2990,9 @@ func _refresh_difficulty_buttons() -> void:
 		var code: String = item[1]
 		var active_col: Color = item[2]
 		var is_sel := (cur == code)
-		var bg := active_col if is_sel else Color(0.82, 0.89, 0.86)
-		var fg := Color.WHITE if is_sel else Color(0.14, 0.30, 0.28)
-		_style_button(btn, bg, bg.lightened(0.08), fg, 22, 14, 8, 4)
+		var bg := active_col if is_sel else Color(0.84, 0.90, 0.88)
+		var fg := Color.WHITE if is_sel else Color(0.06, 0.24, 0.22)
+		_style_button(btn, bg, bg.lightened(0.08), fg, 28, 15, 8, 4)
 
 
 func _scale_level_for_difficulty(raw_lv: Dictionary) -> Dictionary:
@@ -4084,11 +4130,13 @@ func _sync_settings_ui() -> void:
 	var lang := LocalizationManager.current_locale
 	_btn_lang_en.text = LocalizationManager.tr_key("SETTINGS_LANG_EN")
 	_btn_lang_id.text = LocalizationManager.tr_key("SETTINGS_LANG_ID")
-	var en_col := Color(0.09, 0.62, 0.47) if lang == "en" else Color(0.35, 0.46, 0.46)
-	var id_col := Color(0.09, 0.62, 0.47) if lang == "id" else Color(0.35, 0.46, 0.46)
-	_style_button(_btn_lang_en, en_col, en_col.lightened(0.1), Color.WHITE, 24, 14)
-	_style_button(_btn_lang_id, id_col, id_col.lightened(0.1), Color.WHITE, 24, 14)
+	var en_col := Color(0.09, 0.62, 0.47) if lang == "en" else Color(0.32, 0.44, 0.44)
+	var id_col := Color(0.09, 0.62, 0.47) if lang == "id" else Color(0.32, 0.44, 0.44)
+	_style_button(_btn_lang_en, en_col, en_col.lightened(0.1), Color.WHITE, 28, 16)
+	_style_button(_btn_lang_id, id_col, id_col.lightened(0.1), Color.WHITE, 28, 16)
 
+	if is_instance_valid(_chk_large_text):
+		_chk_large_text.set_pressed_no_signal(bool(SaveManager.get_setting("large_text", true)))
 	_slider_music.set_value_no_signal(float(SaveManager.get_setting("music_volume", 0.78)))
 	_chk_music_mute.set_pressed_no_signal(bool(SaveManager.get_setting("music_muted", false)))
 	_slider_sfx.set_value_no_signal(float(SaveManager.get_setting("sfx_volume", 0.85)))
@@ -4117,10 +4165,10 @@ func _sync_settings_ui() -> void:
 		if open:
 			btn.text = ("✓ " if cur_thm == tid else "") + name_txt
 			var bg := col if cur_thm == tid else Color(0.35, 0.46, 0.46)
-			_style_button(btn, bg, bg.lightened(0.1), Color.WHITE, 26, 14)
+			_style_button(btn, bg, bg.lightened(0.1), Color.WHITE, 28, 14)
 		else:
 			btn.text = "%s\n(%s)" % [name_txt, LocalizationManager.tr_key("THEME_LOCKED_RANK", {"rank": req_rank})]
-			_style_button(btn, Color(0.74, 0.79, 0.78), Color(0.74, 0.79, 0.78), Color(0.32, 0.38, 0.38), 22, 14)
+			_style_button(btn, Color(0.74, 0.79, 0.78), Color(0.74, 0.79, 0.78), Color(0.32, 0.38, 0.38), 24, 14)
 
 
 func _on_language_changed(_locale: String) -> void:
@@ -4209,10 +4257,10 @@ func _refresh_texts() -> void:
 	if is_instance_valid(_btn_quests):
 		if unclaimed > 0:
 			_btn_quests.text = LocalizationManager.tr_key("BTN_QUESTS_READY", {"count": unclaimed})
-			_style_button(_btn_quests, Color(0.94, 0.56, 0.08), Color(1.0, 0.66, 0.16), Color.WHITE, 26, 18, 10, 6)
+			_style_button(_btn_quests, Color(0.94, 0.56, 0.08), Color(1.0, 0.66, 0.16), Color.WHITE, 28, 18, 8, 6)
 		else:
 			_btn_quests.text = LocalizationManager.tr_key("BTN_QUESTS")
-			_style_button(_btn_quests, Color(0.86, 0.54, 0.12), Color(0.94, 0.62, 0.18), Color.WHITE, 26, 18, 10, 6)
+			_style_button(_btn_quests, Color(0.86, 0.54, 0.12), Color(0.94, 0.62, 0.18), Color.WHITE, 28, 18, 8, 6)
 	_btn_endless.text = LocalizationManager.tr_key("BTN_ENDLESS")
 	_btn_daily.text = LocalizationManager.tr_key("BTN_DAILY")
 	_btn_almanac.text = LocalizationManager.tr_key("BTN_ALMANAC")
@@ -4248,6 +4296,8 @@ func _refresh_texts() -> void:
 	_btn_lose_menu.text = LocalizationManager.tr_key("BTN_MENU")
 
 	_lbl_set_title.text = LocalizationManager.tr_key("SETTINGS_TITLE")
+	if is_instance_valid(_chk_large_text):
+		_chk_large_text.text = LocalizationManager.tr_key("SETTINGS_LARGE_TEXT")
 	_lbl_set_lang.text = LocalizationManager.tr_key("SETTINGS_LANGUAGE")
 	_lbl_set_music.text = LocalizationManager.tr_key("SETTINGS_MUSIC")
 	_lbl_set_sfx.text = LocalizationManager.tr_key("SETTINGS_SFX")
@@ -4322,13 +4372,13 @@ func _refresh_pass_ui() -> void:
 	if is_instance_valid(_btn_menu_pass_pill):
 		if is_sub:
 			_btn_menu_pass_pill.text = LocalizationManager.tr_key("PASS_PILL_ACTIVE")
-			_style_button(_btn_menu_pass_pill, Color(0.78, 0.54, 0.08, 0.96), Color(0.88, 0.64, 0.14, 0.98), Color(0.14, 0.08, 0.02), 22, 20, 16, 4)
+			_style_button(_btn_menu_pass_pill, Color(0.78, 0.54, 0.08, 0.96), Color(0.88, 0.64, 0.14, 0.98), Color(0.14, 0.08, 0.02), 26, 22, 18, 5)
 		elif is_exp:
 			_btn_menu_pass_pill.text = LocalizationManager.tr_key("PASS_PILL_EXPIRED")
-			_style_button(_btn_menu_pass_pill, Color(0.76, 0.22, 0.18, 0.95), Color(0.86, 0.28, 0.22, 0.98), Color.WHITE, 22, 20, 16, 4)
+			_style_button(_btn_menu_pass_pill, Color(0.76, 0.22, 0.18, 0.96), Color(0.86, 0.28, 0.22, 0.98), Color.WHITE, 26, 22, 18, 5)
 		else:
 			_btn_menu_pass_pill.text = LocalizationManager.tr_key("PASS_PILL_FREE", {"time": rem_str})
-			_style_button(_btn_menu_pass_pill, Color(0.16, 0.14, 0.34, 0.92), Color(0.24, 0.20, 0.48, 0.96), Color(1.0, 0.92, 0.56), 22, 20, 16, 4)
+			_style_button(_btn_menu_pass_pill, Color(0.14, 0.12, 0.34, 0.95), Color(0.22, 0.18, 0.48, 0.98), Color(1.0, 0.94, 0.58), 26, 22, 18, 5)
 
 	# 2. In-game HUD & Arcade Host HUD mini timer pills (hidden for active dr. Erta Pass members)
 	for pair in [[_hud_timer_pill, _lbl_hud_free_timer], [_arc_timer_pill, _lbl_arc_free_timer]]:

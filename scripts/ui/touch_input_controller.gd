@@ -38,6 +38,8 @@ func cancel_drag(emit_cancel: bool = false) -> void:
 	_is_dragging = false
 	_active_touch_idx = -1
 	_chain.clear()
+	if board_renderer != null and board_renderer.has_method("set_live_drag_pos"):
+		board_renderer.set_live_drag_pos(Vector2.ZERO, false)
 	if emit_cancel:
 		chain_cancelled.emit("cancelled")
 	var empty_chain: Array[Vector2i] = []
@@ -91,6 +93,8 @@ func _begin_drag(local_pos: Vector2) -> void:
 		return
 	_is_dragging = true
 	_chain = [cell_pos]
+	if board_renderer.has_method("set_live_drag_pos"):
+		board_renderer.set_live_drag_pos(local_pos, true)
 	AudioManager.play_chain_step_sfx(1)
 	GameManager.trigger_haptic(10)
 	chain_updated.emit(_chain.duplicate())
@@ -98,6 +102,8 @@ func _begin_drag(local_pos: Vector2) -> void:
 
 func _update_drag(local_pos: Vector2) -> void:
 	board_renderer.reset_idle_hint()
+	if board_renderer.has_method("set_live_drag_pos"):
+		board_renderer.set_live_drag_pos(local_pos, true)
 	var cell_pos := board_renderer.local_to_cell(local_pos, false)
 	if not BoardState.is_in_bounds(cell_pos):
 		return
@@ -130,6 +136,8 @@ func _end_drag() -> void:
 		return
 	_is_dragging = false
 	_active_touch_idx = -1
+	if board_renderer != null and board_renderer.has_method("set_live_drag_pos"):
+		board_renderer.set_live_drag_pos(Vector2.ZERO, false)
 	var committed := _chain.duplicate()
 	_chain.clear()
 	if ChainValidator.is_valid_commit(board_state, committed):
