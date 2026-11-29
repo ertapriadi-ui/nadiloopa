@@ -292,6 +292,13 @@ func _sync_helper_buttons() -> void:
 	if is_instance_valid(_btn_extra_tube):
 		_btn_extra_tube.text = _loc_tr("SORT_BTN_TUBE_USED" if extra_tube_used else "SORT_BTN_TUBE")
 		_btn_extra_tube.disabled = extra_tube_used
+	if is_instance_valid(_lbl_tip):
+		if not tubes.is_empty() and not is_wave_solved() and not has_any_valid_move():
+			_lbl_tip.text = _loc_tr("SORT_NO_MOVES_TIP")
+			_lbl_tip.add_theme_color_override("font_color", Color(0.80, 0.22, 0.08))
+		else:
+			_lbl_tip.text = _loc_tr("SORT_TIP")
+			_lbl_tip.add_theme_color_override("font_color", Color(0.05, 0.25, 0.24))
 
 
 func set_paused(paused: bool) -> void:
@@ -757,11 +764,142 @@ func _process(delta: float) -> void:
 	advance_animations(minf(delta, 0.25))
 
 
-func reset_touch_guard_for_test() -> void:
-	_seen_touch_input = false
+var _last_touch_ms: int = -10000
+
+
+func _is_recent_touch() -> bool:
+	return _drag_touch_id >= 0 or (Time.get_ticks_msec() - _last_touch_ms) < 250
+
+
+func cancel_active_gesture() -> void:
 	_drag_touch_id = -1
 	_press_tube = -1
 	_drag_moved = false
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_last_touch_ms = -10000
+	cancel_active_gesture()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_active_gesture()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		cancel_active_gesture()
+
+
+func has_any_valid_move() -> bool:
+	for i in range(tubes.size()):
+		if i == sealed_tube_idx:
+			continue
+		var src: Array = tubes[i]
+		if src.is_empty() or is_tube_pure_complete(src):
+			continue
+		var top_org := str(src[src.size() - 1])
+		var run_len := 1
+		for k in range(src.size() - 2, -1, -1):
+			if str(src[k]) == top_org:
+				run_len += 1
+			else:
+				break
+		var src_uniform := (run_len == src.size())
+		for j in range(tubes.size()):
+			if not can_pour(i, j):
+				continue
+			var dst: Array = tubes[j]
+			if src_uniform and dst.is_empty():
+				continue
+			return true
+	return false
+
+
+func reshuffle_unpurified_tubes() -> bool:
+	if is_game_over or is_paused or is_wave_solved():
+		return false
+	var editable_indices: Array[int] = []
+	var pool: Array[String] = []
+	var distinct_orgs: Dictionary = {}
+	for i in range(tubes.size()):
+		if i == sealed_tube_idx:
+			continue
+		var t: Array = tubes[i]
+		if is_tube_pure_complete(t):
+			continue
+		editable_indices.append(i)
+		for item in t:
+			var s := str(item)
+			pool.append(s)
+			distinct_orgs[s] = true
+
+	if editable_indices.size() < 2 or pool.is_empty():
+		return false
+
+	_undo_stack.append({
+		"tubes": _clone_tubes(tubes),
+		"sealed_tube_idx": sealed_tube_idx
+	})
+
+	var org_keys := distinct_orgs.keys()
+	var rem_k := org_keys.size()
+	var fill_tubes := mini(editable_indices.size(), maxi(1, pool.size() / TUBE_CAP))
+	var solved_layout := false
+
+	for _attempt in range(36):
+		var shuffled := pool.duplicate()
+		for idx_s in range(shuffled.size() - 1, 0, -1):
+			var sw := rng.randi_range(0, idx_s)
+			var tmp: String = shuffled[idx_s]
+			shuffled[idx_s] = shuffled[sw]
+			shuffled[sw] = tmp
+
+		var cand := _clone_tubes(tubes)
+		for ei in editable_indices:
+			cand[ei] = []
+		var cursor := 0
+		for ft in range(fill_tubes):
+			var target_ei := editable_indices[ft]
+			for _slot in range(TUBE_CAP):
+				if cursor < shuffled.size():
+					(cand[target_ei] as Array).append(shuffled[cursor])
+					cursor += 1
+		var any_accidental_pure := false
+		for ft in range(fill_tubes):
+			if is_tube_pure_complete(cand[editable_indices[ft]]):
+				any_accidental_pure = true
+				break
+		if not any_accidental_pure and _verify_solvable_dfs(cand, sealed_tube_idx, goal_pure_tubes):
+			tubes = cand
+			solved_layout = true
+			break
+
+	if not solved_layout and rem_k >= 2 and editable_indices.size() >= rem_k:
+		for ei in editable_indices:
+			tubes[ei] = []
+		for c_idx in range(rem_k):
+			var c_now := str(org_keys[c_idx])
+			var c_next := str(org_keys[(c_idx + 1) % rem_k])
+			tubes[editable_indices[c_idx]] = [c_now, c_now, c_now, c_next]
+		if editable_indices.size() == rem_k:
+			# Ensure at least 1 extra free tube if player filled all tubes without +1 Tube
+			tubes.append([])
+			extra_tube_used = true
+
+	selected_tube = -1
+	hint_pair.clear()
+	_flying_pours.clear()
+	_recompute_geometry()
+	_sync_helper_buttons()
+	_emit_hud()
+	_play_sfx("ability_cast", 1.08)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(_board_canvas.size * 0.5, _loc_tr("EVENT_RESHUFFLE"), Color(0.38, 0.96, 0.84))
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
 
 
 func find_hint_move() -> Array[int]:
@@ -820,6 +958,10 @@ func trigger_hint() -> Array[int]:
 	if is_game_over or is_paused:
 		return []
 	var pair := find_hint_move()
+	if pair.is_empty() and not is_wave_solved():
+		# Auto-rescue player from human-created no-move deadlock with a FREE unpurified reshuffle!
+		if reshuffle_unpurified_tubes():
+			pair = find_hint_move()
 	if pair.size() == 2:
 		hint_pair = pair
 		_hint_timer = 3.6
@@ -841,8 +983,10 @@ func _hit_tube_at(pt: Vector2, pad: float = 14.0) -> int:
 
 
 func _on_pointer_down(pos: Vector2, tid: int) -> void:
-	if is_game_over or is_paused or _drag_touch_id != -1:
+	if is_game_over or is_paused:
 		return
+	if _drag_touch_id != -1:
+		cancel_active_gesture()
 	_drag_touch_id = tid
 	_press_pos = pos
 	_drag_pos = pos
@@ -874,6 +1018,11 @@ func _on_pointer_up(pos: Vector2) -> void:
 	_press_tube = -1
 	_drag_moved = false
 
+	if is_game_over or is_paused:
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
+		return
+
 	var rel_tube := _hit_tube_at(pos, 18.0)
 	if was_drag:
 		if p_tube >= 0 and rel_tube >= 0 and rel_tube != p_tube and can_pour(p_tube, rel_tube):
@@ -889,27 +1038,60 @@ func _on_pointer_up(pos: Vector2) -> void:
 			tap_tube(tap_idx)
 
 
-func _on_canvas_gui_input(event: InputEvent) -> void:
-	if is_game_over or is_paused:
+func _input(event: InputEvent) -> void:
+	if _drag_touch_id == -1 or not is_visible_in_tree() or not is_instance_valid(_board_canvas):
 		return
 	if event is InputEventScreenTouch:
-		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
-		if st.pressed and _drag_touch_id == -1:
+		if not st.pressed and st.index == _drag_touch_id:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * st.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_last_touch_ms = Time.get_ticks_msec()
+				_on_pointer_up(local_pt)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _drag_touch_id == -99:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * mb.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_on_pointer_up(local_pt)
+
+
+func _on_canvas_gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st_rel := event as InputEventScreenTouch
+		if not st_rel.pressed:
+			_last_touch_ms = Time.get_ticks_msec()
+			if st_rel.index == _drag_touch_id:
+				_on_pointer_up(st_rel.position)
+			return
+	elif event is InputEventMouseButton:
+		var mb_rel := event as InputEventMouseButton
+		if mb_rel.button_index == MOUSE_BUTTON_LEFT and not mb_rel.pressed:
+			if not _is_recent_touch() and _drag_touch_id == -99:
+				_on_pointer_up(mb_rel.position)
+			return
+
+	if is_game_over or is_paused:
+		return
+
+	if event is InputEventScreenTouch:
+		_last_touch_ms = Time.get_ticks_msec()
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			if _drag_touch_id != -1:
+				cancel_active_gesture()
 			_on_pointer_down(st.position, st.index)
-		elif not st.pressed and st.index == _drag_touch_id:
-			_on_pointer_up(st.position)
 	elif event is InputEventScreenDrag:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var sd := event as InputEventScreenDrag
 		if sd.index == _drag_touch_id:
 			_on_pointer_move(sd.position)
-	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed and _drag_touch_id == -1:
+	elif not _is_recent_touch() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if _drag_touch_id != -1:
+				cancel_active_gesture()
 			_on_pointer_down(event.position, -99)
-		elif not event.pressed and _drag_touch_id == -99:
-			_on_pointer_up(event.position)
-	elif not _seen_touch_input and event is InputEventMouseMotion and _drag_touch_id == -99:
+	elif not _is_recent_touch() and event is InputEventMouseMotion and _drag_touch_id == -99:
 		_on_pointer_move(event.position)
 
 

@@ -30,8 +30,12 @@ func set_board_state(state: BoardState) -> void:
 
 func set_input_enabled(enabled: bool) -> void:
 	input_enabled = enabled
-	if not enabled and _is_dragging:
+	if not enabled and (_is_dragging or _active_touch_idx != -1 or not _chain.is_empty()):
 		cancel_drag(false)
+
+
+func cancel_active_gesture() -> void:
+	cancel_drag(false)
 
 
 func cancel_drag(emit_cancel: bool = false) -> void:
@@ -46,45 +50,102 @@ func cancel_drag(emit_cancel: bool = false) -> void:
 	chain_updated.emit(empty_chain)
 
 
-var _seen_touch_input: bool = false
+var _last_touch_ms: int = -10000
+
+
+func _is_recent_touch() -> bool:
+	return _active_touch_idx >= 0 or (Time.get_ticks_msec() - _last_touch_ms) < 250
 
 
 func reset_touch_guard_for_test() -> void:
-	_seen_touch_input = false
+	_last_touch_ms = -10000
 	cancel_drag(false)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		if _is_dragging or _active_touch_idx != -1:
+			cancel_drag(false)
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		if _is_dragging or _active_touch_idx != -1:
+			cancel_drag(false)
+
+
+func _input(event: InputEvent) -> void:
+	if _active_touch_idx == -1 or not is_visible_in_tree():
+		return
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if not st.pressed and st.index == _active_touch_idx:
+			var local_pt: Vector2 = get_global_transform_with_canvas().affine_inverse() * st.position
+			if not Rect2(Vector2.ZERO, size).has_point(local_pt) or not input_enabled:
+				_last_touch_ms = Time.get_ticks_msec()
+				if input_enabled:
+					_end_drag()
+				else:
+					cancel_drag(false)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _active_touch_idx == -99:
+			var local_pt: Vector2 = get_global_transform_with_canvas().affine_inverse() * mb.position
+			if not Rect2(Vector2.ZERO, size).has_point(local_pt) or not input_enabled:
+				if input_enabled:
+					_end_drag()
+				else:
+					cancel_drag(false)
+
+
 func _gui_input(event: InputEvent) -> void:
+	# Always process touch/mouse releases first even if input was just disabled mid-gesture
+	if event is InputEventScreenTouch:
+		var st_rel := event as InputEventScreenTouch
+		if not st_rel.pressed:
+			_last_touch_ms = Time.get_ticks_msec()
+			if st_rel.index == _active_touch_idx:
+				if input_enabled and board_renderer != null and board_state != null:
+					_end_drag()
+				else:
+					cancel_drag(false)
+				accept_event()
+			return
+	elif event is InputEventMouseButton:
+		var mb_rel := event as InputEventMouseButton
+		if mb_rel.button_index == MOUSE_BUTTON_LEFT and not mb_rel.pressed:
+			if not _is_recent_touch() and _active_touch_idx == -99:
+				if input_enabled and board_renderer != null and board_state != null:
+					_end_drag()
+				else:
+					cancel_drag(false)
+				accept_event()
+			return
+
 	if not input_enabled or board_renderer == null or board_state == null:
 		return
 
 	if event is InputEventScreenTouch:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var st := event as InputEventScreenTouch
-		if st.pressed and _active_touch_idx == -1:
+		if st.pressed:
+			if _active_touch_idx != -1:
+				cancel_drag(false)
 			_active_touch_idx = st.index
 			_begin_drag(st.position)
 			accept_event()
-		elif not st.pressed and st.index == _active_touch_idx:
-			_end_drag()
-			accept_event()
 	elif event is InputEventScreenDrag:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var sd := event as InputEventScreenDrag
 		if _is_dragging and sd.index == _active_touch_idx:
 			_update_drag(sd.position)
 			accept_event()
-	elif not _seen_touch_input and event is InputEventMouseButton:
+	elif not _is_recent_touch() and event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed and _active_touch_idx == -1:
-				_active_touch_idx = -99
-				_begin_drag(mb.position)
-				accept_event()
-			elif not mb.pressed and _active_touch_idx == -99:
-				_end_drag()
-				accept_event()
-	elif not _seen_touch_input and event is InputEventMouseMotion:
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			if _active_touch_idx != -1:
+				cancel_drag(false)
+			_active_touch_idx = -99
+			_begin_drag(mb.position)
+			accept_event()
+	elif not _is_recent_touch() and event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _is_dragging and _active_touch_idx == -99:
 			_update_drag(mm.position)

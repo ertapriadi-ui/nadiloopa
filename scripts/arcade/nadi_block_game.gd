@@ -1064,47 +1064,99 @@ func _move_touch(pos: Vector2) -> void:
 
 func _end_touch(pos: Vector2) -> void:
 	if not _touch_active:
+		_touch_idx = -1
 		return
 	var dt := Time.get_ticks_msec() - _touch_start_msec
 	var delta_v: Vector2 = pos - _touch_start_pos
 	_touch_active = false
 	_touch_idx = -1
-	if delta_v.y > float(cell_px) * 1.15 and absf(delta_v.y) > absf(delta_v.x) * 1.3 and dt < 420:
+	if is_game_over or is_paused or not active_piece or is_animating():
+		return
+	if delta_v.y > float(cell_px) * 1.15 and absf(delta_v.y) > absf(delta_v.x) * 1.3 and dt < 480:
 		hard_drop()
-	elif not _touch_moved_horiz and delta_v.length() < 28.0 and dt < 300:
+	elif not _touch_moved_horiz and delta_v.length() < 44.0 and dt < 650:
 		cycle_piece()
 
 
-var _seen_touch_input: bool = false
+var _last_touch_ms: int = -10000
 
 
-func reset_touch_guard_for_test() -> void:
-	_seen_touch_input = false
+func _is_recent_touch() -> bool:
+	return _touch_idx >= 0 or (Time.get_ticks_msec() - _last_touch_ms) < 250
+
+
+func cancel_active_gesture() -> void:
 	_touch_active = false
 	_touch_idx = -1
 
 
-func _on_canvas_gui_input(event: InputEvent) -> void:
-	if is_game_over or is_paused or not active_piece or is_animating():
+func reset_touch_guard_for_test() -> void:
+	_last_touch_ms = -10000
+	cancel_active_gesture()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_active_gesture()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		cancel_active_gesture()
+
+
+func _input(event: InputEvent) -> void:
+	if _touch_idx == -1 or not is_visible_in_tree() or not is_instance_valid(_board_canvas):
 		return
 	if event is InputEventScreenTouch:
-		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
-		if st.pressed and _touch_idx == -1:
+		if not st.pressed and st.index == _touch_idx:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * st.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_last_touch_ms = Time.get_ticks_msec()
+				_end_touch(local_pt)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _touch_idx == -99:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * mb.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_end_touch(local_pt)
+
+
+func _on_canvas_gui_input(event: InputEvent) -> void:
+	# Always process releases first so piece-lock or pop animations never trap _touch_idx!
+	if event is InputEventScreenTouch:
+		var st_rel := event as InputEventScreenTouch
+		if not st_rel.pressed:
+			_last_touch_ms = Time.get_ticks_msec()
+			if st_rel.index == _touch_idx:
+				_end_touch(st_rel.position)
+			return
+	elif event is InputEventMouseButton:
+		var mb_rel := event as InputEventMouseButton
+		if mb_rel.button_index == MOUSE_BUTTON_LEFT and not mb_rel.pressed:
+			if not _is_recent_touch() and _touch_idx == -99:
+				_end_touch(mb_rel.position)
+			return
+
+	if is_game_over or is_paused or not active_piece or is_animating():
+		return
+
+	if event is InputEventScreenTouch:
+		_last_touch_ms = Time.get_ticks_msec()
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			if _touch_idx != -1:
+				cancel_active_gesture()
 			_begin_touch(st.position, st.index)
-		elif not st.pressed and st.index == _touch_idx:
-			_end_touch(st.position)
 	elif event is InputEventScreenDrag:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var sd := event as InputEventScreenDrag
 		if _touch_active and sd.index == _touch_idx:
 			_move_touch(sd.position)
-	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed and _touch_idx == -1:
+	elif not _is_recent_touch() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if _touch_idx != -1:
+				cancel_active_gesture()
 			_begin_touch(event.position, -99)
-		elif not event.pressed and _touch_idx == -99:
-			_end_touch(event.position)
-	elif not _seen_touch_input and event is InputEventMouseMotion and _touch_active and _touch_idx == -99:
+	elif not _is_recent_touch() and event is InputEventMouseMotion and _touch_active and _touch_idx == -99:
 		_move_touch(event.position)
 
 

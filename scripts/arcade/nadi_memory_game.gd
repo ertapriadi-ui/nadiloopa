@@ -735,27 +735,42 @@ func _process(delta: float) -> void:
 
 
 var _seen_touch_input: bool = false
+var _last_touch_ms: int = -10000
+
+
+func _is_recent_touch() -> bool:
+	return (Time.get_ticks_msec() - _last_touch_ms) < 250
+
+
+func cancel_active_gesture() -> void:
+	pass
 
 
 func reset_touch_guard_for_test() -> void:
 	_seen_touch_input = false
+	_last_touch_ms = -10000
 
 
 func _on_canvas_gui_input(event: InputEvent) -> void:
-	if is_game_over or is_paused or phase != "ready":
+	if is_game_over or is_paused:
 		return
 	var pt := Vector2(-1, -1)
 	if event is InputEventScreenTouch:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		if (event as InputEventScreenTouch).pressed:
 			pt = (event as InputEventScreenTouch).position
-	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+	elif not _is_recent_touch() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		pt = event.position
-	if pt.x >= 0.0:
-		for i in range(_card_rects.size()):
-			if _card_rects[i].has_point(pt):
-				flip_card(i)
-				return
+	if pt.x < 0.0:
+		return
+	if phase == "peek" and phase_timer < (PEEK_DURATION_SEC - 0.35):
+		finish_opening_peek()
+	if phase != "ready":
+		return
+	for i in range(_card_rects.size()):
+		if _card_rects[i].has_point(pt):
+			flip_card(i)
+			return
 
 
 func _on_resized() -> void:

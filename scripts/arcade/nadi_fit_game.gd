@@ -813,12 +813,27 @@ func _process(delta: float) -> void:
 	advance_animations(minf(delta, 0.25))
 
 
+var _max_drag_dist: float = 0.0
+var _last_touch_ms: int = -10000
+
+
+func _is_recent_touch() -> bool:
+	return _drag_touch_id >= 0 or (Time.get_ticks_msec() - _last_touch_ms) < 250
+
+
 func _cancel_drag() -> void:
 	_drag_slot = -1
 	_drag_touch_id = -1
 	_drag_moved = false
+	_max_drag_dist = 0.0
 	_hover_anchor = Vector2i(-1, -1)
 	_hover_valid = false
+
+
+func cancel_active_gesture() -> void:
+	_cancel_drag()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 
 
 func _shape_bounds_size(cells: Array) -> Vector2i:
@@ -851,8 +866,10 @@ func _update_drag_hover(pos: Vector2) -> void:
 
 
 func _on_pointer_down(pos: Vector2, tid: int) -> void:
-	if is_game_over or is_paused or _drag_slot != -1:
+	if is_game_over or is_paused:
 		return
+	if _drag_slot != -1 or _drag_touch_id != -1:
+		_cancel_drag()
 	for i in range(3):
 		if _slot_rects[i].has_point(pos) and not (tray_pieces[i] as Dictionary).is_empty():
 			_drag_slot = i
@@ -860,6 +877,7 @@ func _on_pointer_down(pos: Vector2, tid: int) -> void:
 			_drag_start_px = pos
 			_drag_cur_px = pos
 			_drag_moved = false
+			_max_drag_dist = 0.0
 			_hover_anchor = Vector2i(-1, -1)
 			_hover_valid = false
 			if is_instance_valid(_board_canvas):
@@ -870,7 +888,10 @@ func _on_pointer_down(pos: Vector2, tid: int) -> void:
 func _on_pointer_move(pos: Vector2) -> void:
 	if _drag_slot < 0:
 		return
-	if pos.distance_to(_drag_start_px) > 16.0:
+	var d := pos.distance_to(_drag_start_px)
+	if d > _max_drag_dist:
+		_max_drag_dist = d
+	if d > 16.0:
 		_drag_moved = true
 	if _drag_moved:
 		_update_drag_hover(pos)
@@ -880,9 +901,18 @@ func _on_pointer_move(pos: Vector2) -> void:
 
 func _on_pointer_up(pos: Vector2) -> void:
 	if _drag_slot < 0:
+		_cancel_drag()
+		return
+	if is_game_over or is_paused:
+		_cancel_drag()
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
 		return
 	var slot := _drag_slot
-	var was_dragged := _drag_moved and pos.distance_to(_drag_start_px) > 22.0
+	var d_final := pos.distance_to(_drag_start_px)
+	if d_final > _max_drag_dist:
+		_max_drag_dist = d_final
+	var was_dragged := _drag_moved and _max_drag_dist > 24.0
 	if was_dragged:
 		_update_drag_hover(pos)
 		var anch := _hover_anchor
@@ -935,30 +965,71 @@ func get_hover_completable_lines() -> Dictionary:
 
 func reset_touch_guard_for_test() -> void:
 	_seen_touch_input = false
+	_last_touch_ms = -10000
 	_cancel_drag()
 
 
-func _on_canvas_gui_input(event: InputEvent) -> void:
-	if is_game_over or is_paused:
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_active_gesture()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		cancel_active_gesture()
+
+
+func _input(event: InputEvent) -> void:
+	if (_drag_touch_id == -1 and _drag_slot < 0) or not is_visible_in_tree() or not is_instance_valid(_board_canvas):
 		return
 	if event is InputEventScreenTouch:
-		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
-		if st.pressed and _drag_touch_id == -1:
+		if not st.pressed and st.index == _drag_touch_id:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * st.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_last_touch_ms = Time.get_ticks_msec()
+				_on_pointer_up(local_pt)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _drag_touch_id == -99:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * mb.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_on_pointer_up(local_pt)
+
+
+func _on_canvas_gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st_rel := event as InputEventScreenTouch
+		if not st_rel.pressed:
+			_last_touch_ms = Time.get_ticks_msec()
+			if st_rel.index == _drag_touch_id:
+				_on_pointer_up(st_rel.position)
+			return
+	elif event is InputEventMouseButton:
+		var mb_rel := event as InputEventMouseButton
+		if mb_rel.button_index == MOUSE_BUTTON_LEFT and not mb_rel.pressed:
+			if not _is_recent_touch() and _drag_touch_id == -99:
+				_on_pointer_up(mb_rel.position)
+			return
+
+	if is_game_over or is_paused:
+		return
+
+	if event is InputEventScreenTouch:
+		_last_touch_ms = Time.get_ticks_msec()
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			if _drag_touch_id != -1 or _drag_slot != -1:
+				_cancel_drag()
 			_on_pointer_down(st.position, st.index)
-		elif not st.pressed and st.index == _drag_touch_id:
-			_on_pointer_up(st.position)
 	elif event is InputEventScreenDrag:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var sd := event as InputEventScreenDrag
 		if _drag_slot >= 0 and sd.index == _drag_touch_id:
 			_on_pointer_move(sd.position)
-	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed and _drag_touch_id == -1:
+	elif not _is_recent_touch() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if _drag_touch_id != -1 or _drag_slot != -1:
+				_cancel_drag()
 			_on_pointer_down(event.position, -99)
-		elif not event.pressed and _drag_touch_id == -99:
-			_on_pointer_up(event.position)
-	elif not _seen_touch_input and event is InputEventMouseMotion and _drag_slot >= 0 and _drag_touch_id == -99:
+	elif not _is_recent_touch() and event is InputEventMouseMotion and _drag_slot >= 0 and _drag_touch_id == -99:
 		_on_pointer_move(event.position)
 
 

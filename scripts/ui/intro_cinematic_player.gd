@@ -118,8 +118,9 @@ func _build_overlay_ui() -> void:
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 28)
 	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 28)
-	margin.add_theme_constant_override("margin_bottom", 34)
+	var safe_top := 68 if OS.get_name() == "Android" else 36
+	margin.add_theme_constant_override("margin_top", safe_top)
+	margin.add_theme_constant_override("margin_bottom", 38)
 	margin.mouse_filter = Control.MOUSE_FILTER_PASS
 	add_child(margin)
 
@@ -136,7 +137,7 @@ func _build_overlay_ui() -> void:
 
 	_btn_skip = Button.new()
 	_btn_skip.name = "BtnSkipIntro"
-	_btn_skip.custom_minimum_size = Vector2(238, 78)
+	_btn_skip.custom_minimum_size = Vector2(246, 84)
 	_btn_skip.add_theme_font_override("font", _font_bold)
 	_btn_skip.add_theme_font_size_override("font_size", 34)
 	_btn_skip.add_theme_color_override("font_color", Color(1.0, 0.97, 0.82))
@@ -169,19 +170,19 @@ func _build_overlay_ui() -> void:
 	_btn_skip.add_theme_stylebox_override("pressed", sb_prs)
 	_btn_skip.gui_input.connect(_on_skip_gui_input)
 	_btn_skip.pressed.connect(func():
-		if not _seen_touch_input:
+		if (Time.get_ticks_msec() - _last_touch_ms) >= 250:
 			skip_intro()
 	)
 	top_hb.add_child(_btn_skip)
 
 	var mid_spacer := Control.new()
 	mid_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	mid_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mid_spacer.mouse_filter = Control.MOUSE_FILTER_PASS
 	root_vb.add_child(mid_spacer)
 
 	# Bottom Cinematic Story Card (Super-XL Presbyopia Readability!)
 	_sub_panel = PanelContainer.new()
-	_sub_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sub_panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	var sub_sb := StyleBoxFlat.new()
 	sub_sb.bg_color = Color(0.03, 0.11, 0.16, 0.90)
 	sub_sb.border_color = Color(0.98, 0.84, 0.38, 0.94)
@@ -240,6 +241,7 @@ func _build_overlay_ui() -> void:
 
 	_timeline_bar = ProgressBar.new()
 	_timeline_bar.custom_minimum_size = Vector2(0, 12)
+	_timeline_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_timeline_bar.show_percentage = false
 	_timeline_bar.min_value = 0.0
 	_timeline_bar.max_value = TOTAL_DURATION
@@ -257,14 +259,32 @@ func _build_overlay_ui() -> void:
 	_style_act_dots(1)
 
 
+var _last_touch_ms: int = -10000
+
+
+func _gui_input(ev: InputEvent) -> void:
+	if not is_playing or elapsed < 0.45:
+		return
+	if ev is InputEventScreenTouch:
+		_last_touch_ms = Time.get_ticks_msec()
+		if (ev as InputEventScreenTouch).pressed:
+			accept_event()
+			skip_intro()
+	elif ev is InputEventMouseButton and (Time.get_ticks_msec() - _last_touch_ms) >= 250:
+		var mb := ev as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			accept_event()
+			skip_intro()
+
+
 func _on_skip_gui_input(ev: InputEvent) -> void:
 	if ev is InputEventScreenTouch:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var st := ev as InputEventScreenTouch
 		if st.pressed:
 			accept_event()
 			skip_intro()
-	elif ev is InputEventMouseButton and not _seen_touch_input:
+	elif ev is InputEventMouseButton and (Time.get_ticks_msec() - _last_touch_ms) >= 250:
 		var mb := ev as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 			accept_event()
@@ -273,6 +293,7 @@ func _on_skip_gui_input(ev: InputEvent) -> void:
 
 func reset_touch_guard_for_test() -> void:
 	_seen_touch_input = false
+	_last_touch_ms = -10000
 
 
 func _on_lang_changed(_lang: String) -> void:
