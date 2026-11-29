@@ -1,8 +1,9 @@
 class_name NadiSwapGame
 extends Control
-## Nadi Swap (7x9 3D Organ Match-3 Swap Arcade Mode — v3.2.0 Silky Choreography & XL Edition):
-## Live finger-follow drag, smooth curved tile-swap animation, unmistakable two-stage shatter bursts,
-## smooth gravity cascade drops with jelly landing, Match-4 Line Blaster, Match-5 Harmony Rainbow,
+## Nadi Swap (7x9 3D Organ Match-3 Swap Arcade Mode — v3.3.0 Concurrent Active Cascade & Fever Edition):
+## Per-cell state machine allowing fluid non-blocking swaps while cascades are still exploding/falling,
+## segmented column barrier gravity, stolen-match move refund, Speed-Combo window (3.2s),
+## 8-second Zona Harmoni (Fever x2 Score + bonus Line Blaster + Do-Re-Mi harmonic scale),
 ## 3D frosted glass cells, and presbyopia-friendly XL controls.
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
@@ -48,9 +49,12 @@ const TILE_TEXTURE_PATHS := {
 }
 
 const SWAP_DURATION: float = 0.24
-const BOUNCE_DURATION: float = 0.32
+const BOUNCE_DURATION: float = 0.28
 const SHATTER_DURATION: float = 0.30
 const FALL_DURATION: float = 0.26
+const COMBO_WINDOW_SEC: float = 3.2
+const FEVER_DURATION_SEC: float = 8.0
+const MAX_SIM_STEP: float = 0.02
 
 var grid: Array = []
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -63,28 +67,36 @@ var wave_target_score: int = 1600
 var total_swaps: int = 0
 var specials_triggered: int = 0
 var reshuffle_count: int = 0
+var fever_triggers: int = 0
+var max_combo_chain: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
 var force_animate_in_tests: bool = false
 
-# Selection, hint, live drag & staged animation choreography
+# Speed-Combo & Zona Harmoni (Fever Mode) state
+var combo_chain: int = 0
+var combo_window_timer: float = 0.0
+var fever_gauge: float = 0.0
+var fever_timer: float = 0.0
+
+# Selection, hint, live drag & concurrent per-cell choreography
 var selected_cell: Vector2i = Vector2i(-1, -1)
 var hint_pair: Array[Vector2i] = []
 var _idle_timer: float = 0.0
 var _anim_time: float = 0.0
 
-var _bounce_a: Vector2i = Vector2i(-1, -1)
-var _bounce_b: Vector2i = Vector2i(-1, -1)
-var _bounce_timer: float = 0.0
-
-var _anim_queue: Array[Dictionary] = []
-var _recording_anim: bool = false
-var _pending_game_over_reason: String = ""
+# Concurrent active swap/bounce pairs & visual beam/lightning overlays
+var _active_swaps: Array[Dictionary] = []
+var _active_beams: Array[Dictionary] = []
+var _shatter_groups: Array[Dictionary] = []
+var _suppress_live_fx: bool = false
+var _sync_turn_acc: Dictionary = {}
 
 # Geometry & 3D Glass Styles
 var cell_px: int = 96
 var board_origin: Vector2 = Vector2.ZERO
 var board_pixel_size: Vector2 = Vector2.ZERO
+var _fever_bar_rect: Rect2 = Rect2()
 var _sb_cell_even: StyleBoxFlat
 var _sb_cell_odd: StyleBoxFlat
 
@@ -122,6 +134,10 @@ func _ready() -> void:
 		setup_game()
 
 
+func _exit_tree() -> void:
+	_set_fever_audio(false)
+
+
 func _is_xl_text() -> bool:
 	var sm := get_node_or_null("/root/SaveManager")
 	if sm != null and sm.has_method("get_setting"):
@@ -148,15 +164,56 @@ func _should_animate(instant: bool) -> bool:
 	return DisplayServer.get_name() != "headless"
 
 
+func is_fever_active() -> bool:
+	return fever_timer > 0.0
+
+
+func is_cell_swappable(pos: Vector2i) -> bool:
+	if not is_in_bounds(pos) or grid.size() != ROWS:
+		return false
+	var cdata: Dictionary = grid[pos.y][pos.x]
+	if str(cdata.get("state", "idle")) != "idle":
+		return false
+	var org := str(cdata.get("organ", ""))
+	var sp := str(cdata.get("special", ""))
+	return org != "" or sp == "rainbow"
+
+
+func is_board_completely_idle() -> bool:
+	if not _active_swaps.is_empty():
+		return false
+	if grid.size() != ROWS:
+		return true
+	for r in range(ROWS):
+		for c in range(COLS):
+			var cdata: Dictionary = grid[r][c]
+			if str(cdata.get("state", "idle")) != "idle":
+				return false
+			if str(cdata.get("organ", "")) == "" and str(cdata.get("special", "")) == "":
+				return false
+	return true
+
+
 func is_animating() -> bool:
-	return not _anim_queue.is_empty()
+	return not is_board_completely_idle()
 
 
 func get_active_anim_phase() -> String:
-	if not _anim_queue.is_empty():
-		return str(_anim_queue[0].get("phase", ""))
-	if _bounce_timer > 0.0:
-		return "bounce"
+	for sw in _active_swaps:
+		if str(sw.get("phase", "")) == "swap":
+			return "swap"
+	if grid.size() == ROWS:
+		for r in range(ROWS):
+			for c in range(COLS):
+				if str(grid[r][c].get("state", "idle")) == "shattering":
+					return "shatter"
+		for r in range(ROWS):
+			for c in range(COLS):
+				if str(grid[r][c].get("state", "idle")) == "falling":
+					return "fall"
+	for sw in _active_swaps:
+		if str(sw.get("phase", "")) == "bounce":
+			return "bounce"
 	return "idle"
 
 
@@ -171,12 +228,28 @@ func _loc_tr(key: String, params: Dictionary = {}) -> String:
 
 
 func _play_sfx(ev: String, pitch: float = 1.0, vol_db: float = 0.0) -> void:
+	if _suppress_live_fx:
+		return
 	var am := get_node_or_null("/root/AudioManager")
 	if am != null and am.has_method("play_sfx"):
 		am.call("play_sfx", ev, pitch, vol_db)
 
 
+func _play_combo_scale(step: int) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("play_combo_scale_sfx"):
+		am.call("play_combo_scale_sfx", step, is_fever_active())
+
+
+func _set_fever_audio(active: bool) -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("set_fever_music_boost"):
+		am.call("set_fever_music_boost", active)
+
+
 func _haptic(ms: int = 14) -> void:
+	if _suppress_live_fx:
+		return
 	var gm := get_node_or_null("/root/GameManager")
 	if gm != null and gm.has_method("trigger_haptic"):
 		gm.call("trigger_haptic", ms)
@@ -326,6 +399,10 @@ func refresh_localized_texts() -> void:
 
 func set_paused(paused: bool) -> void:
 	is_paused = paused
+	if paused:
+		_set_fever_audio(false)
+	elif is_fever_active():
+		_set_fever_audio(true)
 
 
 func setup_game(seed_val: int = 0) -> void:
@@ -342,15 +419,21 @@ func setup_game(seed_val: int = 0) -> void:
 	total_swaps = 0
 	specials_triggered = 0
 	reshuffle_count = 0
+	fever_triggers = 0
+	max_combo_chain = 0
+	combo_chain = 0
+	combo_window_timer = 0.0
+	fever_gauge = 0.0
+	fever_timer = 0.0
 	is_game_over = false
 	is_paused = false
 	selected_cell = Vector2i(-1, -1)
 	hint_pair.clear()
-	_bounce_timer = 0.0
-	_anim_queue.clear()
-	_recording_anim = false
-	_pending_game_over_reason = ""
+	_active_swaps.clear()
+	_active_beams.clear()
+	_shatter_groups.clear()
 	_reset_drag_state()
+	_set_fever_audio(false)
 
 	_init_empty_grid()
 	populate_board_no_initial_matches()
@@ -366,22 +449,34 @@ func _init_empty_grid() -> void:
 	for r in range(ROWS):
 		var row_arr: Array = []
 		for c in range(COLS):
-			row_arr.append(_empty_cell())
+			row_arr.append(_make_cell("", "", r))
 		grid.append(row_arr)
 
 
-func _empty_cell() -> Dictionary:
-	return {"organ": "", "special": ""}
+func _make_cell(organ: String, special: String = "", row_idx: int = 0) -> Dictionary:
+	return {
+		"organ": organ,
+		"special": special,
+		"state": "idle",
+		"elapsed": 0.0,
+		"duration": 0.0,
+		"fall_from_row": float(row_idx),
+		"forge_special": {},
+		"land_sfx_ok": true
+	}
 
 
-func _clone_grid() -> Array:
-	var snap: Array = []
-	for r in range(ROWS):
-		var row_arr: Array = []
-		for c in range(COLS):
-			row_arr.append((grid[r][c] as Dictionary).duplicate())
-		snap.append(row_arr)
-	return snap
+func _reset_sync_acc() -> void:
+	_sync_turn_acc = {
+		"total_cleared": 0,
+		"specials_created": [],
+		"line_blasts": 0,
+		"rainbow_blasts": 0,
+		"waves_gained": 0,
+		"reshuffled": false,
+		"score_gained": 0,
+		"cascades": 0
+	}
 
 
 static func is_in_bounds(pos: Vector2i) -> bool:
@@ -390,14 +485,14 @@ static func is_in_bounds(pos: Vector2i) -> bool:
 
 func get_cell(pos: Vector2i) -> Dictionary:
 	if not is_in_bounds(pos) or grid.size() != ROWS:
-		return _empty_cell()
+		return _make_cell("", "", 0)
 	return grid[pos.y][pos.x]
 
 
 func set_cell(pos: Vector2i, organ: String, special: String = "") -> void:
-	if not is_in_bounds(pos):
+	if not is_in_bounds(pos) or grid.size() != ROWS:
 		return
-	grid[pos.y][pos.x] = {"organ": organ, "special": special}
+	grid[pos.y][pos.x] = _make_cell(organ, special, pos.y)
 
 
 func _active_organ_count() -> int:
@@ -439,8 +534,6 @@ func populate_board_no_initial_matches() -> void:
 
 
 func show_hint() -> Array[Vector2i]:
-	if is_animating():
-		return hint_pair
 	hint_pair = find_any_valid_swap()
 	if not hint_pair.is_empty():
 		_play_sfx("tile_select", 1.15, -2.0)
@@ -450,7 +543,7 @@ func show_hint() -> Array[Vector2i]:
 
 
 func manual_shuffle() -> bool:
-	if is_game_over or is_paused or moves_left <= 0 or is_animating():
+	if is_game_over or is_paused or moves_left <= 0 or not is_board_completely_idle():
 		return false
 	moves_left -= 1
 	_force_reshuffle()
@@ -461,6 +554,7 @@ func manual_shuffle() -> bool:
 
 
 func find_match_runs() -> Array[Dictionary]:
+	# Only settled ("idle") non-empty, non-rainbow tiles form match runs!
 	var runs: Array[Dictionary] = []
 	for r in range(ROWS):
 		var c := 0
@@ -468,13 +562,14 @@ func find_match_runs() -> Array[Dictionary]:
 			var cell := get_cell(Vector2i(c, r))
 			var org := str(cell.get("organ", ""))
 			var sp := str(cell.get("special", ""))
-			if org == "" or sp == "rainbow":
+			var st := str(cell.get("state", "idle"))
+			if st != "idle" or org == "" or sp == "rainbow":
 				c += 1
 				continue
 			var end_c := c + 1
 			while end_c < COLS:
 				var nc := get_cell(Vector2i(end_c, r))
-				if str(nc.get("organ", "")) == org and str(nc.get("special", "")) != "rainbow":
+				if str(nc.get("state", "idle")) == "idle" and str(nc.get("organ", "")) == org and str(nc.get("special", "")) != "rainbow":
 					end_c += 1
 				else:
 					break
@@ -492,13 +587,14 @@ func find_match_runs() -> Array[Dictionary]:
 			var cell := get_cell(Vector2i(c, r))
 			var org := str(cell.get("organ", ""))
 			var sp := str(cell.get("special", ""))
-			if org == "" or sp == "rainbow":
+			var st := str(cell.get("state", "idle"))
+			if st != "idle" or org == "" or sp == "rainbow":
 				r += 1
 				continue
 			var end_r := r + 1
 			while end_r < ROWS:
 				var nc := get_cell(Vector2i(c, end_r))
-				if str(nc.get("organ", "")) == org and str(nc.get("special", "")) != "rainbow":
+				if str(nc.get("state", "idle")) == "idle" and str(nc.get("organ", "")) == org and str(nc.get("special", "")) != "rainbow":
 					end_r += 1
 				else:
 					break
@@ -513,25 +609,35 @@ func find_match_runs() -> Array[Dictionary]:
 	return runs
 
 
+func _does_swap_create_local_match(pos_a: Vector2i, pos_b: Vector2i) -> bool:
+	_swap_cell_payload(pos_a, pos_b)
+	var runs := find_match_runs()
+	_swap_cell_payload(pos_a, pos_b)
+	for run in runs:
+		var rcells: Array = run["cells"]
+		if pos_a in rcells or pos_b in rcells:
+			return true
+	return false
+
+
 func find_any_valid_swap() -> Array[Vector2i]:
 	var check_dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1)]
 	for r in range(ROWS):
 		for c in range(COLS):
 			var p := Vector2i(c, r)
+			if not is_cell_swappable(p):
+				continue
 			var sp := str(get_cell(p).get("special", ""))
 			for d in check_dirs:
 				var np: Vector2i = p + d
-				if not is_in_bounds(np):
+				if not is_cell_swappable(np):
 					continue
 				var nsp := str(get_cell(np).get("special", ""))
 				if sp == "rainbow" or nsp == "rainbow":
 					return [p, np]
 				if (sp == "line_h" or sp == "line_v") and (nsp == "line_h" or nsp == "line_v"):
 					return [p, np]
-				_swap_raw(p, np)
-				var has_m := not find_match_runs().is_empty()
-				_swap_raw(p, np)
-				if has_m:
+				if _does_swap_create_local_match(p, np):
 					return [p, np]
 	return []
 
@@ -541,6 +647,8 @@ func has_valid_swap() -> bool:
 
 
 func ensure_playable_or_reshuffle() -> bool:
+	if not is_board_completely_idle():
+		return false
 	if has_valid_swap():
 		return false
 	_force_reshuffle()
@@ -549,6 +657,7 @@ func ensure_playable_or_reshuffle() -> bool:
 
 func _force_reshuffle() -> void:
 	reshuffle_count += 1
+	_active_swaps.clear()
 	for _attempt in range(30):
 		populate_board_no_initial_matches()
 		if has_valid_swap():
@@ -563,16 +672,21 @@ func _force_reshuffle() -> void:
 		if get_cell(Vector2i(0, 1)).get("organ", "") == o_main and get_cell(Vector2i(1, 1)).get("organ", "") == o_main:
 			set_cell(Vector2i(1, 1), "lungs", "")
 	_play_sfx("ability_cast", 1.08)
-	if is_instance_valid(_vfx) and not _recording_anim:
+	if is_instance_valid(_vfx) and not _suppress_live_fx:
 		_vfx.spawn_combo_banner(_board_center(), _loc_tr("EVENT_RESHUFFLE"), Color(0.42, 0.96, 0.88))
 	if is_instance_valid(_board_canvas):
 		_board_canvas.queue_redraw()
 
 
-func _swap_raw(a: Vector2i, b: Vector2i) -> void:
-	var tmp: Dictionary = grid[a.y][a.x]
-	grid[a.y][a.x] = grid[b.y][b.x]
-	grid[b.y][b.x] = tmp
+func _swap_cell_payload(a: Vector2i, b: Vector2i) -> void:
+	var ca: Dictionary = grid[a.y][a.x]
+	var cb: Dictionary = grid[b.y][b.x]
+	var tmp_org := str(ca.get("organ", ""))
+	var tmp_sp := str(ca.get("special", ""))
+	ca["organ"] = str(cb.get("organ", ""))
+	ca["special"] = str(cb.get("special", ""))
+	cb["organ"] = tmp_org
+	cb["special"] = tmp_sp
 
 
 func _dur(base_sec: float) -> float:
@@ -582,13 +696,15 @@ func _dur(base_sec: float) -> float:
 func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictionary:
 	if is_game_over or is_paused or moves_left <= 0:
 		return {"valid": false, "bounced_back": false, "total_cleared": 0}
-	if not instant and is_animating():
-		return {"valid": false, "bounced_back": false, "total_cleared": 0, "busy": true}
 	if not is_in_bounds(pos_a) or not is_in_bounds(pos_b):
 		return {"valid": false, "bounced_back": false, "total_cleared": 0}
 	var manhattan := absi(pos_a.x - pos_b.x) + absi(pos_a.y - pos_b.y)
 	if manhattan != 1:
 		return {"valid": false, "bounced_back": false, "total_cleared": 0}
+
+	# Invariant #1: Concurrent swap only requires the 2 touched cells to be "idle" & non-empty!
+	if not is_cell_swappable(pos_a) or not is_cell_swappable(pos_b):
+		return {"valid": false, "bounced_back": false, "total_cleared": 0, "busy_cell": true}
 
 	var start_drag_offset := _drag_live_offset if (_drag_start_cell == pos_a) else Vector2.ZERO
 	_reset_drag_state()
@@ -596,64 +712,40 @@ func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictio
 	selected_cell = Vector2i(-1, -1)
 	_idle_timer = 0.0
 
-	var cell_a := get_cell(pos_a).duplicate()
-	var cell_b := get_cell(pos_b).duplicate()
-	var sp_a := str(cell_a.get("special", ""))
-	var sp_b := str(cell_b.get("special", ""))
+	var cell_a_snap := {
+		"organ": str(get_cell(pos_a).get("organ", "")),
+		"special": str(get_cell(pos_a).get("special", ""))
+	}
+	var cell_b_snap := {
+		"organ": str(get_cell(pos_b).get("organ", "")),
+		"special": str(get_cell(pos_b).get("special", ""))
+	}
+	var sp_a := str(cell_a_snap["special"])
+	var sp_b := str(cell_b_snap["special"])
 	var animate := _should_animate(instant)
-	var pre_swap_snap: Array = _clone_grid() if animate else []
 
-	# Case 1: Harmony Rainbow (Match-5 wildcard) swap!
+	var swap_mode := ""
 	if sp_a == "rainbow" or sp_b == "rainbow":
-		moves_left -= 1
-		total_swaps += 1
-		_recording_anim = animate
+		swap_mode = "rainbow"
+	elif (sp_a == "line_h" or sp_a == "line_v") and (sp_b == "line_h" or sp_b == "line_v"):
+		swap_mode = "double_line"
+	elif _does_swap_create_local_match(pos_a, pos_b):
+		swap_mode = "normal"
+
+	# Invalid swap -> local 2-cell elastic bounce-back (0 moves spent, rest of board stays playable!)
+	if swap_mode == "":
 		if animate:
-			_anim_queue.append({
-				"phase": "swap",
-				"elapsed": 0.0,
-				"duration": _dur(SWAP_DURATION),
-				"grid": pre_swap_snap,
+			grid[pos_a.y][pos_a.x]["state"] = "bouncing"
+			grid[pos_b.y][pos_b.x]["state"] = "bouncing"
+			_active_swaps.append({
+				"phase": "bounce",
 				"pos_a": pos_a,
 				"pos_b": pos_b,
-				"start_offset_a": start_drag_offset
-			})
-			_play_sfx("valid_release", 1.06)
-		var rb_res := _resolve_rainbow_swap(pos_a, pos_b, cell_a, cell_b)
-		_recording_anim = false
-		_post_move_checks(rb_res, animate)
-		return rb_res
-
-	# Case 2: Double Line Blaster Cross-Blast swap!
-	if (sp_a == "line_h" or sp_a == "line_v") and (sp_b == "line_h" or sp_b == "line_v"):
-		moves_left -= 1
-		total_swaps += 1
-		_recording_anim = animate
-		if animate:
-			_anim_queue.append({
-				"phase": "swap",
+				"tile_from_a": cell_a_snap,
+				"tile_from_b": cell_b_snap,
 				"elapsed": 0.0,
-				"duration": _dur(SWAP_DURATION),
-				"grid": pre_swap_snap,
-				"pos_a": pos_a,
-				"pos_b": pos_b,
-				"start_offset_a": start_drag_offset
+				"duration": _dur(BOUNCE_DURATION)
 			})
-			_play_sfx("valid_release", 1.06)
-		_swap_raw(pos_a, pos_b)
-		var cross_res := _resolve_double_line_swap(pos_b)
-		_recording_anim = false
-		_post_move_checks(cross_res, animate)
-		return cross_res
-
-	# Case 3: Standard swap -> validate match or smooth bounce-back!
-	_swap_raw(pos_a, pos_b)
-	var runs := find_match_runs()
-	if runs.is_empty():
-		_swap_raw(pos_a, pos_b)
-		_bounce_a = pos_a
-		_bounce_b = pos_b
-		_bounce_timer = _dur(BOUNCE_DURATION)
 		_play_sfx("invalid_path", 1.0, -2.0)
 		_haptic(12)
 		if is_instance_valid(_board_canvas):
@@ -670,310 +762,86 @@ func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictio
 			"score_gained": 0
 		}
 
+	# Valid swap -> spend move immediately, swap payload, lock ONLY pos_a & pos_b in "swapping" state!
 	moves_left -= 1
 	total_swaps += 1
-	_recording_anim = animate
-	if animate:
-		_anim_queue.append({
-			"phase": "swap",
-			"elapsed": 0.0,
-			"duration": _dur(SWAP_DURATION),
-			"grid": pre_swap_snap,
-			"pos_a": pos_a,
-			"pos_b": pos_b,
-			"start_offset_a": start_drag_offset
-		})
-		_play_sfx("valid_release", 1.05, -1.5)
-	var res := _resolve_matches_and_cascades(pos_a, pos_b)
-	_recording_anim = false
-	res["valid"] = true
-	res["bounced_back"] = false
-	_post_move_checks(res, animate)
-	return res
+	_swap_cell_payload(pos_a, pos_b)
+	grid[pos_a.y][pos_a.x]["state"] = "swapping"
+	grid[pos_b.y][pos_b.x]["state"] = "swapping"
+	_active_swaps.append({
+		"phase": "swap",
+		"mode": swap_mode,
+		"pos_a": pos_a,
+		"pos_b": pos_b,
+		"tile_from_a": cell_a_snap,
+		"tile_from_b": cell_b_snap,
+		"start_offset_a": start_drag_offset,
+		"elapsed": 0.0,
+		"duration": _dur(SWAP_DURATION)
+	})
 
+	if not animate:
+		return _fast_forward_until_idle()
 
-func _resolve_rainbow_swap(pos_a: Vector2i, pos_b: Vector2i, cell_a: Dictionary, cell_b: Dictionary) -> Dictionary:
-	_swap_raw(pos_a, pos_b)
-	var rainbow_pos := pos_b if str(cell_a.get("special", "")) == "rainbow" else pos_a
-	specials_triggered += 1
-	var both_rainbow := str(cell_a.get("special", "")) == "rainbow" and str(cell_b.get("special", "")) == "rainbow"
-	var target_organ := ""
-	if not both_rainbow:
-		target_organ = str(cell_b.get("organ", "")) if str(cell_a.get("special", "")) == "rainbow" else str(cell_a.get("organ", ""))
-		if target_organ == "":
-			target_organ = "heart"
-
-	var clear_map: Dictionary = {pos_a: true, pos_b: true}
-	var rainbow_targets: Array[Vector2i] = []
-	for r in range(ROWS):
-		for c in range(COLS):
-			var p := Vector2i(c, r)
-			if both_rainbow or str(get_cell(p).get("organ", "")) == target_organ:
-				clear_map[p] = true
-				if p != rainbow_pos:
-					rainbow_targets.append(p)
-
-	var blast_info := _expand_special_blasts(clear_map)
-	var cleared_count := clear_map.size()
-	var pts := int(round(float(cleared_count * 85 + 350) * _organ_mult()))
-	score += pts
-
-	if _recording_anim:
-		_anim_queue.append({
-			"phase": "shatter",
-			"elapsed": 0.0,
-			"duration": _dur(SHATTER_DURATION + 0.08),
-			"burst_fired": false,
-			"grid": _clone_grid(),
-			"clear_map": clear_map.duplicate(),
-			"spawn_specials": {},
-			"line_beams": blast_info.get("line_beams", []),
-			"rainbow_origin": rainbow_pos,
-			"rainbow_targets": rainbow_targets,
-			"score_pts": pts,
-			"banner": _loc_tr("SWAP_BANNER_RAINBOW"),
-			"banner_col": Color(1.0, 0.88, 0.28),
-			"sfx": "loop_form",
-			"flash": true
-		})
-	else:
-		_play_sfx("loop_form", 1.08)
-		_play_sfx("match_large", 1.15)
-		_haptic(45)
-		if is_instance_valid(_vfx):
-			_vfx.spawn_combo_banner(_board_center(), _loc_tr("SWAP_BANNER_RAINBOW"), Color(1.0, 0.88, 0.28))
-			_vfx.spawn_screen_flash(Rect2(board_origin, board_pixel_size), Color(1.0, 0.92, 0.42), 0.38)
-			for k in clear_map.keys():
-				var cp: Vector2i = k
-				_vfx.spawn_tile_burst(_cell_center(cp), target_organ if target_organ != "" else "bloom", cell_px, true)
-
-	for k in clear_map.keys():
-		var cp: Vector2i = k
-		set_cell(cp, "", "")
-
-	apply_gravity_and_refill()
-	var tail_res := _resolve_matches_and_cascades(Vector2i(-1, -1), Vector2i(-1, -1))
+	_play_sfx("valid_release", 1.06, -1.5)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 	return {
 		"valid": true,
 		"bounced_back": false,
-		"total_cleared": cleared_count + int(tail_res.get("total_cleared", 0)),
-		"specials_created": tail_res.get("specials_created", []),
-		"line_blasts": int(blast_info.get("line_blasts", 0)) + int(tail_res.get("line_blasts", 0)),
-		"rainbow_blasts": 1 + int(tail_res.get("rainbow_blasts", 0)),
-		"score_gained": pts + int(tail_res.get("score_gained", 0))
+		"concurrent": true
 	}
 
 
-func _resolve_double_line_swap(center_p: Vector2i) -> Dictionary:
-	specials_triggered += 2
-	var clear_map: Dictionary = {}
-	for c in range(COLS):
-		clear_map[Vector2i(c, center_p.y)] = true
-	for r in range(ROWS):
-		clear_map[Vector2i(center_p.x, r)] = true
-	var blast_info := _expand_special_blasts(clear_map)
-	var beams: Array = [{"pos": center_p, "axis": "h"}, {"pos": center_p, "axis": "v"}]
-	beams.append_array(blast_info.get("line_beams", []))
-	var cleared_count := clear_map.size()
-	var pts := int(round(float(cleared_count * 75 + 240) * _organ_mult()))
-	score += pts
-
-	if _recording_anim:
-		_anim_queue.append({
-			"phase": "shatter",
-			"elapsed": 0.0,
-			"duration": _dur(SHATTER_DURATION + 0.05),
-			"burst_fired": false,
-			"grid": _clone_grid(),
-			"clear_map": clear_map.duplicate(),
-			"spawn_specials": {},
-			"line_beams": beams,
-			"rainbow_origin": Vector2i(-1, -1),
-			"rainbow_targets": [],
-			"score_pts": pts,
-			"banner": _loc_tr("SWAP_BANNER_LINE"),
-			"banner_col": Color(0.42, 0.98, 0.92),
-			"sfx": "endpoint_pulse",
-			"flash": false
-		})
-	else:
-		_play_sfx("endpoint_pulse", 1.12)
-		_play_sfx("match_large", 1.08)
-		if is_instance_valid(_vfx):
-			_vfx.spawn_cross_beam(_cell_center(center_p), Rect2(board_origin, board_pixel_size), Color(0.42, 0.98, 0.92))
-			_vfx.spawn_combo_banner(_board_center(), _loc_tr("SWAP_BANNER_LINE"), Color(0.42, 0.98, 0.92))
-
-	for k in clear_map.keys():
-		set_cell(k, "", "")
-	apply_gravity_and_refill()
-	var tail_res := _resolve_matches_and_cascades(Vector2i(-1, -1), Vector2i(-1, -1))
-	return {
-		"valid": true,
-		"bounced_back": false,
-		"total_cleared": cleared_count + int(tail_res.get("total_cleared", 0)),
-		"specials_created": tail_res.get("specials_created", []),
-		"line_blasts": 2 + int(blast_info.get("line_blasts", 0)) + int(tail_res.get("line_blasts", 0)),
-		"rainbow_blasts": int(tail_res.get("rainbow_blasts", 0)),
-		"score_gained": pts + int(tail_res.get("score_gained", 0))
-	}
+func _fast_forward_until_idle() -> Dictionary:
+	_reset_sync_acc()
+	var prev_suppress := _suppress_live_fx
+	_suppress_live_fx = (DisplayServer.get_name() == "headless")
+	var guard := 0
+	while not is_board_completely_idle() and guard < 4000:
+		_step_simulation(MAX_SIM_STEP)
+		guard += 1
+	_on_board_settled_checks()
+	_suppress_live_fx = prev_suppress
+	var out := _sync_turn_acc.duplicate(true)
+	out["valid"] = true
+	out["bounced_back"] = false
+	return out
 
 
-func _resolve_matches_and_cascades(swap_a: Vector2i, swap_b: Vector2i) -> Dictionary:
-	var cascade := 0
-	var total_cleared := 0
-	var score_gained := 0
-	var specials_created: Array[Dictionary] = []
-	var total_line_blasts := 0
-	var total_rainbow_blasts := 0
-	var mult_lab := _organ_mult()
-
-	while true:
-		var runs := find_match_runs()
-		if runs.is_empty():
-			break
-		cascade += 1
-
-		var clear_map: Dictionary = {}
-		var spawn_specials: Dictionary = {}
-
-		var cell_run_indices: Dictionary = {}
-		for ri in range(runs.size()):
-			var run_cells: Array = runs[ri]["cells"]
-			for p in run_cells:
-				clear_map[p] = true
-				if not cell_run_indices.has(p):
-					cell_run_indices[p] = []
-				(cell_run_indices[p] as Array).append(ri)
-
-		var used_runs: Dictionary = {}
-		for p in cell_run_indices.keys():
-			var rlist: Array = cell_run_indices[p]
-			if rlist.size() >= 2:
-				var r0: int = rlist[0]
-				var r1: int = rlist[1]
-				if not used_runs.has(r0) and not used_runs.has(r1):
-					used_runs[r0] = true
-					used_runs[r1] = true
-					var org_lt := str(runs[r0]["organ"])
-					spawn_specials[p] = {"organ": org_lt, "special": "rainbow"}
-					specials_created.append({"pos": p, "special": "rainbow"})
-
-		for ri in range(runs.size()):
-			if used_runs.has(ri):
-				continue
-			var run: Dictionary = runs[ri]
-			var rlen := int(run["len"])
-			var rcells: Array = run["cells"]
-			var rorg := str(run["organ"])
-			var raxis := str(run["axis"])
-			if rlen >= 5:
-				var anchor := _pick_special_anchor(rcells, swap_a, swap_b, spawn_specials)
-				spawn_specials[anchor] = {"organ": rorg, "special": "rainbow"}
-				specials_created.append({"pos": anchor, "special": "rainbow"})
-			elif rlen == 4:
-				var anchor4 := _pick_special_anchor(rcells, swap_a, swap_b, spawn_specials)
-				var sp_kind := "line_h" if raxis == "h" else "line_v"
-				spawn_specials[anchor4] = {"organ": rorg, "special": sp_kind}
-				specials_created.append({"pos": anchor4, "special": sp_kind})
-
-		var blast_info := _expand_special_blasts(clear_map, spawn_specials)
-		total_line_blasts += int(blast_info.get("line_blasts", 0))
-		total_rainbow_blasts += int(blast_info.get("rainbow_blasts", 0))
-
-		var step_cleared := clear_map.size()
-		var combo_mult := 1.0 + float(cascade - 1) * 0.45
-		var step_pts := int(round(float(step_cleared * 48 + spawn_specials.size() * 90 + int(blast_info.get("line_blasts", 0)) * 140) * combo_mult * mult_lab))
-		score += step_pts
-		score_gained += step_pts
-		total_cleared += step_cleared
-
-		var banner_str := ""
-		var banner_c := Color(1.0, 0.86, 0.28)
-		if int(blast_info.get("line_blasts", 0)) > 0:
-			banner_str = _loc_tr("SWAP_BANNER_LINE")
-			banner_c = Color(0.38, 0.98, 0.88)
-		elif cascade >= 2:
-			banner_str = _loc_tr("SWAP_BANNER_CASCADE", {"combo": cascade})
-
-		if _recording_anim:
-			_anim_queue.append({
-				"phase": "shatter",
-				"elapsed": 0.0,
-				"duration": _dur(SHATTER_DURATION),
-				"burst_fired": false,
-				"grid": _clone_grid(),
-				"clear_map": clear_map.duplicate(),
-				"spawn_specials": spawn_specials.duplicate(true),
-				"line_beams": blast_info.get("line_beams", []),
-				"rainbow_origin": Vector2i(-1, -1),
-				"rainbow_targets": [],
-				"score_pts": step_pts,
-				"banner": banner_str,
-				"banner_col": banner_c,
-				"sfx": "match_large" if (step_cleared >= 5 or cascade >= 2) else "match_small",
-				"pitch": minf(1.42, 1.0 + float(cascade - 1) * 0.10),
-				"flash": false
-			})
-		else:
-			if int(blast_info.get("line_blasts", 0)) > 0:
-				_play_sfx("endpoint_pulse", 1.1)
-			if step_cleared >= 5 or cascade >= 2:
-				_play_sfx("match_large", minf(1.45, 1.0 + float(cascade - 1) * 0.10))
-			else:
-				_play_sfx("match_small", minf(1.35, 1.0 + float(cascade - 1) * 0.08))
-
-			if is_instance_valid(_vfx):
-				var sum_px := Vector2.ZERO
-				for k in clear_map.keys():
-					var cp: Vector2i = k
-					var ok := str(get_cell(cp).get("organ", "heart"))
-					sum_px += _cell_center(cp)
-					_vfx.spawn_tile_burst(_cell_center(cp), ok if ok != "" else "heart", cell_px, step_cleared >= 5)
-				var mid_px := sum_px / float(maxi(1, clear_map.size()))
-				_vfx.spawn_floating_text(mid_px, "+%d" % step_pts, Color(1.0, 0.92, 0.34), _fs(38))
-				if banner_str != "":
-					_vfx.spawn_combo_banner(_board_center(), banner_str, banner_c)
-
-		for k in clear_map.keys():
-			var cp: Vector2i = k
-			set_cell(cp, "", "")
-
-		for sk in spawn_specials.keys():
-			var sp_pos: Vector2i = sk
-			var sdata: Dictionary = spawn_specials[sp_pos]
-			set_cell(sp_pos, str(sdata["organ"]), str(sdata["special"]))
-
-		apply_gravity_and_refill()
-
-	if total_cleared > 0 and not _recording_anim:
-		_haptic(24 if cascade >= 2 else 14)
-
-	return {
-		"cascades": cascade,
-		"total_cleared": total_cleared,
-		"specials_created": specials_created,
-		"line_blasts": total_line_blasts,
-		"rainbow_blasts": total_rainbow_blasts,
-		"score_gained": score_gained
-	}
+func _cancel_bounce_involving(p: Vector2i) -> void:
+	for i in range(_active_swaps.size() - 1, -1, -1):
+		var sw: Dictionary = _active_swaps[i]
+		if str(sw.get("phase", "")) != "bounce":
+			continue
+		var pa: Vector2i = sw["pos_a"]
+		var pb: Vector2i = sw["pos_b"]
+		if pa == p or pb == p:
+			if is_in_bounds(pa) and str(grid[pa.y][pa.x].get("state", "")) == "bouncing":
+				grid[pa.y][pa.x]["state"] = "idle"
+			if is_in_bounds(pb) and str(grid[pb.y][pb.x].get("state", "")) == "bouncing":
+				grid[pb.y][pb.x]["state"] = "idle"
+			_active_swaps.remove_at(i)
 
 
-func _pick_special_anchor(rcells: Array, swap_a: Vector2i, swap_b: Vector2i, existing: Dictionary) -> Vector2i:
-	if swap_b in rcells and not existing.has(swap_b):
-		return swap_b
-	if swap_a in rcells and not existing.has(swap_a):
-		return swap_a
-	for p in rcells:
-		if not existing.has(p):
-			return p
-	return rcells[0]
+func _is_blastable_cell(p: Vector2i) -> bool:
+	if not is_in_bounds(p):
+		return false
+	var cell: Dictionary = grid[p.y][p.x]
+	var st := str(cell.get("state", "idle"))
+	# Invariant #3: Protect mid-swap pairs & already-shattering cells (with their forged specials!)
+	if st == "swapping" or st == "shattering":
+		return false
+	if str(cell.get("organ", "")) == "" and str(cell.get("special", "")) == "":
+		return false
+	return true
 
 
-func _expand_special_blasts(clear_map: Dictionary, newly_spawned: Dictionary = {}) -> Dictionary:
+func _expand_special_blasts_safe(clear_map: Dictionary, newly_spawned: Dictionary = {}) -> Dictionary:
 	var processed: Dictionary = {}
 	var line_blasts := 0
 	var rainbow_blasts := 0
-	var blast_origins: Array[Vector2i] = []
 	var line_beams: Array = []
 	var changed := true
 
@@ -989,21 +857,21 @@ func _expand_special_blasts(clear_map: Dictionary, newly_spawned: Dictionary = {
 			if sp == "line_h":
 				line_blasts += 1
 				specials_triggered += 1
-				blast_origins.append(p)
 				line_beams.append({"pos": p, "axis": "h"})
 				for c in range(COLS):
 					var rp := Vector2i(c, p.y)
-					if not clear_map.has(rp):
+					if not clear_map.has(rp) and _is_blastable_cell(rp):
+						_cancel_bounce_involving(rp)
 						clear_map[rp] = true
 						changed = true
 			elif sp == "line_v":
 				line_blasts += 1
 				specials_triggered += 1
-				blast_origins.append(p)
 				line_beams.append({"pos": p, "axis": "v"})
 				for r in range(ROWS):
 					var cp := Vector2i(p.x, r)
-					if not clear_map.has(cp):
+					if not clear_map.has(cp) and _is_blastable_cell(cp):
+						_cancel_bounce_involving(cp)
 						clear_map[cp] = true
 						changed = true
 			elif sp == "rainbow":
@@ -1013,59 +881,434 @@ func _expand_special_blasts(clear_map: Dictionary, newly_spawned: Dictionary = {
 				for r in range(ROWS):
 					for c in range(COLS):
 						var ap := Vector2i(c, r)
-						if str(get_cell(ap).get("organ", "")) == target_org and not clear_map.has(ap):
+						if not clear_map.has(ap) and _is_blastable_cell(ap) and str(get_cell(ap).get("organ", "")) == target_org:
+							_cancel_bounce_involving(ap)
 							clear_map[ap] = true
 							changed = true
 
 	return {
 		"line_blasts": line_blasts,
 		"rainbow_blasts": rainbow_blasts,
-		"blast_origins": blast_origins,
 		"line_beams": line_beams
 	}
 
 
-func apply_gravity_and_refill() -> void:
-	var start_rows: Array = []
+func _register_combo_and_fever(cleared_count: int, specials_forged: int, special_blasts: int) -> float:
+	combo_chain += 1
+	if combo_chain > max_combo_chain:
+		max_combo_chain = combo_chain
+	combo_window_timer = COMBO_WINDOW_SEC
+
+	_play_combo_scale(combo_chain)
+
+	if not is_fever_active():
+		var gain := 0.20 + float(maxi(0, cleared_count - 3)) * 0.04 + float(specials_forged + special_blasts) * 0.12
+		if combo_chain >= 3:
+			gain += 0.08
+		fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
+		if fever_gauge >= 1.0 or combo_chain >= 5:
+			_ignite_fever_mode()
+
+	var chain_mult := 1.0 + float(maxi(0, combo_chain - 1)) * 0.35
+	var fever_mult := 2.0 if is_fever_active() else 1.0
+	return chain_mult * fever_mult * _organ_mult()
+
+
+func _ignite_fever_mode() -> void:
+	fever_gauge = 0.0
+	fever_timer = FEVER_DURATION_SEC
+	fever_triggers += 1
+	_set_fever_audio(true)
+	_play_sfx("fever_fanfare", 1.0, 0.0)
+	_haptic(36)
+
+	# Gift 1 bonus Line Blaster on a random settled plain tile to supercharge Fever!
+	var plain_idle: Array[Vector2i] = []
 	for r in range(ROWS):
-		var sr_row: Array = []
-		for _c in range(COLS):
-			sr_row.append(float(r))
-		start_rows.append(sr_row)
+		for c in range(COLS):
+			var p := Vector2i(c, r)
+			var cd := get_cell(p)
+			if str(cd.get("state", "")) == "idle" and str(cd.get("organ", "")) != "" and str(cd.get("special", "")) == "":
+				plain_idle.append(p)
+	if not plain_idle.is_empty():
+		var lucky: Vector2i = plain_idle[rng.randi_range(0, plain_idle.size() - 1)]
+		var lk_kind := "line_h" if rng.randf() < 0.5 else "line_v"
+		grid[lucky.y][lucky.x]["special"] = lk_kind
+		if is_instance_valid(_vfx) and not _suppress_live_fx:
+			_vfx.spawn_pulse_ring(_cell_center(lucky), Color(1.0, 0.92, 0.32, 0.95), cell_px, 1.15)
 
-	var any_fell := false
-	for c in range(COLS):
-		var write_r := ROWS - 1
-		for read_r in range(ROWS - 1, -1, -1):
-			var cell: Dictionary = grid[read_r][c]
-			if str(cell.get("organ", "")) != "" or str(cell.get("special", "")) == "rainbow":
-				if write_r != read_r:
-					grid[write_r][c] = cell.duplicate()
-					grid[read_r][c] = _empty_cell()
-					start_rows[write_r][c] = float(read_r)
-					any_fell = true
-				else:
-					start_rows[write_r][c] = float(write_r)
-				write_r -= 1
-		var spawn_count := write_r + 1
-		for fill_r in range(write_r, -1, -1):
-			set_cell(Vector2i(c, fill_r), _roll_organ(), "")
-			# Spawn neatly above the top edge so new organs visibly drop in column order!
-			start_rows[fill_r][c] = float(fill_r - spawn_count) - 0.35
-			any_fell = true
+	if is_instance_valid(_vfx) and not _suppress_live_fx:
+		_vfx.spawn_combo_banner(
+			Vector2(_board_center().x, board_origin.y + float(cell_px) * 1.4),
+			_loc_tr("FEVER_BANNER_START"),
+			Color(1.0, 0.88, 0.24)
+		)
+		_vfx.spawn_screen_flash(Rect2(board_origin, board_pixel_size), Color(1.0, 0.90, 0.32), 0.28)
 
-	if _recording_anim and any_fell:
-		_anim_queue.append({
-			"phase": "fall",
+
+func force_ignite_fever_for_test() -> void:
+	_ignite_fever_mode()
+
+
+func _begin_shatter_batch(
+	clear_map: Dictionary,
+	spawn_specials: Dictionary,
+	line_beams: Array,
+	rainbow_origin: Vector2i,
+	rainbow_targets: Array[Vector2i],
+	pts: int,
+	banner_str: String,
+	banner_col: Color,
+	sfx_name: String,
+	pitch: float,
+	screen_flash: bool,
+	extra_dur: float = 0.0
+) -> void:
+	var dur := _dur(SHATTER_DURATION + extra_dur)
+	var snap_organs: Dictionary = {}
+	for k in clear_map.keys():
+		var cp: Vector2i = k
+		_cancel_bounce_involving(cp)
+		var cell: Dictionary = grid[cp.y][cp.x]
+		snap_organs[cp] = str(cell.get("organ", "heart"))
+		cell["state"] = "shattering"
+		cell["elapsed"] = 0.0
+		cell["duration"] = dur
+		cell["forge_special"] = spawn_specials.get(cp, {}).duplicate()
+
+	if not line_beams.is_empty() or is_in_bounds(rainbow_origin):
+		_active_beams.append({
 			"elapsed": 0.0,
-			"duration": _dur(FALL_DURATION),
-			"grid": _clone_grid(),
-			"start_rows": start_rows,
-			"land_sfx_played": false
+			"duration": dur,
+			"line_beams": line_beams,
+			"rainbow_origin": rainbow_origin,
+			"rainbow_targets": rainbow_targets
 		})
 
+	_shatter_groups.append({
+		"elapsed": 0.0,
+		"duration": dur,
+		"fired": false,
+		"cells": snap_organs,
+		"line_beams": line_beams,
+		"pts": pts,
+		"banner": banner_str,
+		"banner_col": banner_col,
+		"sfx": sfx_name,
+		"pitch": pitch,
+		"flash": screen_flash
+	})
 
-func _post_move_checks(res: Dictionary, defer_game_over_if_anim: bool = false) -> void:
+
+func _start_rainbow_shatter(pos_a: Vector2i, pos_b: Vector2i, orig_a: Dictionary, orig_b: Dictionary) -> void:
+	# Note: payload was already swapped when swap started, so orig_a is now at pos_b and orig_b is at pos_a!
+	var rainbow_pos := pos_b if str(orig_a.get("special", "")) == "rainbow" else pos_a
+	specials_triggered += 1
+	var both_rainbow := str(orig_a.get("special", "")) == "rainbow" and str(orig_b.get("special", "")) == "rainbow"
+	var target_organ := ""
+	if not both_rainbow:
+		target_organ = str(orig_b.get("organ", "")) if str(orig_a.get("special", "")) == "rainbow" else str(orig_a.get("organ", ""))
+		if target_organ == "":
+			target_organ = "heart"
+
+	var clear_map: Dictionary = {pos_a: true, pos_b: true}
+	var rainbow_targets: Array[Vector2i] = []
+	for r in range(ROWS):
+		for c in range(COLS):
+			var p := Vector2i(c, r)
+			if not _is_blastable_cell(p):
+				continue
+			if both_rainbow or str(get_cell(p).get("organ", "")) == target_organ:
+				clear_map[p] = true
+				if p != rainbow_pos:
+					rainbow_targets.append(p)
+
+	var blast_info := _expand_special_blasts_safe(clear_map)
+	var lb := int(blast_info.get("line_blasts", 0))
+	var rb := 1 + int(blast_info.get("rainbow_blasts", 0))
+	var cleared_count := clear_map.size()
+	var total_mult := _register_combo_and_fever(cleared_count, 0, lb + rb)
+	var pts := int(round(float(cleared_count * 85 + 350) * total_mult))
+	score += pts
+
+	if not _sync_turn_acc.is_empty():
+		_sync_turn_acc["total_cleared"] = int(_sync_turn_acc.get("total_cleared", 0)) + cleared_count
+		_sync_turn_acc["line_blasts"] = int(_sync_turn_acc.get("line_blasts", 0)) + lb
+		_sync_turn_acc["rainbow_blasts"] = int(_sync_turn_acc.get("rainbow_blasts", 0)) + rb
+		_sync_turn_acc["score_gained"] = int(_sync_turn_acc.get("score_gained", 0)) + pts
+		_sync_turn_acc["cascades"] = int(_sync_turn_acc.get("cascades", 0)) + 1
+
+	_check_wave_advance()
+	_emit_hud()
+
+	_begin_shatter_batch(
+		clear_map,
+		{},
+		blast_info.get("line_beams", []),
+		rainbow_pos,
+		rainbow_targets,
+		pts,
+		_loc_tr("SWAP_BANNER_RAINBOW"),
+		Color(1.0, 0.88, 0.28),
+		"loop_form",
+		1.08,
+		true,
+		0.06
+	)
+
+
+func _start_double_line_shatter(center_p: Vector2i) -> void:
+	specials_triggered += 2
+	var clear_map: Dictionary = {}
+	for c in range(COLS):
+		var rp := Vector2i(c, center_p.y)
+		if _is_blastable_cell(rp):
+			_cancel_bounce_involving(rp)
+			clear_map[rp] = true
+	for r in range(ROWS):
+		var cp := Vector2i(center_p.x, r)
+		if _is_blastable_cell(cp):
+			_cancel_bounce_involving(cp)
+			clear_map[cp] = true
+
+	var blast_info := _expand_special_blasts_safe(clear_map)
+	var beams: Array = [{"pos": center_p, "axis": "h"}, {"pos": center_p, "axis": "v"}]
+	beams.append_array(blast_info.get("line_beams", []))
+	var lb := 2 + int(blast_info.get("line_blasts", 0))
+	var rb := int(blast_info.get("rainbow_blasts", 0))
+	var cleared_count := clear_map.size()
+	var total_mult := _register_combo_and_fever(cleared_count, 0, lb + rb)
+	var pts := int(round(float(cleared_count * 75 + 240) * total_mult))
+	score += pts
+
+	if not _sync_turn_acc.is_empty():
+		_sync_turn_acc["total_cleared"] = int(_sync_turn_acc.get("total_cleared", 0)) + cleared_count
+		_sync_turn_acc["line_blasts"] = int(_sync_turn_acc.get("line_blasts", 0)) + lb
+		_sync_turn_acc["rainbow_blasts"] = int(_sync_turn_acc.get("rainbow_blasts", 0)) + rb
+		_sync_turn_acc["score_gained"] = int(_sync_turn_acc.get("score_gained", 0)) + pts
+		_sync_turn_acc["cascades"] = int(_sync_turn_acc.get("cascades", 0)) + 1
+
+	_check_wave_advance()
+	_emit_hud()
+
+	_begin_shatter_batch(
+		clear_map,
+		{},
+		beams,
+		Vector2i(-1, -1),
+		[],
+		pts,
+		_loc_tr("SWAP_BANNER_LINE"),
+		Color(0.42, 0.98, 0.92),
+		"endpoint_pulse",
+		1.12,
+		false,
+		0.04
+	)
+
+
+func _detect_and_start_idle_matches(swap_a: Vector2i = Vector2i(-1, -1), swap_b: Vector2i = Vector2i(-1, -1)) -> bool:
+	var runs := find_match_runs()
+	if runs.is_empty():
+		return false
+
+	var clear_map: Dictionary = {}
+	var spawn_specials: Dictionary = {}
+	var specials_created_now: Array[Dictionary] = []
+
+	var cell_run_indices: Dictionary = {}
+	for ri in range(runs.size()):
+		var run_cells: Array = runs[ri]["cells"]
+		for p in run_cells:
+			clear_map[p] = true
+			if not cell_run_indices.has(p):
+				cell_run_indices[p] = []
+			(cell_run_indices[p] as Array).append(ri)
+
+	var used_runs: Dictionary = {}
+	for p in cell_run_indices.keys():
+		var rlist: Array = cell_run_indices[p]
+		if rlist.size() >= 2:
+			var r0: int = rlist[0]
+			var r1: int = rlist[1]
+			if not used_runs.has(r0) and not used_runs.has(r1):
+				used_runs[r0] = true
+				used_runs[r1] = true
+				var org_lt := str(runs[r0]["organ"])
+				spawn_specials[p] = {"organ": org_lt, "special": "rainbow"}
+				specials_created_now.append({"pos": p, "special": "rainbow"})
+
+	for ri in range(runs.size()):
+		if used_runs.has(ri):
+			continue
+		var run: Dictionary = runs[ri]
+		var rlen := int(run["len"])
+		var rcells: Array = run["cells"]
+		var rorg := str(run["organ"])
+		var raxis := str(run["axis"])
+		if rlen >= 5:
+			var anchor := _pick_special_anchor(rcells, swap_a, swap_b, spawn_specials)
+			spawn_specials[anchor] = {"organ": rorg, "special": "rainbow"}
+			specials_created_now.append({"pos": anchor, "special": "rainbow"})
+		elif rlen == 4:
+			var anchor4 := _pick_special_anchor(rcells, swap_a, swap_b, spawn_specials)
+			var sp_kind := "line_h" if raxis == "h" else "line_v"
+			spawn_specials[anchor4] = {"organ": rorg, "special": sp_kind}
+			specials_created_now.append({"pos": anchor4, "special": sp_kind})
+
+	var blast_info := _expand_special_blasts_safe(clear_map, spawn_specials)
+	var lb := int(blast_info.get("line_blasts", 0))
+	var rb := int(blast_info.get("rainbow_blasts", 0))
+	var step_cleared := clear_map.size()
+
+	var total_mult := _register_combo_and_fever(step_cleared, spawn_specials.size(), lb + rb)
+	var step_pts := int(round(float(step_cleared * 48 + spawn_specials.size() * 90 + lb * 140) * total_mult))
+	score += step_pts
+
+	if not _sync_turn_acc.is_empty():
+		_sync_turn_acc["total_cleared"] = int(_sync_turn_acc.get("total_cleared", 0)) + step_cleared
+		(_sync_turn_acc["specials_created"] as Array).append_array(specials_created_now)
+		_sync_turn_acc["line_blasts"] = int(_sync_turn_acc.get("line_blasts", 0)) + lb
+		_sync_turn_acc["rainbow_blasts"] = int(_sync_turn_acc.get("rainbow_blasts", 0)) + rb
+		_sync_turn_acc["score_gained"] = int(_sync_turn_acc.get("score_gained", 0)) + step_pts
+		_sync_turn_acc["cascades"] = int(_sync_turn_acc.get("cascades", 0)) + 1
+
+	var banner_str := ""
+	var banner_c := Color(1.0, 0.86, 0.28)
+	if lb > 0:
+		banner_str = _loc_tr("SWAP_BANNER_LINE")
+		banner_c = Color(0.38, 0.98, 0.88)
+	elif combo_chain >= 2:
+		banner_str = _loc_tr("SWAP_BANNER_CASCADE", {"combo": combo_chain})
+
+	_check_wave_advance()
+	_emit_hud()
+
+	var sfx_ev := "match_large" if (step_cleared >= 5 or combo_chain >= 2) else "match_small"
+	var pitch := minf(1.42, 1.0 + float(maxi(0, combo_chain - 1)) * 0.08)
+
+	_begin_shatter_batch(
+		clear_map,
+		spawn_specials,
+		blast_info.get("line_beams", []),
+		Vector2i(-1, -1),
+		[],
+		step_pts,
+		banner_str,
+		banner_c,
+		sfx_ev,
+		pitch,
+		false
+	)
+	return true
+
+
+func _pick_special_anchor(rcells: Array, swap_a: Vector2i, swap_b: Vector2i, existing: Dictionary) -> Vector2i:
+	if swap_b in rcells and not existing.has(swap_b):
+		return swap_b
+	if swap_a in rcells and not existing.has(swap_a):
+		return swap_a
+	for p in rcells:
+		if not existing.has(p):
+			return p
+	return rcells[0]
+
+
+static func _is_gravity_barrier(cell: Dictionary) -> bool:
+	var st := str(cell.get("state", "idle"))
+	return st == "swapping" or st == "bouncing" or st == "shattering"
+
+
+static func _compute_visual_fall_row(cell: Dictionary, target_r: int) -> float:
+	if str(cell.get("state", "idle")) != "falling":
+		return float(target_r)
+	var dur := maxf(0.01, float(cell.get("duration", FALL_DURATION)))
+	var t := clampf(float(cell.get("elapsed", 0.0)) / dur, 0.0, 1.0)
+	var sr := float(cell.get("fall_from_row", float(target_r)))
+	if t >= 0.76:
+		return float(target_r)
+	var ft := clampf(t / 0.76, 0.0, 1.0)
+	var g_ease := 1.0 - pow(1.0 - ft, 2.2)
+	return lerpf(sr, float(target_r), g_ease)
+
+
+func apply_gravity_and_refill() -> void:
+	_step_column_gravity(true)
+
+
+func _step_column_gravity(force_instant_idle: bool = false) -> bool:
+	# Invariant #2: Segmented column barrier gravity!
+	# Cells in "swapping"/"bouncing"/"shattering" act as temporary pinned barriers.
+	# Within each unpinned vertical segment, tiles slide smoothly down and top-connected empty slots refill!
+	var any_started := false
+	for c in range(COLS):
+		var seg_bottom := ROWS - 1
+		while seg_bottom >= 0:
+			if _is_gravity_barrier(grid[seg_bottom][c]):
+				seg_bottom -= 1
+				continue
+			var seg_top := seg_bottom
+			while seg_top > 0 and not _is_gravity_barrier(grid[seg_top - 1][c]):
+				seg_top -= 1
+
+			# Check if this segment actually has any empty slot before re-packing
+			var has_hole := false
+			for check_r in range(seg_top, seg_bottom + 1):
+				var cc: Dictionary = grid[check_r][c]
+				if str(cc.get("organ", "")) == "" and str(cc.get("special", "")) == "":
+					has_hole = true
+					break
+
+			if has_hole:
+				var write_r := seg_bottom
+				for read_r in range(seg_bottom, seg_top - 1, -1):
+					var cell: Dictionary = grid[read_r][c]
+					var has_tile := str(cell.get("organ", "")) != "" or str(cell.get("special", "")) == "rainbow"
+					if not has_tile:
+						continue
+					if write_r != read_r:
+						var vis_start := _compute_visual_fall_row(cell, read_r)
+						var moved := cell.duplicate(true)
+						if force_instant_idle:
+							moved["state"] = "idle"
+							moved["elapsed"] = 0.0
+							moved["duration"] = 0.0
+							moved["fall_from_row"] = float(write_r)
+						else:
+							var dist := maxf(0.5, float(write_r) - vis_start)
+							moved["state"] = "falling"
+							moved["elapsed"] = 0.0
+							moved["duration"] = _dur(FALL_DURATION * clampf(sqrt(dist) * 0.62, 0.72, 1.32))
+							moved["fall_from_row"] = vis_start
+							moved["land_sfx_ok"] = (write_r == seg_bottom)
+							any_started = true
+						grid[write_r][c] = moved
+						grid[read_r][c] = _make_cell("", "", read_r)
+					write_r -= 1
+
+				# Refill from above row 0 ONLY if this segment reaches the top of the board!
+				if seg_top == 0 and write_r >= 0:
+					var spawn_count := write_r + 1
+					for fill_r in range(write_r, -1, -1):
+						var spawned_org := _roll_organ()
+						var start_vis := float(fill_r - spawn_count) - 0.35
+						var new_c := _make_cell(spawned_org, "", fill_r)
+						if not force_instant_idle:
+							var dist_s := maxf(0.8, float(fill_r) - start_vis)
+							new_c["state"] = "falling"
+							new_c["elapsed"] = 0.0
+							new_c["duration"] = _dur(FALL_DURATION * clampf(sqrt(dist_s) * 0.58, 0.80, 1.35))
+							new_c["fall_from_row"] = start_vis
+							new_c["land_sfx_ok"] = (fill_r == write_r)
+							any_started = true
+						grid[fill_r][c] = new_c
+
+			seg_bottom = seg_top - 1
+
+	return any_started
+
+
+func _check_wave_advance() -> int:
 	var waves_gained := 0
 	while score >= wave_target_score:
 		wave += 1
@@ -1075,37 +1318,48 @@ func _post_move_checks(res: Dictionary, defer_game_over_if_anim: bool = false) -
 		wave_target_score += 1600 + (wave - 1) * 450
 
 	if waves_gained > 0:
+		if not _sync_turn_acc.is_empty():
+			_sync_turn_acc["waves_gained"] = int(_sync_turn_acc.get("waves_gained", 0)) + waves_gained
 		_play_sfx("victory")
 		_play_sfx("star_pop", 1.15)
-		if is_instance_valid(_vfx):
+		if is_instance_valid(_vfx) and not _suppress_live_fx:
 			_vfx.spawn_combo_banner(_board_center(), _loc_tr("SWAP_BANNER_WAVE", {"wave": wave}), Color(0.32, 0.98, 0.62))
 			_vfx.spawn_confetti_burst(Rect2(board_origin, board_pixel_size))
+	return waves_gained
 
-	res["waves_gained"] = waves_gained
-	var reshuffled := ensure_playable_or_reshuffle()
-	res["reshuffled"] = reshuffled
+
+func _on_board_settled_checks() -> void:
+	# Invariant #5: Never reshuffle or end game until ALL concurrent swaps, shatters & falls settle!
+	if not is_board_completely_idle():
+		return
+	if _detect_and_start_idle_matches():
+		return
+
+	_check_wave_advance()
+	var did_reshuf := ensure_playable_or_reshuffle()
+	if did_reshuf and not _sync_turn_acc.is_empty():
+		_sync_turn_acc["reshuffled"] = true
 
 	if moves_left <= 0 and not is_game_over:
-		if defer_game_over_if_anim and not _anim_queue.is_empty():
-			_pending_game_over_reason = "SWAP_REASON_MOVES"
-		else:
-			_trigger_game_over("SWAP_REASON_MOVES")
+		_trigger_game_over("SWAP_REASON_MOVES")
 
 	_emit_hud()
-	if is_instance_valid(_board_canvas):
-		_board_canvas.queue_redraw()
 
 
 func _trigger_game_over(reason_key: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	fever_timer = 0.0
+	_set_fever_audio(false)
 	_play_sfx("defeat")
 	_haptic(40)
 	game_over.emit(score, wave, reason_key, {
 		"total_swaps": total_swaps,
 		"specials_triggered": specials_triggered,
-		"reshuffle_count": reshuffle_count
+		"reshuffle_count": reshuffle_count,
+		"fever_triggers": fever_triggers,
+		"max_combo_chain": max_combo_chain
 	})
 
 
@@ -1121,75 +1375,168 @@ func _emit_hud() -> void:
 
 
 func advance_animations(delta: float) -> void:
-	_anim_time += delta
-	var needs_draw := false
+	if delta <= 0.0:
+		return
+	# Invariant #6: Sub-step deltas into <= MAX_SIM_STEP slices so large steps never skip states!
+	var rem := delta
+	while rem > 0.00001:
+		var dt := minf(rem, MAX_SIM_STEP)
+		_step_simulation(dt)
+		rem -= dt
 
-	if _bounce_timer > 0.0:
-		_bounce_timer = maxf(0.0, _bounce_timer - delta)
-		needs_draw = true
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 
-	if not _anim_queue.is_empty():
-		needs_draw = true
-		var step: Dictionary = _anim_queue[0]
-		step["elapsed"] = float(step.get("elapsed", 0.0)) + delta
-		var dur := maxf(0.01, float(step.get("duration", 0.24)))
-		var t := clampf(float(step["elapsed"]) / dur, 0.0, 1.0)
-		var phase := str(step.get("phase", ""))
 
-		if phase == "shatter" and not bool(step.get("burst_fired", false)) and t >= 0.34:
-			step["burst_fired"] = true
-			_fire_shatter_burst_effects(step)
-		elif phase == "fall" and not bool(step.get("land_sfx_played", false)) and t >= 0.78:
-			step["land_sfx_played"] = true
-			_play_sfx("tile_refill", 1.06, -4.0)
+func _step_simulation(dt: float) -> void:
+	_anim_time += dt
+	var any_state_finished := false
 
-		if float(step["elapsed"]) >= dur:
-			_anim_queue.pop_front()
-			if _anim_queue.is_empty() and _pending_game_over_reason != "":
-				var reason := _pending_game_over_reason
-				_pending_game_over_reason = ""
-				_trigger_game_over(reason)
+	# 1. Speed-Combo Window & Fever Mode Timers
+	if combo_window_timer > 0.0:
+		combo_window_timer = maxf(0.0, combo_window_timer - dt)
+		if combo_window_timer <= 0.0:
+			combo_chain = 0
 
-	if not is_paused and not is_game_over and _anim_queue.is_empty() and is_visible_in_tree():
-		_idle_timer += delta
+	if fever_timer > 0.0:
+		fever_timer = maxf(0.0, fever_timer - dt)
+		if fever_timer <= 0.0:
+			_set_fever_audio(false)
+
+	# 2. Visual Beam Overlays & Shatter Group Bursts
+	for i in range(_active_beams.size() - 1, -1, -1):
+		_active_beams[i]["elapsed"] = float(_active_beams[i]["elapsed"]) + dt
+		if float(_active_beams[i]["elapsed"]) >= float(_active_beams[i]["duration"]):
+			_active_beams.remove_at(i)
+
+	for i in range(_shatter_groups.size() - 1, -1, -1):
+		var sg: Dictionary = _shatter_groups[i]
+		sg["elapsed"] = float(sg["elapsed"]) + dt
+		var gd := maxf(0.01, float(sg["duration"]))
+		if not bool(sg["fired"]) and (float(sg["elapsed"]) / gd) >= 0.34:
+			sg["fired"] = true
+			_fire_shatter_group_vfx(sg)
+		if float(sg["elapsed"]) >= gd:
+			_shatter_groups.remove_at(i)
+
+	# 3. Active Concurrent Swaps & Invalid Bounces
+	var finished_swaps: Array[Dictionary] = []
+	for i in range(_active_swaps.size() - 1, -1, -1):
+		var sw: Dictionary = _active_swaps[i]
+		sw["elapsed"] = float(sw["elapsed"]) + dt
+		if float(sw["elapsed"]) >= float(sw["duration"]):
+			finished_swaps.append(sw)
+			_active_swaps.remove_at(i)
+
+	for sw in finished_swaps:
+		any_state_finished = true
+		var pa: Vector2i = sw["pos_a"]
+		var pb: Vector2i = sw["pos_b"]
+		var ph := str(sw.get("phase", ""))
+		if ph == "bounce":
+			if is_in_bounds(pa) and str(grid[pa.y][pa.x].get("state", "")) == "bouncing":
+				grid[pa.y][pa.x]["state"] = "idle"
+			if is_in_bounds(pb) and str(grid[pb.y][pb.x].get("state", "")) == "bouncing":
+				grid[pb.y][pb.x]["state"] = "idle"
+		elif ph == "swap":
+			if is_in_bounds(pa) and str(grid[pa.y][pa.x].get("state", "")) == "swapping":
+				grid[pa.y][pa.x]["state"] = "idle"
+			if is_in_bounds(pb) and str(grid[pb.y][pb.x].get("state", "")) == "swapping":
+				grid[pb.y][pb.x]["state"] = "idle"
+
+			var mode := str(sw.get("mode", "normal"))
+			if mode == "rainbow":
+				_start_rainbow_shatter(pa, pb, sw["tile_from_a"], sw["tile_from_b"])
+			elif mode == "double_line":
+				_start_double_line_shatter(pb)
+			else:
+				var did_match := _detect_and_start_idle_matches(pa, pb)
+				if not did_match:
+					# Invariant #4: Fair move refund if another concurrent blast cleared the 3rd partner mid-glide!
+					moves_left += 1
+					_emit_hud()
+
+	# 4. Per-Cell Shattering & Falling Progression
+	var any_landed := false
+	var any_shatter_ended := false
+	var played_land_sfx_this_step := false
+	if grid.size() == ROWS:
+		for r in range(ROWS):
+			for c in range(COLS):
+				var cell: Dictionary = grid[r][c]
+				var st := str(cell.get("state", "idle"))
+				if st == "shattering":
+					cell["elapsed"] = float(cell["elapsed"]) + dt
+					if float(cell["elapsed"]) >= float(cell["duration"]):
+						var forge: Dictionary = cell.get("forge_special", {})
+						if not forge.is_empty():
+							grid[r][c] = _make_cell(str(forge.get("organ", "heart")), str(forge.get("special", "")), r)
+						else:
+							grid[r][c] = _make_cell("", "", r)
+						any_shatter_ended = true
+						any_state_finished = true
+				elif st == "falling":
+					cell["elapsed"] = float(cell["elapsed"]) + dt
+					var fdur := maxf(0.01, float(cell["duration"]))
+					if bool(cell.get("land_sfx_ok", false)) and (float(cell["elapsed"]) / fdur) >= 0.78:
+						cell["land_sfx_ok"] = false
+						if not played_land_sfx_this_step:
+							played_land_sfx_this_step = true
+							_play_sfx("tile_refill", 1.06, -5.0)
+					if float(cell["elapsed"]) >= fdur:
+						cell["state"] = "idle"
+						cell["elapsed"] = 0.0
+						cell["duration"] = 0.0
+						cell["fall_from_row"] = float(r)
+						any_landed = true
+						any_state_finished = true
+
+	# 5. Segmented Column Gravity & Cascade Match Detection
+	if any_shatter_ended or any_state_finished:
+		_step_column_gravity(false)
+
+	if any_landed:
+		if _detect_and_start_idle_matches():
+			pass
+		else:
+			_step_column_gravity(false)
+
+	if any_state_finished and is_board_completely_idle():
+		_on_board_settled_checks()
+
+	# 6. Idle Auto-Hint Timer
+	if not is_paused and not is_game_over and is_board_completely_idle() and is_visible_in_tree():
+		_idle_timer += dt
 		if _idle_timer >= 4.8 and hint_pair.is_empty():
 			hint_pair = find_any_valid_swap()
-			needs_draw = true
-		if not _is_reduce_motion():
-			needs_draw = true
-
-	if needs_draw or _drag_active or not hint_pair.is_empty() or selected_cell.x >= 0:
-		if is_instance_valid(_board_canvas):
-			_board_canvas.queue_redraw()
 
 
-func _fire_shatter_burst_effects(step: Dictionary) -> void:
-	var sfx_name := str(step.get("sfx", "match_small"))
-	var pitch := float(step.get("pitch", 1.05))
+func _fire_shatter_group_vfx(sg: Dictionary) -> void:
+	if _suppress_live_fx:
+		return
+	var sfx_name := str(sg.get("sfx", "match_small"))
+	var pitch := float(sg.get("pitch", 1.05))
 	_play_sfx(sfx_name, pitch)
-	var line_beams: Array = step.get("line_beams", [])
+	var line_beams: Array = sg.get("line_beams", [])
 	if not line_beams.is_empty():
 		_play_sfx("endpoint_pulse", 1.10)
-	_haptic(24 if sfx_name == "match_large" or sfx_name == "loop_form" else 15)
+	_haptic(24 if sfx_name == "match_large" or sfx_name == "loop_form" else 14)
 
 	if not is_instance_valid(_vfx):
 		return
-	if bool(step.get("flash", false)):
-		_vfx.spawn_screen_flash(Rect2(board_origin, board_pixel_size), Color(1.0, 0.92, 0.42), 0.34)
+	if bool(sg.get("flash", false)):
+		_vfx.spawn_screen_flash(Rect2(board_origin, board_pixel_size), Color(1.0, 0.92, 0.42), 0.30)
 
-	var clear_map: Dictionary = step.get("clear_map", {})
-	var snap_grid: Array = step.get("grid", [])
+	var cell_map: Dictionary = sg.get("cells", {})
 	var sum_px := Vector2.ZERO
-	var big := clear_map.size() >= 5 or not line_beams.is_empty()
-	for k in clear_map.keys():
+	var big := cell_map.size() >= 5 or not line_beams.is_empty()
+	for k in cell_map.keys():
 		var cp: Vector2i = k
 		var ccenter := _cell_center(cp)
 		sum_px += ccenter
-		var ok := "heart"
-		if snap_grid.size() == ROWS:
-			ok = str((snap_grid[cp.y][cp.x] as Dictionary).get("organ", "heart"))
+		var ok := str(cell_map[cp])
 		_vfx.spawn_tile_burst(ccenter, ok if ok != "" else "heart", cell_px, big)
-		if big or clear_map.size() <= 6:
+		if big or cell_map.size() <= 6:
 			var ring_col: Color = ORGAN_TINTS.get(ok, Color(1.0, 0.92, 0.45))
 			ring_col.a = 0.88
 			_vfx.spawn_pulse_ring(ccenter, ring_col, cell_px, 0.95)
@@ -1198,16 +1545,16 @@ func _fire_shatter_burst_effects(step: Dictionary) -> void:
 		var bp: Vector2i = bm["pos"]
 		_vfx.spawn_cross_beam(_cell_center(bp), Rect2(board_origin, board_pixel_size), Color(0.38, 0.98, 0.90))
 
-	var banner_str := str(step.get("banner", ""))
-	var pts := int(step.get("score_pts", 0))
-	if pts > 0 and not clear_map.is_empty():
-		var mid_px := sum_px / float(clear_map.size())
+	var banner_str := str(sg.get("banner", ""))
+	var pts := int(sg.get("pts", 0))
+	if pts > 0 and not cell_map.is_empty():
+		var mid_px := sum_px / float(cell_map.size())
 		if banner_str != "" and absf(mid_px.y - _board_center().y) < 78.0:
 			mid_px.y = _board_center().y - 78.0
 		_vfx.spawn_floating_text(mid_px, "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(40))
 
 	if banner_str != "":
-		_vfx.spawn_combo_banner(_board_center(), banner_str, step.get("banner_col", Color(1.0, 0.88, 0.30)))
+		_vfx.spawn_combo_banner(_board_center(), banner_str, sg.get("banner_col", Color(1.0, 0.88, 0.30)))
 
 
 func _process(delta: float) -> void:
@@ -1215,7 +1562,7 @@ func _process(delta: float) -> void:
 		return
 	if is_paused:
 		return
-	advance_animations(delta)
+	advance_animations(minf(delta, 0.25))
 
 
 func _reset_drag_state() -> void:
@@ -1239,13 +1586,14 @@ func _pixel_to_cell(px: Vector2) -> Vector2i:
 
 
 func _begin_pointer_down(pos: Vector2, touch_id: int) -> void:
-	if is_game_over or is_paused or moves_left <= 0 or is_animating():
+	# Non-blocking concurrent touch! Player can grab ANY settled ("idle") tile immediately!
+	if is_game_over or is_paused or moves_left <= 0:
 		return
 	var hit := _pixel_to_cell(pos)
-	if hit.x < 0:
+	if not is_cell_swappable(hit):
 		return
 	_idle_timer = 0.0
-	if selected_cell.x >= 0 and selected_cell != hit:
+	if selected_cell.x >= 0 and selected_cell != hit and is_cell_swappable(selected_cell):
 		if absi(selected_cell.x - hit.x) + absi(selected_cell.y - hit.y) == 1:
 			_reset_drag_state()
 			try_swap(selected_cell, hit)
@@ -1263,8 +1611,12 @@ func _begin_pointer_down(pos: Vector2, touch_id: int) -> void:
 
 
 func _update_pointer_drag(pos: Vector2) -> void:
-	if not _drag_active or _drag_start_cell.x < 0 or is_animating():
+	if not _drag_active or _drag_start_cell.x < 0:
 		return
+	if not is_cell_swappable(_drag_start_cell):
+		_reset_drag_state()
+		return
+
 	var diff: Vector2 = pos - _drag_start_px
 	var dir := Vector2i.ZERO
 	var axis_offset := Vector2.ZERO
@@ -1281,15 +1633,15 @@ func _update_pointer_drag(pos: Vector2) -> void:
 			dir = Vector2i(0, 1 if diff.y > 0.0 else -1)
 
 	var candidate := _drag_start_cell + dir
-	if dir != Vector2i.ZERO and is_in_bounds(candidate):
+	if dir != Vector2i.ZERO and is_cell_swappable(candidate):
 		_drag_neighbor_cell = candidate
 		_drag_live_offset = axis_offset
 	else:
 		_drag_neighbor_cell = Vector2i(-1, -1)
-		_drag_live_offset = axis_offset * 0.32
+		_drag_live_offset = axis_offset * 0.30
 
-	var commit_threshold := maxf(34.0, float(cell_px) * 0.44)
-	if diff.length() >= commit_threshold and dir != Vector2i.ZERO and is_in_bounds(candidate):
+	var commit_threshold := maxf(34.0, float(cell_px) * 0.42)
+	if diff.length() >= commit_threshold and dir != Vector2i.ZERO and is_cell_swappable(candidate):
 		var start_c := _drag_start_cell
 		try_swap(start_c, candidate)
 		return
@@ -1305,7 +1657,7 @@ func _end_pointer_up(pos: Vector2) -> void:
 	var soft_threshold := maxf(22.0, float(cell_px) * 0.24)
 	var start_c := _drag_start_cell
 	var neighbor_c := _drag_neighbor_cell
-	if diff.length() >= soft_threshold and is_in_bounds(neighbor_c):
+	if diff.length() >= soft_threshold and is_cell_swappable(start_c) and is_cell_swappable(neighbor_c):
 		try_swap(start_c, neighbor_c)
 		return
 	_reset_drag_state()
@@ -1347,13 +1699,20 @@ func _recompute_geometry() -> void:
 	var avail := _board_canvas.size
 	if avail.x < 60.0 or avail.y < 60.0:
 		avail = Vector2(980.0, 1280.0)
+	var fever_strip_h := 66.0
 	var usable_w := maxf(210.0, avail.x - 28.0)
-	var usable_h := maxf(270.0, avail.y - 28.0)
+	var usable_h := maxf(270.0, avail.y - 36.0 - fever_strip_h)
 	cell_px = maxi(30, int(floor(minf(usable_w / float(COLS), usable_h / float(ROWS)))))
 	board_pixel_size = Vector2(float(cell_px * COLS), float(cell_px * ROWS))
+	var total_block_h := fever_strip_h + board_pixel_size.y
+	var start_y := maxf(10.0, floor((avail.y - total_block_h) * 0.5))
 	board_origin = Vector2(
 		floor((avail.x - board_pixel_size.x) * 0.5),
-		maxf(12.0, floor((avail.y - board_pixel_size.y) * 0.5))
+		start_y + fever_strip_h
+	)
+	_fever_bar_rect = Rect2(
+		Vector2(board_origin.x - 8.0, start_y + 2.0),
+		Vector2(board_pixel_size.x + 16.0, 50.0)
 	)
 
 
@@ -1422,7 +1781,6 @@ func _draw_single_tile(center: Vector2, cell: Dictionary, scale_v: Vector2, alph
 
 
 func _draw_shatter_shockwave(center: Vector2, organ: String, shatter_progress: float) -> void:
-	# Unmistakable expanding double shockwave + 8 star shards when a tile shatters!
 	var p := clampf(shatter_progress, 0.0, 1.0)
 	var fade := 1.0 - p
 	var tint: Color = ORGAN_TINTS.get(organ, Color(1.0, 0.90, 0.40))
@@ -1441,20 +1799,64 @@ func _draw_shatter_shockwave(center: Vector2, organ: String, shatter_progress: f
 		_board_canvas.draw_circle(shard_pos, shard_r, Color(tint.r, tint.g, tint.b, 0.95 * fade))
 
 
+func _draw_fever_and_combo_strip() -> void:
+	if _fever_bar_rect.size.x <= 40.0 or _font_bold == null:
+		return
+	var fever_on := is_fever_active()
+	var bg_col := Color(0.24, 0.12, 0.02, 0.90) if fever_on else Color(0.04, 0.18, 0.22, 0.86)
+	var bd_col := Color(1.0, 0.86, 0.26, 0.98) if fever_on else Color(0.56, 0.88, 0.80, 0.72)
+	var strip_sb := _make_panel_box(bg_col, 18, bd_col, 3, 0, 0)
+	_board_canvas.draw_style_box(strip_sb, _fever_bar_rect)
+
+	var fill_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	if fill_ratio > 0.01:
+		var inner_w := (_fever_bar_rect.size.x - 8.0) * fill_ratio
+		var fill_col := Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78)
+		var fill_sb := _make_panel_box(fill_col, 14, Color.TRANSPARENT, 0, 0, 0)
+		_board_canvas.draw_style_box(fill_sb, Rect2(_fever_bar_rect.position + Vector2(4.0, 4.0), Vector2(maxf(14.0, inner_w), _fever_bar_rect.size.y - 8.0)))
+
+	var fs_strip := _fs(24)
+	var text_y := _fever_bar_rect.position.y + _fever_bar_rect.size.y * 0.5 + float(fs_strip) * 0.34
+	if fever_on:
+		var f_txt := _loc_tr("FEVER_CHIP_ACTIVE", {"sec": "%.1f" % fever_timer})
+		_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), f_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, 6, Color(0.10, 0.04, 0.01, 0.95))
+		_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), f_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, Color(1.0, 0.98, 0.76))
+	else:
+		var pct := int(round(fever_gauge * 100.0))
+		var left_txt := _loc_tr("FEVER_CHIP_GAUGE", {"pct": pct})
+		if combo_chain >= 2 and combo_window_timer > 0.0:
+			var right_txt := _loc_tr("SPEED_COMBO_TAG", {"combo": combo_chain})
+			_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x + 18.0, text_y), left_txt, HORIZONTAL_ALIGNMENT_LEFT, _fever_bar_rect.size.x * 0.58, fs_strip, 5, Color(0.02, 0.10, 0.12, 0.92))
+			_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x + 18.0, text_y), left_txt, HORIZONTAL_ALIGNMENT_LEFT, _fever_bar_rect.size.x * 0.58, fs_strip, Color(0.92, 1.0, 0.96))
+			_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), right_txt, HORIZONTAL_ALIGNMENT_RIGHT, _fever_bar_rect.size.x - 18.0, fs_strip, 6, Color(0.08, 0.04, 0.01, 0.95))
+			_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), right_txt, HORIZONTAL_ALIGNMENT_RIGHT, _fever_bar_rect.size.x - 18.0, fs_strip, Color(1.0, 0.90, 0.32))
+		else:
+			_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), left_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, 5, Color(0.02, 0.10, 0.12, 0.92))
+			_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, text_y), left_txt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_strip, Color(0.92, 1.0, 0.96))
+
+
 func _draw_board_canvas() -> void:
 	if board_pixel_size.x <= 0.0:
 		_recompute_geometry()
 
-	# Outer 3D Tray + Inner Bevel Frame
+	_draw_fever_and_combo_strip()
+
+	# Outer 3D Tray + Fever Golden Pulse Aura
 	var tray_rect := Rect2(board_origin - Vector2(12, 12), board_pixel_size + Vector2(24, 24))
-	var tray_sb := _make_panel_box(Color(0.05, 0.22, 0.25, 0.78), 28, Color(0.98, 0.86, 0.48, 0.95), 4, 0, 0)
+	if is_fever_active():
+		var pulse_a := 0.38 + 0.22 * sin(_anim_time * 7.5)
+		var aura_sb := _make_panel_box(Color(1.0, 0.82, 0.20, 0.14), 34, Color(1.0, 0.90, 0.30, pulse_a), 7, 0, 0)
+		_board_canvas.draw_style_box(aura_sb, tray_rect.grow(6.0))
+
+	var border_col := Color(1.0, 0.92, 0.34, 0.98) if is_fever_active() else Color(0.98, 0.86, 0.48, 0.95)
+	var tray_sb := _make_panel_box(Color(0.05, 0.22, 0.25, 0.78), 28, border_col, 4, 0, 0)
 	tray_sb.border_width_bottom = 10
 	tray_sb.shadow_size = 18
 	tray_sb.shadow_color = Color(0.01, 0.06, 0.08, 0.40)
 	tray_sb.shadow_offset = Vector2(0, 7)
 	_board_canvas.draw_style_box(tray_sb, tray_rect)
 
-	# 3D Frosted Glass Cells with Specular Sheen
+	# 1. 3D Frosted Glass Cells with Specular Sheen
 	for r in range(ROWS):
 		for c in range(COLS):
 			var p := Vector2i(c, r)
@@ -1466,183 +1868,153 @@ func _draw_board_canvas() -> void:
 			var sheen := Rect2(crect.position + Vector2(3.0, 2.5), Vector2(crect.size.x - 6.0, crect.size.y * 0.32))
 			_board_canvas.draw_rect(sheen, Color(1.0, 1.0, 1.0, 0.10 if is_even else 0.16), true)
 
-			if _anim_queue.is_empty():
-				if p in hint_pair:
-					var h_alpha := 0.48 + 0.34 * sin(_anim_time * 6.5)
-					_board_canvas.draw_rect(crect.grow(1.5), Color(1.0, 0.92, 0.30, h_alpha), false, 5.0)
-				if p == selected_cell:
-					_board_canvas.draw_rect(crect.grow(1.5), Color(0.36, 1.0, 0.82, 0.95), false, 5.5)
+			if p in hint_pair and is_cell_swappable(p):
+				var h_alpha := 0.48 + 0.34 * sin(_anim_time * 6.5)
+				_board_canvas.draw_rect(crect.grow(1.5), Color(1.0, 0.92, 0.30, h_alpha), false, 5.0)
+			if p == selected_cell and is_cell_swappable(p):
+				_board_canvas.draw_rect(crect.grow(1.5), Color(0.36, 1.0, 0.82, 0.95), false, 5.5)
 
-	# Active Choreography Keyframe Rendering (SWAP -> SHATTER -> FALL)
-	if not _anim_queue.is_empty():
-		var step: Dictionary = _anim_queue[0]
-		var dur := maxf(0.01, float(step.get("duration", 0.24)))
-		var t := clampf(float(step.get("elapsed", 0.0)) / dur, 0.0, 1.0)
-		var phase := str(step.get("phase", ""))
-
-		if phase == "swap":
-			var snap_s: Array = step["grid"]
-			var pa: Vector2i = step["pos_a"]
-			var pb: Vector2i = step["pos_b"]
-			var start_off_a: Vector2 = step.get("start_offset_a", Vector2.ZERO)
-			var ease_t := _smoothstep01(t)
-
-			for r in range(ROWS):
-				for c in range(COLS):
-					var p := Vector2i(c, r)
-					if p == pa or p == pb:
-						continue
-					_draw_single_tile(_cell_center(p), snap_s[r][c], Vector2.ONE, 1.0, false)
-
-			var ca_start := _cell_center(pa) + start_off_a
-			var cb_start := _cell_center(pb)
-			var ca_end := _cell_center(pb)
-			var cb_end := _cell_center(pa)
-			var perp := Vector2(-(cb_end - ca_end).y, (cb_end - ca_end).x).normalized() * float(cell_px) * 0.15 * sin(t * PI)
-
-			# Background partner tile glides smoothly along lower arc
-			var pos_b_now := cb_start.lerp(cb_end, ease_t) - perp * 0.65
-			var sc_b := 1.0 - 0.06 * sin(t * PI)
-			_draw_single_tile(pos_b_now, snap_s[pb.y][pb.x], Vector2(sc_b, sc_b), 1.0, true, false)
-
-			# Foreground swiped tile glides smoothly on top with 3D lift & shadow
-			var pos_a_now := ca_start.lerp(ca_end, ease_t) + perp
-			var sc_a := 1.0 + 0.18 * sin(t * PI)
-			_draw_single_tile(pos_a_now, snap_s[pa.y][pa.x], Vector2(sc_a, sc_a), 1.0, true, true, 0.28 * sin(t * PI))
-			return
-
-		elif phase == "shatter":
-			var snap_h: Array = step["grid"]
-			var cmap: Dictionary = step["clear_map"]
-			var sp_new: Dictionary = step["spawn_specials"]
-
-			# Non-matched tiles remain steady
-			for r in range(ROWS):
-				for c in range(COLS):
-					var p := Vector2i(c, r)
-					if cmap.has(p):
-						continue
-					_draw_single_tile(_cell_center(p), snap_h[r][c], Vector2.ONE, 1.0, false)
-
-			# Sweeping laser beams for Line Blasters
-			for bm in step.get("line_beams", []):
-				var bp: Vector2i = bm["pos"]
-				var baxis := str(bm["axis"])
-				var beam_alpha := sin(t * PI)
-				var bc := _cell_center(bp)
-				if baxis == "h":
-					var h_thick := float(cell_px) * (0.28 + 0.30 * sin(t * PI))
-					var h_rect := Rect2(Vector2(board_origin.x, bc.y - h_thick * 0.5), Vector2(board_pixel_size.x, h_thick))
-					_board_canvas.draw_rect(h_rect, Color(0.28, 1.0, 0.94, 0.48 * beam_alpha), true)
-					_board_canvas.draw_line(Vector2(board_origin.x, bc.y), Vector2(board_origin.x + board_pixel_size.x, bc.y), Color(1.0, 1.0, 1.0, 0.92 * beam_alpha), 8.0)
-				else:
-					var v_thick := float(cell_px) * (0.28 + 0.30 * sin(t * PI))
-					var v_rect := Rect2(Vector2(bc.x - v_thick * 0.5, board_origin.y), Vector2(v_thick, board_pixel_size.y))
-					_board_canvas.draw_rect(v_rect, Color(1.0, 0.90, 0.30, 0.48 * beam_alpha), true)
-					_board_canvas.draw_line(Vector2(bc.x, board_origin.y), Vector2(bc.x, board_origin.y + board_pixel_size.y), Color(1.0, 1.0, 1.0, 0.92 * beam_alpha), 8.0)
-
-			# Rainbow lightning arcs connecting wildcard to targeted organs
-			var rb_orig: Vector2i = step.get("rainbow_origin", Vector2i(-1, -1))
-			if is_in_bounds(rb_orig):
-				var ro_px := _cell_center(rb_orig)
-				var ray_alpha := sin(t * PI)
-				for rt in step.get("rainbow_targets", []):
-					var rt_px := _cell_center(rt)
-					_board_canvas.draw_line(ro_px, rt_px, Color(1.0, 0.92, 0.34, 0.65 * ray_alpha), 9.0)
-					_board_canvas.draw_line(ro_px, rt_px, Color(1.0, 1.0, 1.0, 0.95 * ray_alpha), 4.0)
-
-			# Matched tiles: Stage 1 (0..0.36) bright swell -> Stage 2 (0.36..1.0) shatter burst + shockwave
-			for k in cmap.keys():
-				var cp: Vector2i = k
-				var cc := _cell_center(cp)
-				var mcell: Dictionary = snap_h[cp.y][cp.x]
-				var morg := str(mcell.get("organ", "heart"))
-				if t < 0.36:
-					var st := _smoothstep01(t / 0.36)
-					var sc := lerpf(1.0, 1.30, st)
-					_draw_single_tile(cc, mcell, Vector2(sc, sc), 1.0, true, true, st)
-				else:
-					var bt := clampf((t - 0.36) / 0.64, 0.0, 1.0)
-					var shrink := lerpf(1.30, 0.0, bt * bt)
-					var fade_a := clampf(1.0 - bt * 1.15, 0.0, 1.0)
-					if fade_a > 0.02:
-						_draw_single_tile(cc, mcell, Vector2(shrink, shrink), fade_a, true, false, 1.0 - bt)
-					_draw_shatter_shockwave(cc, morg, bt)
-
-			# Newly forged Match-4 / Match-5 specials bloom into existence!
-			if t >= 0.32:
-				var bt_sp := _smoothstep01((t - 0.32) / 0.68)
-				var sp_scale := lerpf(0.35, 1.16, minf(1.0, bt_sp * 1.35))
-				if bt_sp > 0.74:
-					sp_scale = lerpf(1.16, 1.0, (bt_sp - 0.74) / 0.26)
-				for sk in sp_new.keys():
-					var sp_p: Vector2i = sk
-					_draw_single_tile(_cell_center(sp_p), sp_new[sp_p], Vector2(sp_scale, sp_scale), bt_sp, true, true, 1.0 - bt_sp)
-			return
-
-		elif phase == "fall":
-			var snap_f: Array = step["grid"]
-			var srows: Array = step["start_rows"]
-			for r in range(ROWS):
-				for c in range(COLS):
-					var fcell: Dictionary = snap_f[r][c]
-					var sr := float(srows[r][c])
-					var fell := absf(float(r) - sr) > 0.01
-					var cur_r := float(r)
-					var sc_vec := Vector2.ONE
-					if fell:
-						if t < 0.76:
-							var ft := clampf(t / 0.76, 0.0, 1.0)
-							# Smooth gravity acceleration with gentle ease into landing
-							var g_ease := 1.0 - pow(1.0 - ft, 2.2)
-							cur_r = lerpf(sr, float(r), g_ease)
-							sc_vec = Vector2(0.95, 1.06)
-						else:
-							var lt := (t - 0.76) / 0.24
-							var squash := sin(lt * PI) * 0.12
-							sc_vec = Vector2(1.0 + squash, 1.0 - squash)
-					var draw_c := board_origin + Vector2((float(c) + 0.5) * float(cell_px), (cur_r + 0.5) * float(cell_px))
-					# Softly fade in tiles entering above top border of board
-					var vis_alpha := clampf((draw_c.y - (board_origin.y - float(cell_px) * 0.35)) / (float(cell_px) * 0.55), 0.0, 1.0)
-					if vis_alpha > 0.02:
-						_draw_single_tile(draw_c, fcell, sc_vec, vis_alpha, false)
-			return
-
-	# Idle / Drag / Invalid Bounce-Back Rendering
+	# 2. Render Idle & Falling Tiles (per-cell independent!)
 	var dragged_cell := _drag_start_cell if _drag_active else Vector2i(-1, -1)
 	for r in range(ROWS):
 		for c in range(COLS):
 			var p := Vector2i(c, r)
 			if p == dragged_cell:
 				continue
-			var cell := get_cell(p)
+			var cell: Dictionary = grid[r][c]
+			var st := str(cell.get("state", "idle"))
+			if st == "swapping" or st == "bouncing" or st == "shattering":
+				continue
+
+			if st == "falling":
+				var fdur := maxf(0.01, float(cell.get("duration", FALL_DURATION)))
+				var ft_all := clampf(float(cell.get("elapsed", 0.0)) / fdur, 0.0, 1.0)
+				var cur_r := _compute_visual_fall_row(cell, r)
+				var sc_fall := Vector2.ONE
+				if ft_all < 0.76:
+					sc_fall = Vector2(0.95, 1.06)
+				else:
+					var lt := (ft_all - 0.76) / 0.24
+					var squash := sin(lt * PI) * 0.12
+					sc_fall = Vector2(1.0 + squash, 1.0 - squash)
+				var draw_c := board_origin + Vector2((float(c) + 0.5) * float(cell_px), (cur_r + 0.5) * float(cell_px))
+				var vis_alpha := clampf((draw_c.y - (board_origin.y - float(cell_px) * 0.35)) / (float(cell_px) * 0.55), 0.0, 1.0)
+				if vis_alpha > 0.02:
+					_draw_single_tile(draw_c, cell, sc_fall, vis_alpha, is_fever_active())
+				continue
+
+			# st == "idle"
 			var offset := Vector2.ZERO
 			var sc_idle := Vector2.ONE
-
-			if _bounce_timer > 0.0 and (p == _bounce_a or p == _bounce_b):
-				var bt := 1.0 - (_bounce_timer / maxf(0.01, _dur(BOUNCE_DURATION)))
-				var wave_amp := sin(bt * PI)
-				var other := _bounce_b if p == _bounce_a else _bounce_a
-				offset = Vector2(other - p) * float(cell_px) * 0.48 * wave_amp
-				var sq := 1.0 + 0.08 * sin(bt * TAU)
-				sc_idle = Vector2(sq, 2.0 - sq)
-			elif _drag_active and p == _drag_neighbor_cell:
-				# Neighbor leans warmly toward the dragged tile to preview the swap!
+			if _drag_active and p == _drag_neighbor_cell:
 				offset = -_drag_live_offset * 0.34
 				sc_idle = Vector2.ONE * 0.96
 			elif not _is_reduce_motion():
-				var ph := _anim_time * 2.4 + float(c) * 0.55 + float(r) * 0.38
-				offset.y = sin(ph) * 1.6
+				var ph := _anim_time * (3.2 if is_fever_active() else 2.4) + float(c) * 0.55 + float(r) * 0.38
+				offset.y = sin(ph) * (2.2 if is_fever_active() else 1.6)
 				var br := 1.0 + 0.016 * sin(ph * 1.15)
 				sc_idle = Vector2(br, 2.0 - br)
 
-			var happy := (p == selected_cell) or (str(cell.get("special", "")) != "") or (p in hint_pair) or (p == _drag_neighbor_cell)
+			var happy := is_fever_active() or (p == selected_cell) or (str(cell.get("special", "")) != "") or (p in hint_pair) or (p == _drag_neighbor_cell)
 			if p == selected_cell:
 				sc_idle *= 1.08
 			_draw_single_tile(_cell_center(p) + offset, cell, sc_idle, 1.0, happy, p == selected_cell)
 
-	# Draw foreground dragged tile last so it floats smoothly above neighbors!
-	if is_in_bounds(dragged_cell):
+	# 3. Render Active Laser Beams & Rainbow Lightning Arcs
+	for bm_grp in _active_beams:
+		var bdur := maxf(0.01, float(bm_grp["duration"]))
+		var bt_beam := clampf(float(bm_grp["elapsed"]) / bdur, 0.0, 1.0)
+		var beam_alpha := sin(bt_beam * PI)
+		for bm in bm_grp.get("line_beams", []):
+			var bp: Vector2i = bm["pos"]
+			var baxis := str(bm["axis"])
+			var bc := _cell_center(bp)
+			if baxis == "h":
+				var h_thick := float(cell_px) * (0.28 + 0.30 * beam_alpha)
+				var h_rect := Rect2(Vector2(board_origin.x, bc.y - h_thick * 0.5), Vector2(board_pixel_size.x, h_thick))
+				_board_canvas.draw_rect(h_rect, Color(0.28, 1.0, 0.94, 0.48 * beam_alpha), true)
+				_board_canvas.draw_line(Vector2(board_origin.x, bc.y), Vector2(board_origin.x + board_pixel_size.x, bc.y), Color(1.0, 1.0, 1.0, 0.92 * beam_alpha), 8.0)
+			else:
+				var v_thick := float(cell_px) * (0.28 + 0.30 * beam_alpha)
+				var v_rect := Rect2(Vector2(bc.x - v_thick * 0.5, board_origin.y), Vector2(v_thick, board_pixel_size.y))
+				_board_canvas.draw_rect(v_rect, Color(1.0, 0.90, 0.30, 0.48 * beam_alpha), true)
+				_board_canvas.draw_line(Vector2(bc.x, board_origin.y), Vector2(bc.x, board_origin.y + board_pixel_size.y), Color(1.0, 1.0, 1.0, 0.92 * beam_alpha), 8.0)
+
+		var rb_orig: Vector2i = bm_grp.get("rainbow_origin", Vector2i(-1, -1))
+		if is_in_bounds(rb_orig):
+			var ro_px := _cell_center(rb_orig)
+			for rt in bm_grp.get("rainbow_targets", []):
+				var rt_px := _cell_center(rt)
+				_board_canvas.draw_line(ro_px, rt_px, Color(1.0, 0.92, 0.34, 0.65 * beam_alpha), 9.0)
+				_board_canvas.draw_line(ro_px, rt_px, Color(1.0, 1.0, 1.0, 0.95 * beam_alpha), 4.0)
+
+	# 4. Render Shattering Tiles (Stage 1 golden swell -> Stage 2 double shockwave + special bloom!)
+	for r in range(ROWS):
+		for c in range(COLS):
+			var cell: Dictionary = grid[r][c]
+			if str(cell.get("state", "idle")) != "shattering":
+				continue
+			var cp := Vector2i(c, r)
+			var cc := _cell_center(cp)
+			var sdur := maxf(0.01, float(cell.get("duration", SHATTER_DURATION)))
+			var t := clampf(float(cell.get("elapsed", 0.0)) / sdur, 0.0, 1.0)
+			var morg := str(cell.get("organ", "heart"))
+			if t < 0.36:
+				var st := _smoothstep01(t / 0.36)
+				var sc := lerpf(1.0, 1.30, st)
+				_draw_single_tile(cc, cell, Vector2(sc, sc), 1.0, true, true, st)
+			else:
+				var bt := clampf((t - 0.36) / 0.64, 0.0, 1.0)
+				var shrink := lerpf(1.30, 0.0, bt * bt)
+				var fade_a := clampf(1.0 - bt * 1.15, 0.0, 1.0)
+				if fade_a > 0.02:
+					_draw_single_tile(cc, cell, Vector2(shrink, shrink), fade_a, true, false, 1.0 - bt)
+				_draw_shatter_shockwave(cc, morg, bt)
+
+			var forge: Dictionary = cell.get("forge_special", {})
+			if not forge.is_empty() and t >= 0.32:
+				var bt_sp := _smoothstep01((t - 0.32) / 0.68)
+				var sp_scale := lerpf(0.35, 1.16, minf(1.0, bt_sp * 1.35))
+				if bt_sp > 0.74:
+					sp_scale = lerpf(1.16, 1.0, (bt_sp - 0.74) / 0.26)
+				_draw_single_tile(cc, forge, Vector2(sp_scale, sp_scale), bt_sp, true, true, 1.0 - bt_sp)
+
+	# 5. Render Concurrent Swapping & Bouncing Pairs (multiple pairs can glide simultaneously!)
+	for sw in _active_swaps:
+		var pa: Vector2i = sw["pos_a"]
+		var pb: Vector2i = sw["pos_b"]
+		var sw_dur := maxf(0.01, float(sw["duration"]))
+		var t_sw := clampf(float(sw["elapsed"]) / sw_dur, 0.0, 1.0)
+		var tile_a: Dictionary = sw["tile_from_a"]
+		var tile_b: Dictionary = sw["tile_from_b"]
+		var ph_sw := str(sw.get("phase", "swap"))
+
+		if ph_sw == "bounce":
+			var wave_amp := sin(t_sw * PI)
+			var sq := 1.0 + 0.08 * sin(t_sw * TAU)
+			var off_a := Vector2(pb - pa) * float(cell_px) * 0.46 * wave_amp
+			var off_b := Vector2(pa - pb) * float(cell_px) * 0.46 * wave_amp
+			_draw_single_tile(_cell_center(pa) + off_a, tile_a, Vector2(sq, 2.0 - sq), 1.0, false)
+			_draw_single_tile(_cell_center(pb) + off_b, tile_b, Vector2(sq, 2.0 - sq), 1.0, false)
+		else:
+			var start_off_a: Vector2 = sw.get("start_offset_a", Vector2.ZERO)
+			var ease_t := _smoothstep01(t_sw)
+			var ca_start := _cell_center(pa) + start_off_a
+			var cb_start := _cell_center(pb)
+			var ca_end := _cell_center(pb)
+			var cb_end := _cell_center(pa)
+			var perp := Vector2(-(cb_end - ca_end).y, (cb_end - ca_end).x).normalized() * float(cell_px) * 0.15 * sin(t_sw * PI)
+
+			var pos_b_now := cb_start.lerp(cb_end, ease_t) - perp * 0.65
+			var sc_b := 1.0 - 0.06 * sin(t_sw * PI)
+			_draw_single_tile(pos_b_now, tile_b, Vector2(sc_b, sc_b), 1.0, true, false)
+
+			var pos_a_now := ca_start.lerp(ca_end, ease_t) + perp
+			var sc_a := 1.0 + 0.18 * sin(t_sw * PI)
+			_draw_single_tile(pos_a_now, tile_a, Vector2(sc_a, sc_a), 1.0, true, true, 0.28 * sin(t_sw * PI))
+
+	# 6. Draw Foreground Live Finger-Follow Tile on Top!
+	if is_in_bounds(dragged_cell) and is_cell_swappable(dragged_cell):
 		var d_cell := get_cell(dragged_cell)
 		var pull_ratio := clampf(_drag_live_offset.length() / maxf(1.0, float(cell_px) * 0.45), 0.0, 1.0)
 		var lift_sc := 1.12 + 0.06 * pull_ratio

@@ -44,6 +44,7 @@ func _process(_delta: float) -> bool:
 	_test_dr_erta_pass_and_daily_timer()
 	_test_arcade_mini_games()
 	_test_smooth_animations_and_xl_readability()
+	_test_v33_concurrent_swap_skill_shooter_and_fever()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1196,7 +1197,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.2.0", "App version is 3.2.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.3.0", "App version is 3.3.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -1637,6 +1638,157 @@ func _test_smooth_animations_and_xl_readability() -> void:
 	if FileAccess.file_exists(tmp_bak):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_bak))
 	_save_mgr.load_save()
+
+
+func _test_v33_concurrent_swap_skill_shooter_and_fever() -> void:
+	# 1. AudioManager Do-Re-Mi Harmonic Scale & Fever Tempo Reset Safety
+	var p_do: float = float(_audio_mgr.call("play_combo_scale_sfx", 1, false))
+	var p_sol: float = float(_audio_mgr.call("play_combo_scale_sfx", 5, false))
+	var p_high_do: float = float(_audio_mgr.call("play_combo_scale_sfx", 8, false))
+	_assert_true(absf(p_do - 1.0) < 0.01, "Do-Re-Mi step 1 (Do) starts at root pitch 1.0")
+	_assert_true(p_sol > p_do and p_high_do > p_sol, "Do-Re-Mi scale strictly ascends from Do -> Sol -> High Do")
+	_assert_true(absf(p_high_do - 2.0) < 0.02, "Do-Re-Mi step 8 hits exact octave 2.0 pitch")
+	_audio_mgr.call("set_fever_music_boost", true)
+	_assert_true(bool(_audio_mgr.call("is_fever_music_boost_active")), "AudioManager enables Fever music boost")
+	_audio_mgr.call("play_music", "menu")
+	_assert_true(not bool(_audio_mgr.call("is_fever_music_boost_active")), "Switching to menu music resets Fever tempo boost")
+
+	# 2. Nadi Swap Concurrent Active Cascade (Swipe #2 while Swipe #1 is still shattering/falling!)
+	var swap_script: GDScript = load("res://scripts/arcade/nadi_swap_game.gd")
+	var sw: Control = swap_script.new()
+	sw.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	sw.size = Vector2(1000, 1500)
+	sw.set("force_animate_in_tests", true)
+	root.add_child(sw)
+	sw.call("setup_game", 3301)
+
+	var bg_p := ["brain", "lungs", "kidneys"]
+	for r in range(9):
+		for c in range(7):
+			sw.call("set_cell", Vector2i(c, r), bg_p[(c + r) % 3], "")
+
+	# Left match setup: swapping (2,5)->(2,4) completes hearts at (0,4),(1,4),(2,4)
+	sw.call("set_cell", Vector2i(0, 4), "heart", "")
+	sw.call("set_cell", Vector2i(1, 4), "heart", "")
+	sw.call("set_cell", Vector2i(2, 4), "muscle", "")
+	sw.call("set_cell", Vector2i(2, 5), "heart", "")
+
+	# Right match setup (completely independent columns 4..6): swapping (6,7)->(6,6) completes stomachs at (4,6),(5,6),(6,6)
+	sw.call("set_cell", Vector2i(4, 6), "stomach", "")
+	sw.call("set_cell", Vector2i(5, 6), "stomach", "")
+	sw.call("set_cell", Vector2i(6, 6), "liver", "")
+	sw.call("set_cell", Vector2i(6, 7), "stomach", "")
+
+	var sw1: Dictionary = sw.call("try_swap", Vector2i(2, 5), Vector2i(2, 4), false)
+	_assert_true(bool(sw1.get("valid", false)), "Concurrent Swap #1 on left columns starts cleanly")
+	sw.call("advance_animations", 0.26)
+	_assert_eq(str(sw.call("get_active_anim_phase")), "shatter", "Left match is actively shattering at t=0.26s")
+	_assert_true(not bool(sw.call("is_board_completely_idle")), "Board is NOT idle while left columns shatter")
+
+	# Invariant #1 check: Swiping a busy shattering cell is safely rejected without spending a move!
+	var moves_mid: int = int(sw.get("moves_left"))
+	var busy_try: Dictionary = sw.call("try_swap", Vector2i(1, 4), Vector2i(1, 3), false)
+	_assert_true(not bool(busy_try.get("valid", true)), "Swiping an actively shattering cell is safely rejected")
+	_assert_true(bool(busy_try.get("busy_cell", false)), "Rejected busy cell reports busy_cell=true")
+	_assert_eq(int(sw.get("moves_left")), moves_mid, "Swiping a busy cell spends 0 moves")
+
+	# Concurrent Swipe #2 on settled right columns WITHOUT waiting for left shatter/fall to finish!
+	var sw2: Dictionary = sw.call("try_swap", Vector2i(6, 7), Vector2i(6, 6), false)
+	_assert_true(bool(sw2.get("valid", false)), "Concurrent Swap #2 succeeds IMMEDIATELY while left combo is still shattering!")
+
+	# Advance simulation until all concurrent shatters, segmented gravity drops, and cascades settle
+	for _i in range(30):
+		sw.call("advance_animations", 0.12)
+	_assert_true(bool(sw.call("is_board_completely_idle")), "Concurrent cascades settle cleanly back to idle")
+	_assert_true(int(sw.get("max_combo_chain")) >= 2, "Concurrent swaps chain into Speed-Combo >= x2")
+
+	var all_63_valid := true
+	for r in range(9):
+		for c in range(7):
+			var cd: Dictionary = sw.call("get_cell", Vector2i(c, r))
+			if str(cd.get("state", "")) != "idle" or (str(cd.get("organ", "")) == "" and str(cd.get("special", "")) == ""):
+				all_63_valid = false
+	_assert_true(all_63_valid, "All 63 cells are non-empty and idle with zero ghost/empty slots after concurrent cascades")
+
+	# 3. Invariant #3 & #4: Stolen-Match Move Refund & Mid-Swap Blast Immunity
+	for r in range(9):
+		for c in range(7):
+			sw.call("set_cell", Vector2i(c, r), bg_p[(c + r) % 3], "")
+	# Left match includes a horizontal Line Blaster at (0,4) that will blast ALL of row 4 when Swap #1 lands!
+	sw.call("set_cell", Vector2i(0, 4), "heart", "line_h")
+	sw.call("set_cell", Vector2i(1, 4), "heart", "")
+	sw.call("set_cell", Vector2i(2, 4), "muscle", "")
+	sw.call("set_cell", Vector2i(2, 5), "heart", "")
+	# Right match on row 4: (4,4)=stomach, (5,4)=stomach, (6,4)=liver, (6,5)=stomach
+	sw.call("set_cell", Vector2i(4, 4), "stomach", "")
+	sw.call("set_cell", Vector2i(5, 4), "stomach", "")
+	sw.call("set_cell", Vector2i(6, 4), "liver", "")
+	sw.call("set_cell", Vector2i(6, 5), "stomach", "")
+	sw.set("moves_left", 10)
+
+	sw.call("try_swap", Vector2i(2, 5), Vector2i(2, 4), false) # moves_left -> 9
+	sw.call("advance_animations", 0.18) # Swap #1 is 0.06s away from landing
+	var steal_sw2: Dictionary = sw.call("try_swap", Vector2i(6, 5), Vector2i(6, 4), false) # moves_left -> 8
+	_assert_true(bool(steal_sw2.get("valid", false)), "Second swap starts validly before row-4 laser fires")
+	_assert_eq(int(sw.get("moves_left")), 8, "Both swaps initially deduct 1 move each (10 -> 8)")
+	# Advance past Swap #1 landing (fires line_h across row 4, destroying (4,4) & (5,4) while (6,4)<->(6,5) is mid-swap!)
+	# Then Swap #2 lands with its match stolen -> must refund +1 move (8 -> 9) without crashing!
+	for _j in range(25):
+		sw.call("advance_animations", 0.10)
+	_assert_true(int(sw.get("moves_left")) >= 9, "Stolen mid-flight match automatically refunds +1 move to player")
+
+	# 4. Invariant #5: Final Move Deferred Game-Over Rescue via Active Cascade Wave-Up
+	for r in range(9):
+		for c in range(7):
+			sw.call("set_cell", Vector2i(c, r), bg_p[(c + r) % 3], "")
+	sw.call("set_cell", Vector2i(0, 2), "heart", "")
+	sw.call("set_cell", Vector2i(1, 2), "heart", "")
+	sw.call("set_cell", Vector2i(2, 2), "muscle", "")
+	sw.call("set_cell", Vector2i(2, 3), "heart", "")
+	sw.set("wave", 1)
+	sw.set("wave_start_score", 0)
+	sw.set("wave_target_score", 1600)
+	sw.set("score", 1560)
+	sw.set("moves_left", 1)
+	sw.set("is_game_over", false)
+
+	sw.call("try_swap", Vector2i(2, 3), Vector2i(2, 2), false)
+	_assert_eq(int(sw.get("moves_left")), 0, "Final move spent brings moves_left to 0 mid-swap")
+	_assert_true(not bool(sw.get("is_game_over")), "Game Over is deferred while final swap/cascade is still active")
+	for _k in range(25):
+		sw.call("advance_animations", 0.10)
+	_assert_true(not bool(sw.get("is_game_over")), "Crossing wave target during final cascade rescues player from Game Over")
+	_assert_true(int(sw.get("wave")) >= 2 and int(sw.get("moves_left")) >= 10, "Rescued wave grants +10 bonus moves")
+
+	# 5. Zona Harmoni (8s Fever Mode) Activation, x2 Multiplier & Clean Expiry
+	sw.call("force_ignite_fever_for_test")
+	_assert_true(bool(sw.call("is_fever_active")), "Zona Harmoni Fever Mode activates cleanly")
+	_assert_true(bool(_audio_mgr.call("is_fever_music_boost_active")), "Fever Mode activates BGM tempo boost")
+	sw.call("advance_animations", 8.2)
+	_assert_true(not bool(sw.call("is_fever_active")), "Zona Harmoni Fever Mode expires cleanly after 8.0s")
+	_assert_true(not bool(_audio_mgr.call("is_fever_music_boost_active")), "Fever expiry restores normal BGM tempo")
+	sw.queue_free()
+
+	# 6. Nadi Shooter Skillful Short Fading Aim (No Landing Slot Spoiler!)
+	var shooter_script: GDScript = load("res://scripts/arcade/nadi_shooter_game.gd")
+	var sh: Control = shooter_script.new()
+	sh.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	sh.size = Vector2(1000, 1500)
+	root.add_child(sh)
+	sh.call("setup_game", 3302)
+	var test_ang := deg_to_rad(-68.0)
+	var full_t: Dictionary = sh.call("compute_aim_trajectory", test_ang)
+	var prev_t: Dictionary = sh.call("get_aim_preview_points", test_ang)
+	var arena_h: float = (sh.get("arena_size") as Vector2).y
+	var prev_len: float = float(prev_t.get("actual_len", 0.0))
+	_assert_true(prev_len > 60.0 and prev_len <= arena_h * 0.43, "Nadi Shooter aim preview is capped to ~42% arena height")
+	var prev_pts: Array = prev_t.get("points", [])
+	var land_cell: Vector2i = full_t.get("landing_cell", Vector2i(0, 0))
+	var land_px: Vector2 = sh.call("cell_center", land_cell)
+	var end_prev_px: Vector2 = prev_pts[prev_pts.size() - 1]
+	_assert_true(end_prev_px.distance_to(land_px) > 150.0, "Short fading aim preview stops well short of revealing landing slot")
+	sh.queue_free()
+
 
 
 
