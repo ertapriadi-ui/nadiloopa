@@ -1100,55 +1100,111 @@ func _update_aim_from_point(pt: Vector2) -> void:
 		_board_canvas.queue_redraw()
 
 
-var _seen_touch_input: bool = false
+var _last_touch_ms: int = -10000
+
+
+func _is_recent_touch() -> bool:
+	return _aim_touch_idx >= 0 or (Time.get_ticks_msec() - _last_touch_ms) < 250
+
+
+func cancel_active_gesture() -> void:
+	_aiming = false
+	_aim_touch_idx = -1
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 
 
 func reset_touch_guard_for_test() -> void:
-	_seen_touch_input = false
+	_last_touch_ms = -10000
+	cancel_active_gesture()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_active_gesture()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		cancel_active_gesture()
+
+
+func _finish_aim_release(local_pt: Vector2, allow_fire: bool) -> void:
+	var was_aiming := _aiming
 	_aiming = false
 	_aim_touch_idx = -1
+	if was_aiming and allow_fire and not is_game_over and not is_paused and not _flying_active:
+		_update_aim_from_point(local_pt)
+		shoot_at_angle(aim_angle, false)
+	elif is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _input(event: InputEvent) -> void:
+	if _aim_touch_idx == -1 or not is_visible_in_tree() or not is_instance_valid(_board_canvas):
+		return
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if not st.pressed and st.index == _aim_touch_idx:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * st.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_last_touch_ms = Time.get_ticks_msec()
+				var should_fire := local_pt.y < (_board_canvas.size.y + 18.0) and local_pt.y >= -40.0
+				_finish_aim_release(local_pt, should_fire)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _aim_touch_idx == -99:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * mb.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				var should_fire := local_pt.y < (_board_canvas.size.y + 18.0) and local_pt.y >= -40.0
+				_finish_aim_release(local_pt, should_fire)
 
 
 func _on_canvas_gui_input(event: InputEvent) -> void:
+	# Always process releases first so _flying_active / pause never traps _aim_touch_idx!
+	if event is InputEventScreenTouch:
+		var st_rel := event as InputEventScreenTouch
+		if not st_rel.pressed:
+			_last_touch_ms = Time.get_ticks_msec()
+			if st_rel.index == _aim_touch_idx:
+				_finish_aim_release(st_rel.position, true)
+			return
+	elif event is InputEventMouseButton:
+		var mb_rel := event as InputEventMouseButton
+		if mb_rel.button_index == MOUSE_BUTTON_LEFT and not mb_rel.pressed:
+			if not _is_recent_touch() and _aim_touch_idx == -99:
+				_finish_aim_release(mb_rel.position, true)
+			return
+
 	if is_game_over or is_paused or _flying_active:
 		return
+
 	var next_pos := launcher_pos + Vector2(bubble_d * 1.34, bubble_d * 0.12)
 	if event is InputEventScreenTouch:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var st := event as InputEventScreenTouch
-		if st.pressed and _aim_touch_idx == -1:
+		if st.pressed:
+			if _aim_touch_idx != -1:
+				cancel_active_gesture()
 			if st.position.distance_to(launcher_pos) <= bubble_d * 0.95 or st.position.distance_to(next_pos) <= bubble_d * 0.78:
 				swap_bubbles()
 				return
 			_aim_touch_idx = st.index
 			_aiming = true
 			_update_aim_from_point(st.position)
-		elif not st.pressed and st.index == _aim_touch_idx:
-			_aim_touch_idx = -1
-			if _aiming:
-				_aiming = false
-				_update_aim_from_point(st.position)
-				shoot_at_angle(aim_angle, false)
 	elif event is InputEventScreenDrag:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var sd := event as InputEventScreenDrag
 		if _aiming and sd.index == _aim_touch_idx:
 			_update_aim_from_point(sd.position)
-	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed and _aim_touch_idx == -1:
+	elif not _is_recent_touch() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if _aim_touch_idx != -1:
+				cancel_active_gesture()
 			if event.position.distance_to(launcher_pos) <= bubble_d * 0.95 or event.position.distance_to(next_pos) <= bubble_d * 0.78:
 				swap_bubbles()
 				return
 			_aim_touch_idx = -99
 			_aiming = true
 			_update_aim_from_point(event.position)
-		elif not event.pressed and _aim_touch_idx == -99:
-			_aim_touch_idx = -1
-			if _aiming:
-				_aiming = false
-				_update_aim_from_point(event.position)
-				shoot_at_angle(aim_angle, false)
-	elif not _seen_touch_input and event is InputEventMouseMotion and _aiming and _aim_touch_idx == -99:
+	elif not _is_recent_touch() and event is InputEventMouseMotion and _aiming and _aim_touch_idx == -99:
 		_update_aim_from_point(event.position)
 
 

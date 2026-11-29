@@ -732,45 +732,104 @@ func _set_aim_x(px_x: float) -> void:
 		_board_canvas.queue_redraw()
 
 
-func reset_touch_guard_for_test() -> void:
-	_seen_touch_input = false
+var _last_touch_ms: int = -10000
+
+
+func _is_recent_touch() -> bool:
+	return _aim_touch_id >= 0 or (Time.get_ticks_msec() - _last_touch_ms) < 250
+
+
+func cancel_active_gesture() -> void:
 	_aim_active = false
 	_aim_touch_id = -1
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_last_touch_ms = -10000
+	cancel_active_gesture()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_active_gesture()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		cancel_active_gesture()
+
+
+func _finish_drop_release(local_pt: Vector2, allow_drop: bool) -> void:
+	var was_aiming := _aim_active
+	_aim_active = false
+	_aim_touch_id = -1
+	if was_aiming and allow_drop and not is_game_over and not is_paused:
+		_set_aim_x(local_pt.x)
+		drop_current_at_ratio(drop_x_ratio)
+	elif is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _input(event: InputEvent) -> void:
+	if _aim_touch_id == -1 or not is_visible_in_tree() or not is_instance_valid(_board_canvas):
+		return
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if not st.pressed and st.index == _aim_touch_id:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * st.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				_last_touch_ms = Time.get_ticks_msec()
+				var should_drop := local_pt.y < (_board_canvas.size.y + 18.0) and local_pt.y >= -40.0
+				_finish_drop_release(local_pt, should_drop)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _aim_touch_id == -99:
+			var local_pt: Vector2 = _board_canvas.get_global_transform_with_canvas().affine_inverse() * mb.position
+			if not Rect2(Vector2.ZERO, _board_canvas.size).has_point(local_pt):
+				var should_drop := local_pt.y < (_board_canvas.size.y + 18.0) and local_pt.y >= -40.0
+				_finish_drop_release(local_pt, should_drop)
 
 
 func _on_canvas_gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st_rel := event as InputEventScreenTouch
+		if not st_rel.pressed:
+			_last_touch_ms = Time.get_ticks_msec()
+			if st_rel.index == _aim_touch_id:
+				_finish_drop_release(st_rel.position, true)
+			return
+	elif event is InputEventMouseButton:
+		var mb_rel := event as InputEventMouseButton
+		if mb_rel.button_index == MOUSE_BUTTON_LEFT and not mb_rel.pressed:
+			if not _is_recent_touch() and _aim_touch_id == -99:
+				_finish_drop_release(mb_rel.position, true)
+			return
+
 	if is_game_over or is_paused:
 		return
+
 	if event is InputEventScreenTouch:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var st := event as InputEventScreenTouch
-		if st.pressed and _aim_touch_id == -1:
+		if st.pressed:
+			if _aim_touch_id != -1:
+				cancel_active_gesture()
 			_aim_touch_id = st.index
 			_aim_active = true
 			_set_aim_x(st.position.x)
-		elif not st.pressed and st.index == _aim_touch_id:
-			_aim_touch_id = -1
-			if _aim_active:
-				_aim_active = false
-				_set_aim_x(st.position.x)
-				drop_current_at_ratio(drop_x_ratio)
 	elif event is InputEventScreenDrag:
-		_seen_touch_input = true
+		_last_touch_ms = Time.get_ticks_msec()
 		var sd := event as InputEventScreenDrag
 		if _aim_active and sd.index == _aim_touch_id:
 			_set_aim_x(sd.position.x)
-	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed and _aim_touch_id == -1:
+	elif not _is_recent_touch() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if _aim_touch_id != -1:
+				cancel_active_gesture()
 			_aim_touch_id = -99
 			_aim_active = true
 			_set_aim_x(event.position.x)
-		elif not event.pressed and _aim_touch_id == -99:
-			_aim_touch_id = -1
-			if _aim_active:
-				_aim_active = false
-				_set_aim_x(event.position.x)
-				drop_current_at_ratio(drop_x_ratio)
-	elif not _seen_touch_input and event is InputEventMouseMotion and _aim_active and _aim_touch_id == -99:
+	elif not _is_recent_touch() and event is InputEventMouseMotion and _aim_active and _aim_touch_id == -99:
 		_set_aim_x(event.position.x)
 
 

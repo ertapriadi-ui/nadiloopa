@@ -135,6 +135,7 @@ func spawn_floating_text(local_pos: Vector2, text_str: String, color: Color, fon
 		return
 	var final_px := maxi(34, font_px + 6) if _is_xl_text() else maxi(28, font_px)
 	var lbl := Label.new()
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl.text = text_str
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_override("font", _font_bold)
@@ -184,6 +185,7 @@ func spawn_combo_banner(center_pos: Vector2, text_str: String, color: Color) -> 
 
 	var banner_px := 46 if _is_xl_text() else 42
 	var lbl := Label.new()
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl.text = text_str
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_override("font", _font_bold)

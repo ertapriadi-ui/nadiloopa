@@ -2078,13 +2078,26 @@ func _build_modals() -> void:
 	)
 	lose_bot_hb.add_child(_btn_lose_menu)
 
-	# Settings Modal
+	# Settings Modal (Pinned Title + Scrollable Controls + Pinned Close Button so 16:9 phones never clip!)
 	_modal_settings = _create_modal_card(center, 920)
-	var s_vb := VBoxContainer.new()
-	s_vb.add_theme_constant_override("separation", 14)
-	_modal_settings.add_child(s_vb)
+	var s_outer_vb := VBoxContainer.new()
+	s_outer_vb.add_theme_constant_override("separation", 12)
+	_modal_settings.add_child(s_outer_vb)
 	_lbl_set_title = _make_label("Settings", 44, Color(0.05, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
-	s_vb.add_child(_lbl_set_title)
+	s_outer_vb.add_child(_lbl_set_title)
+
+	var s_scroll := ScrollContainer.new()
+	s_scroll.name = "SettingsScroll"
+	s_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s_scroll.custom_minimum_size = Vector2(0, 960)
+	_modal_settings.set_meta("body_scroll", s_scroll)
+	s_outer_vb.add_child(s_scroll)
+
+	var s_vb := VBoxContainer.new()
+	s_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s_vb.add_theme_constant_override("separation", 14)
+	s_scroll.add_child(s_vb)
 
 	# Eye-Friendly XL Text Toggle (Presbyopia Comfort — Active by Default!)
 	var xl_card := PanelContainer.new()
@@ -2274,7 +2287,7 @@ func _build_modals() -> void:
 		else:
 			_close_modals()
 	)
-	s_vb.add_child(_btn_set_close)
+	s_outer_vb.add_child(_btn_set_close)
 
 	# How to Play Modal
 	_modal_howto = _create_modal_card(center, 940)
@@ -2283,15 +2296,25 @@ func _build_modals() -> void:
 	_modal_howto.add_child(h_vb)
 	_lbl_howto_title = _make_label("How to Play", 44, Color(0.05, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
 	h_vb.add_child(_lbl_howto_title)
+	var h_scroll := ScrollContainer.new()
+	h_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	h_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h_scroll.custom_minimum_size = Vector2(0, 620)
+	_modal_howto.set_meta("body_scroll", h_scroll)
+	h_vb.add_child(h_scroll)
 	_lbl_howto_body = _make_label("", 30, Color(0.08, 0.24, 0.24), true)
+	_lbl_howto_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_howto_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	h_vb.add_child(_lbl_howto_body)
+	h_scroll.add_child(_lbl_howto_body)
 	_btn_howto_close = Button.new()
 	_btn_howto_close.custom_minimum_size = Vector2(0, 82)
 	_style_button(_btn_howto_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 32)
 	_btn_howto_close.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		_close_modals()
+		if _settings_return_to_pause:
+			_open_modal(_modal_settings)
+		else:
+			_close_modals()
 	)
 	h_vb.add_child(_btn_howto_close)
 
@@ -2302,15 +2325,25 @@ func _build_modals() -> void:
 	_modal_credits.add_child(c_vb)
 	_lbl_credits_title = _make_label("Credits", 42, Color(0.05, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
 	c_vb.add_child(_lbl_credits_title)
+	var c_scroll := ScrollContainer.new()
+	c_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	c_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c_scroll.custom_minimum_size = Vector2(0, 560)
+	_modal_credits.set_meta("body_scroll", c_scroll)
+	c_vb.add_child(c_scroll)
 	_lbl_credits_body = _make_label("", 28, Color(0.08, 0.24, 0.24), true)
+	_lbl_credits_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_credits_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	c_vb.add_child(_lbl_credits_body)
+	c_scroll.add_child(_lbl_credits_body)
 	_btn_credits_close = Button.new()
 	_btn_credits_close.custom_minimum_size = Vector2(0, 82)
 	_style_button(_btn_credits_close, Color(0.12, 0.56, 0.44), Color(0.16, 0.66, 0.52), Color.WHITE, 32)
 	_btn_credits_close.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		_close_modals()
+		if _settings_return_to_pause:
+			_open_modal(_modal_settings)
+		else:
+			_close_modals()
 	)
 	c_vb.add_child(_btn_credits_close)
 
@@ -2643,7 +2676,10 @@ func _build_modals() -> void:
 	_style_button(_btn_pass_close, Color(0.34, 0.42, 0.44), Color(0.42, 0.50, 0.52), Color.WHITE, 28, 20)
 	_btn_pass_close.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		_close_modals()
+		if _settings_return_to_pause:
+			_open_modal(_modal_settings)
+		else:
+			_close_modals()
 		_refresh_pass_ui()
 	)
 	pass_vb.add_child(_btn_pass_close)
@@ -2843,14 +2879,26 @@ func _build_modals() -> void:
 
 	# --- 1-Page XL Illustrated Pre-Game Tutorial Modal (_modal_mode_guide) ---
 	_modal_mode_guide = _create_modal_card(center, 980)
-	var gd_vb := VBoxContainer.new()
-	gd_vb.add_theme_constant_override("separation", 14)
-	_modal_mode_guide.add_child(gd_vb)
+	var gd_outer_vb := VBoxContainer.new()
+	gd_outer_vb.add_theme_constant_override("separation", 12)
+	_modal_mode_guide.add_child(gd_outer_vb)
 
 	_lbl_guide_title = _make_label("How to Play", 38, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
 	_lbl_guide_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_guide_ribbon = _make_ribbon_header(_lbl_guide_title, Color(0.12, 0.54, 0.68), Color(0.06, 0.34, 0.44))
-	gd_vb.add_child(_guide_ribbon)
+	gd_outer_vb.add_child(_guide_ribbon)
+
+	var gd_scroll := ScrollContainer.new()
+	gd_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	gd_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gd_scroll.custom_minimum_size = Vector2(0, 720)
+	_modal_mode_guide.set_meta("body_scroll", gd_scroll)
+	gd_outer_vb.add_child(gd_scroll)
+
+	var gd_vb := VBoxContainer.new()
+	gd_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gd_vb.add_theme_constant_override("separation", 14)
+	gd_scroll.add_child(gd_vb)
 
 	var gd_hero_card := PanelContainer.new()
 	gd_hero_card.add_theme_stylebox_override("panel", _make_box(Color(0.91, 0.98, 0.95), 22, Color(0.14, 0.58, 0.46, 0.48), 3, 18, 14))
@@ -2908,7 +2956,7 @@ func _build_modals() -> void:
 	_chk_guide_skip.set_meta("base_font_px", 28)
 	_chk_guide_skip.add_theme_color_override("font_color", Color(0.10, 0.28, 0.28))
 	_chk_guide_skip.add_theme_color_override("font_pressed_color", Color(0.06, 0.42, 0.32))
-	gd_vb.add_child(_chk_guide_skip)
+	gd_outer_vb.add_child(_chk_guide_skip)
 
 	_btn_guide_start = Button.new()
 	_btn_guide_start.custom_minimum_size = Vector2(0, 110)
@@ -2918,7 +2966,7 @@ func _build_modals() -> void:
 		GameManager.trigger_haptic(16)
 		confirm_mode_guide()
 	)
-	gd_vb.add_child(_btn_guide_start)
+	gd_outer_vb.add_child(_btn_guide_start)
 
 	_btn_guide_close = Button.new()
 	_btn_guide_close.custom_minimum_size = Vector2(0, 74)
@@ -2927,11 +2975,12 @@ func _build_modals() -> void:
 		AudioManager.play_sfx("menu_button")
 		_close_modals()
 	)
-	gd_vb.add_child(_btn_guide_close)
+	gd_outer_vb.add_child(_btn_guide_close)
 
 
 func _create_modal_card(parent: Control, width_px: int) -> PanelContainer:
 	var card := PanelContainer.new()
+	card.set_meta("base_modal_width", width_px)
 	card.custom_minimum_size = Vector2(width_px, 0)
 	card.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.985, 0.955, 0.98), 32, Color(0.94, 0.78, 0.42, 0.85), 5, 34, 28, 22))
 	card.visible = false
@@ -2941,7 +2990,8 @@ func _create_modal_card(parent: Control, width_px: int) -> PanelContainer:
 
 func _create_fullscreen_modal_card(parent: Control) -> PanelContainer:
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(1024, 2140)
+	card.set_meta("is_fullscreen_modal", true)
+	card.custom_minimum_size = Vector2(1024, 1780)
 	card.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.985, 0.955, 0.98), 28, Color(0.94, 0.78, 0.42, 0.88), 5, 26, 24, 18))
 	card.visible = false
 	parent.add_child(card)
@@ -2961,6 +3011,10 @@ func _open_modal(modal: PanelContainer) -> void:
 	if is_instance_valid(_board_renderer):
 		var empty_chain: Array[Vector2i] = []
 		_board_renderer.set_chain_preview(empty_chain, {})
+	if is_instance_valid(_touch_ctrl) and _touch_ctrl.has_method("cancel_active_gesture"):
+		_touch_ctrl.call("cancel_active_gesture")
+	if (_current_screen == "game" or _current_screen == "arcade") and GameManager.play_state == GameManager.PlayState.SELECTING:
+		GameManager.play_state = GameManager.PlayState.READY
 	for m in _all_modals():
 		if m != null:
 			m.visible = (m == modal)
@@ -2978,13 +3032,20 @@ func _open_modal(modal: PanelContainer) -> void:
 
 func _close_modals() -> void:
 	_modal_dim.visible = false
+	_settings_return_to_pause = false
+	_lab_return_to_arcade_over = false
 	for m in _all_modals():
 		if m != null:
 			m.visible = false
-	if _current_screen == "game" and GameManager.play_state == GameManager.PlayState.READY:
-		_touch_ctrl.set_input_enabled(true)
-	elif _current_screen == "arcade" and GameManager.play_state == GameManager.PlayState.READY:
-		_set_arcade_paused(false)
+	if _current_screen == "game":
+		if GameManager.play_state in [GameManager.PlayState.READY, GameManager.PlayState.PAUSED, GameManager.PlayState.SELECTING]:
+			GameManager.play_state = GameManager.PlayState.READY
+			_touch_ctrl.set_input_enabled(true)
+	elif _current_screen == "arcade":
+		var arc_over := bool(_active_arcade_node.get("is_game_over")) if (is_instance_valid(_active_arcade_node) and "is_game_over" in _active_arcade_node) else false
+		if not arc_over and GameManager.play_state in [GameManager.PlayState.READY, GameManager.PlayState.PAUSED, GameManager.PlayState.SELECTING]:
+			GameManager.play_state = GameManager.PlayState.READY
+			_set_arcade_paused(false)
 
 
 func show_screen(screen_name: String) -> void:
@@ -3065,6 +3126,8 @@ func _clear_active_arcade_node() -> void:
 func _set_arcade_paused(paused: bool) -> void:
 	if paused:
 		AudioManager.set_fever_music_boost(false)
+		if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("cancel_active_gesture"):
+			_active_arcade_node.call("cancel_active_gesture")
 	if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("set_paused"):
 		_active_arcade_node.call("set_paused", paused)
 
@@ -3719,7 +3782,7 @@ func _use_second_wind() -> void:
 func pause_game() -> void:
 	if _current_screen != "game" and _current_screen != "arcade":
 		return
-	if GameManager.play_state == GameManager.PlayState.READY or GameManager.play_state == GameManager.PlayState.SELECTING:
+	if GameManager.play_state in [GameManager.PlayState.READY, GameManager.PlayState.SELECTING] or (GameManager.play_state == GameManager.PlayState.PAUSED and not _modal_dim.visible):
 		GameManager.play_state = GameManager.PlayState.PAUSED
 		if _current_screen == "arcade":
 			_set_arcade_paused(true)
@@ -3737,7 +3800,8 @@ func _on_chain_updated(chain: Array[Vector2i]) -> void:
 	if _current_screen != "game" or board_state == null:
 		return
 	if chain.is_empty():
-		GameManager.play_state = GameManager.PlayState.READY
+		if GameManager.play_state == GameManager.PlayState.SELECTING:
+			GameManager.play_state = GameManager.PlayState.READY
 		var empty_chain: Array[Vector2i] = []
 		_board_renderer.set_chain_preview(empty_chain, {})
 		_lbl_preview.text = LocalizationManager.tr_key("PREVIEW_IDLE")
@@ -3847,7 +3911,8 @@ func _on_chain_committed(chain: Array[Vector2i]) -> void:
 	)
 	if not bool(res.get("committed", false)):
 		GameManager.play_state = GameManager.PlayState.READY
-		_touch_ctrl.set_input_enabled(true)
+		if not _modal_dim.visible:
+			_touch_ctrl.set_input_enabled(true)
 		return
 
 	# Update career stats & mid-game achievements
@@ -3952,7 +4017,8 @@ func _finish_turn_animations(res: Dictionary) -> void:
 		_show_lose_modal(str(res.get("lose_reason", "moves")))
 	else:
 		GameManager.play_state = GameManager.PlayState.READY
-		_touch_ctrl.set_input_enabled(true)
+		if not _modal_dim.visible:
+			_touch_ctrl.set_input_enabled(true)
 		var warn_pairs := HazardSystem.find_toxic_warning_pairs(board_state)
 		if not warn_pairs.is_empty():
 			_lbl_preview.text = LocalizationManager.tr_key("PREVIEW_TOXIC_WARNING")
@@ -4910,6 +4976,13 @@ func _refresh_pass_ui() -> void:
 
 func _update_safe_area() -> void:
 	var vp_sz := get_viewport_rect().size
+	if size.x > 60.0 and size.y > 60.0:
+		vp_sz = Vector2(
+			minf(vp_sz.x, size.x) if vp_sz.x > 0.0 else size.x,
+			minf(vp_sz.y, size.y) if vp_sz.y > 0.0 else size.y
+		)
+	elif vp_sz.x <= 0.0 or vp_sz.y <= 0.0:
+		vp_sz = Vector2(1080.0, 2400.0)
 	var pad_l := 20
 	var pad_r := 20
 	# Extra top margin on tall modern phones (Android punch-hole camera cutouts) while keeping 1080x1920 tight
@@ -4935,21 +5008,70 @@ func _update_safe_area() -> void:
 	_safe_margin.add_theme_constant_override("margin_top", pad_t)
 	_safe_margin.add_theme_constant_override("margin_bottom", pad_b)
 
+	# Keep all modals & scroll bodies inside viewport bounds across 16:9 (1080x1920) to 20:9+ (1440x3200)!
+	var avail_w := maxf(680.0, vp_sz.x - float(pad_l + pad_r) - 16.0)
+	var avail_h := maxf(940.0, vp_sz.y - float(pad_t + pad_b) - 28.0)
+	for m in _all_modals():
+		if not is_instance_valid(m):
+			continue
+		if m.has_meta("is_fullscreen_modal"):
+			m.custom_minimum_size = Vector2(minf(1024.0, avail_w), clampf(avail_h, 960.0, 2140.0))
+		elif m.has_meta("base_modal_width"):
+			var bw := float(int(m.get_meta("base_modal_width")))
+			m.custom_minimum_size.x = minf(bw, avail_w)
+		if m.has_meta("body_scroll"):
+			var sc: ScrollContainer = m.get_meta("body_scroll")
+			if is_instance_valid(sc):
+				if m == _modal_settings:
+					sc.custom_minimum_size.y = clampf(avail_h - 260.0, 520.0, 1140.0)
+				elif m == _modal_mode_guide:
+					sc.custom_minimum_size.y = clampf(avail_h - 460.0, 480.0, 1020.0)
+				else:
+					sc.custom_minimum_size.y = clampf(avail_h - 300.0, 420.0, 920.0)
+
+
+func _handle_back_request() -> void:
+	if _current_screen == "splash" and is_instance_valid(_intro_player) and _intro_player.is_playing:
+		_intro_player.skip_intro()
+		return
+	if _modal_dim.visible:
+		if _modal_pause.visible:
+			resume_game()
+		elif is_instance_valid(_modal_account) and _modal_account.visible:
+			_open_pass_modal()
+		elif is_instance_valid(_modal_reset_confirm) and _modal_reset_confirm.visible:
+			_open_modal(_modal_settings)
+		elif _lab_return_to_arcade_over and is_instance_valid(_modal_lab) and _modal_lab.visible and is_instance_valid(_modal_arcade_over):
+			_lab_return_to_arcade_over = false
+			_refresh_texts()
+			_open_modal(_modal_arcade_over)
+		elif _settings_return_to_pause and ((is_instance_valid(_modal_howto) and _modal_howto.visible) or (is_instance_valid(_modal_credits) and _modal_credits.visible) or (is_instance_valid(_modal_pass) and _modal_pass.visible)):
+			_open_modal(_modal_settings)
+		elif _settings_return_to_pause and is_instance_valid(_modal_settings) and _modal_settings.visible:
+			_open_modal(_modal_pause)
+		elif not _modal_win.visible and not _modal_lose.visible and not (is_instance_valid(_modal_arcade_over) and _modal_arcade_over.visible):
+			_close_modals()
+	elif _current_screen == "game" or _current_screen == "arcade":
+		pause_game()
+	elif _current_screen == "levels" or _current_screen == "welcome":
+		SaveManager.set_setting("welcome_seen", true)
+		show_screen("menu")
+	elif _current_screen == "menu":
+		get_tree().quit()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		_handle_back_request()
+
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if _modal_dim.visible:
-			if _modal_pause.visible:
-				resume_game()
-			elif not _modal_win.visible and not _modal_lose.visible and not (is_instance_valid(_modal_arcade_over) and _modal_arcade_over.visible):
-				_close_modals()
-		elif _current_screen == "game" or _current_screen == "arcade":
-			pause_game()
-		elif _current_screen == "levels" or _current_screen == "welcome":
-			SaveManager.set_setting("welcome_seen", true)
-			show_screen("menu")
-		elif _current_screen == "menu":
-			get_tree().quit()
+		_handle_back_request()
+	elif what == NOTIFICATION_RESIZED:
+		if is_instance_valid(_safe_margin):
+			_update_safe_area()
 
 
 func get_layout_metrics() -> Dictionary:

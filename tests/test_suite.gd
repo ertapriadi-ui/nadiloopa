@@ -48,6 +48,7 @@ func _process(_delta: float) -> bool:
 	_test_v34_eight_mode_sanctuary_hub()
 	_test_v35_android_touch_guard_tutorials_and_medals()
 	_test_v36_intro_cinematic_icons_and_polished_menu()
+	_test_v361_anti_freeze_touch_release_and_modal_state_audit()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1200,7 +1201,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.6.0", "App version is 3.6.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.6.1", "App version is 3.6.1")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -2327,6 +2328,235 @@ func _test_v36_intro_cinematic_icons_and_polished_menu() -> void:
 	_assert_eq(str(main_inst.get("_current_screen")), "splash", "Replaying intro enters splash screen")
 	_send_android_tap_with_emulated_mouse(intro_p, "_on_skip_gui_input", Vector2(920, 60))
 	_assert_eq(str(main_inst.get("_current_screen")), "menu", "Android tap on ⏭ Skip exits intro cleanly to Main Menu")
+
+	main_inst.queue_free()
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _test_v361_anti_freeze_touch_release_and_modal_state_audit() -> void:
+	var tmp_save := "user://test_v361_antifreeze.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.load_save()
+	_save_mgr.set_setting("welcome_seen", true)
+	for gm in _save_mgr.ALL_GAME_MODES:
+		_save_mgr.set_setting("skip_guide_" + str(gm), true)
+
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+
+	# 1. Nadi Chain: Off-Canvas Touch-Up + Swallowed Touch-Up Self-Healing + Modal/Pause PlayState Invariant
+	main_inst.call("start_level", 1)
+	var touch_ctrl: Control = main_inst.get("_touch_ctrl")
+	var board_rend: Control = main_inst.get("_board_renderer")
+	board_rend.size = Vector2(980, 1480)
+	touch_ctrl.size = Vector2(980, 1480)
+	board_rend.call("_recompute_geometry")
+	var c00: Vector2 = board_rend.call("cell_center", Vector2i(0, 0))
+	var c10: Vector2 = board_rend.call("cell_center", Vector2i(1, 0))
+
+	var st_down := InputEventScreenTouch.new()
+	st_down.index = 0
+	st_down.pressed = true
+	st_down.position = c00
+	touch_ctrl.call("_gui_input", st_down)
+	_assert_eq(int(touch_ctrl.get("_active_touch_idx")), 0, "Nadi Chain begins touch drag with index 0")
+
+	# Release finger OUTSIDE TouchInputController rect -> _input must catch it and clear _active_touch_idx!
+	var st_up_outside := InputEventScreenTouch.new()
+	st_up_outside.index = 0
+	st_up_outside.pressed = false
+	st_up_outside.position = Vector2(540, -180)
+	touch_ctrl.call("_input", st_up_outside)
+	_assert_eq(int(touch_ctrl.get("_active_touch_idx")), -1, "Nadi Chain off-canvas finger release clears _active_touch_idx cleanly")
+	_assert_eq(int(_game_mgr.get("play_state")), int(_game_mgr.PlayState.READY), "Nadi Chain returns to READY after off-canvas release")
+
+	# Swallowed release (OS gesture eats pressed=false) -> next pressed=true MUST self-heal and accept immediately!
+	touch_ctrl.call("_gui_input", st_down)
+	_assert_eq(int(touch_ctrl.get("_active_touch_idx")), 0, "Nadi Chain touch 1 active before OS interruption")
+	var st_down_next := InputEventScreenTouch.new()
+	st_down_next.index = 0
+	st_down_next.pressed = true
+	st_down_next.position = c10
+	touch_ctrl.call("_gui_input", st_down_next)
+	_assert_true(bool(touch_ctrl.get("_is_dragging")), "Nadi Chain self-heals stale touch and accepts new press immediately")
+	touch_ctrl.call("cancel_active_gesture")
+
+	# Modal/Pause Deadlock Regression: Jeda -> Pengaturan -> Cara Main -> _close_modals() MUST NOT leave game frozen!
+	main_inst.call("pause_game")
+	_assert_eq(int(_game_mgr.get("play_state")), int(_game_mgr.PlayState.PAUSED), "pause_game enters PAUSED")
+	_assert_true(not bool(touch_ctrl.get("input_enabled")), "pause_game disables board input while paused")
+	main_inst.set("_settings_return_to_pause", true)
+	main_inst.call("_open_modal", main_inst.get("_modal_settings"))
+	main_inst.call("_open_modal", main_inst.get("_modal_howto"))
+	# Pressing HowTo Close when _settings_return_to_pause=true returns to Settings, and direct _close_modals() resumes READY!
+	(main_inst.get("_btn_howto_close") as Button).pressed.emit()
+	_assert_true((main_inst.get("_modal_settings") as Control).visible, "Closing HowTo from Pause->Settings returns cleanly to Settings")
+	main_inst.call("_close_modals")
+	_assert_eq(int(_game_mgr.get("play_state")), int(_game_mgr.PlayState.READY), "_close_modals normalizes PAUSED back to READY so game never freezes")
+	_assert_true(bool(touch_ctrl.get("input_enabled")), "_close_modals re-enables TouchInputController input")
+
+	# Guide opened mid-SELECTING -> closing modal restores READY + input_enabled!
+	_game_mgr.set("play_state", _game_mgr.PlayState.SELECTING)
+	main_inst.call("open_mode_guide", "chain", false)
+	main_inst.call("_close_modals")
+	_assert_eq(int(_game_mgr.get("play_state")), int(_game_mgr.PlayState.READY), "Closing guide opened during SELECTING restores READY")
+	_assert_true(bool(touch_ctrl.get("input_enabled")), "Closing guide re-enables board input")
+
+	# 2. All 6 Drag/Aim Arcade Games: Off-Canvas Touch-Up + Mid-Animation Release + Self-Healing Press Audit
+	# 2a. Nadi Block (including mid-pop animation release!)
+	var blk_g: Control = main_inst.call("start_arcade_mode", "block", 36101)
+	var blk_cv: Control = blk_g.get("_board_canvas")
+	blk_cv.size = Vector2(980, 1380)
+	blk_g.call("_recompute_geometry")
+	var st_blk_d := InputEventScreenTouch.new()
+	st_blk_d.index = 0
+	st_blk_d.pressed = true
+	st_blk_d.position = Vector2(400, 500)
+	blk_g.call("_on_canvas_gui_input", st_blk_d)
+	_assert_eq(int(blk_g.get("_touch_idx")), 0, "Nadi Block starts touch gesture")
+	# Simulate pop animation starting while finger is down, then finger lifts inside canvas!
+	blk_g.set("_pop_timer", 0.20)
+	var st_blk_u := InputEventScreenTouch.new()
+	st_blk_u.index = 0
+	st_blk_u.pressed = false
+	st_blk_u.position = Vector2(400, 500)
+	blk_g.call("_on_canvas_gui_input", st_blk_u)
+	_assert_eq(int(blk_g.get("_touch_idx")), -1, "Nadi Block releases _touch_idx even when is_animating() is true")
+	blk_g.set("_pop_timer", 0.0)
+
+	# 2b. Nadi Swap off-canvas release
+	var swp_g: Control = main_inst.call("start_arcade_mode", "swap", 36102)
+	var swp_cv: Control = swp_g.get("_board_canvas")
+	swp_cv.size = Vector2(980, 1380)
+	swp_g.call("_recompute_geometry")
+	var swp_p0: Vector2 = swp_g.call("_cell_center", Vector2i(2, 2))
+	var st_swp_d := InputEventScreenTouch.new()
+	st_swp_d.index = 0
+	st_swp_d.pressed = true
+	st_swp_d.position = swp_p0
+	swp_g.call("_on_canvas_gui_input", st_swp_d)
+	_assert_eq(int(swp_g.get("_drag_touch_idx")), 0, "Nadi Swap starts drag")
+	var st_swp_out := InputEventScreenTouch.new()
+	st_swp_out.index = 0
+	st_swp_out.pressed = false
+	st_swp_out.position = Vector2(500, -250)
+	swp_g.call("_input", st_swp_out)
+	_assert_eq(int(swp_g.get("_drag_touch_idx")), -1, "Nadi Swap clears _drag_touch_idx on off-canvas release")
+
+	# 2c. Nadi Shooter mid-flight & off-canvas release
+	var sht_g: Control = main_inst.call("start_arcade_mode", "shooter", 36103)
+	var sht_cv: Control = sht_g.get("_board_canvas")
+	sht_cv.size = Vector2(980, 1380)
+	sht_g.call("_recompute_geometry")
+	var st_sht_d := InputEventScreenTouch.new()
+	st_sht_d.index = 0
+	st_sht_d.pressed = true
+	st_sht_d.position = Vector2(490, 500)
+	sht_g.call("_on_canvas_gui_input", st_sht_d)
+	_assert_eq(int(sht_g.get("_aim_touch_idx")), 0, "Nadi Shooter begins aiming")
+	sht_g.set("_flying_active", true)
+	var st_sht_u := InputEventScreenTouch.new()
+	st_sht_u.index = 0
+	st_sht_u.pressed = false
+	st_sht_u.position = Vector2(490, 500)
+	sht_g.call("_on_canvas_gui_input", st_sht_u)
+	_assert_eq(int(sht_g.get("_aim_touch_idx")), -1, "Nadi Shooter clears _aim_touch_idx even if _flying_active is true")
+	sht_g.set("_flying_active", false)
+
+	# 2d. Nadi Fit off-canvas release + bottom-row placement near tray slot
+	var fit_g: Control = main_inst.call("start_arcade_mode", "fit", 36104)
+	var fit_cv: Control = fit_g.get("_board_canvas")
+	fit_cv.size = Vector2(980, 1460)
+	fit_g.call("_recompute_geometry")
+	var fit_slots: Array = fit_g.get("_slot_rects")
+	var slot0_c: Vector2 = (fit_slots[0] as Rect2).get_center()
+	var st_fit_d := InputEventScreenTouch.new()
+	st_fit_d.index = 0
+	st_fit_d.pressed = true
+	st_fit_d.position = slot0_c
+	fit_g.call("_on_canvas_gui_input", st_fit_d)
+	_assert_eq(int(fit_g.get("_drag_slot")), 0, "Nadi Fit grabs tray piece 0")
+	var st_fit_out := InputEventScreenTouch.new()
+	st_fit_out.index = 0
+	st_fit_out.pressed = false
+	st_fit_out.position = Vector2(500, 2350)
+	fit_g.call("_input", st_fit_out)
+	_assert_eq(int(fit_g.get("_drag_slot")), -1, "Nadi Fit clears _drag_slot on off-canvas release")
+	_assert_eq(int(fit_g.get("_drag_touch_id")), -1, "Nadi Fit clears _drag_touch_id on off-canvas release")
+
+	# 2e. Nadi Merge off-canvas release onto bottom button cancels drop cleanly without freezing
+	var mrg_g: Control = main_inst.call("start_arcade_mode", "merge", 36105)
+	var mrg_cv: Control = mrg_g.get("_board_canvas")
+	mrg_cv.size = Vector2(980, 1460)
+	mrg_g.call("_recompute_geometry")
+	var st_mrg_d := InputEventScreenTouch.new()
+	st_mrg_d.index = 0
+	st_mrg_d.pressed = true
+	st_mrg_d.position = Vector2(490, 400)
+	mrg_g.call("_on_canvas_gui_input", st_mrg_d)
+	_assert_eq(int(mrg_g.get("_aim_touch_id")), 0, "Nadi Merge begins aim")
+	var st_mrg_out := InputEventScreenTouch.new()
+	st_mrg_out.index = 0
+	st_mrg_out.pressed = false
+	st_mrg_out.position = Vector2(490, 2380)
+	mrg_g.call("_input", st_mrg_out)
+	_assert_eq(int(mrg_g.get("_aim_touch_id")), -1, "Nadi Merge clears _aim_touch_id on off-canvas release")
+
+	# 2f. Nadi Sort: Arcade Pause->_close_modals() unfreeze + Off-Canvas Release + 0-Move Deadlock Auto-Rescue!
+	var srt_g: Control = main_inst.call("start_arcade_mode", "sort", 36106)
+	var srt_cv: Control = srt_g.get("_board_canvas")
+	srt_cv.size = Vector2(980, 1460)
+	srt_g.call("_recompute_geometry")
+	main_inst.call("pause_game")
+	_assert_true(bool(srt_g.get("is_paused")), "Arcade Nadi Sort pauses cleanly")
+	main_inst.call("_close_modals")
+	_assert_true(not bool(srt_g.get("is_paused")), "_close_modals unpauses Arcade Nadi Sort so it never freezes")
+	_assert_eq(int(_game_mgr.get("play_state")), int(_game_mgr.PlayState.READY), "Arcade play_state restored to READY")
+
+	# Force a human-created 0-move deadlock in Nadi Sort and verify trigger_hint() rescues it automatically!
+	var dead_tubes: Array = [
+		["heart", "brain", "heart", "lungs"],
+		["brain", "lungs", "brain", "heart"],
+		["lungs", "heart", "lungs", "brain"]
+	]
+	srt_g.set("tubes", dead_tubes)
+	srt_g.set("goal_pure_tubes", 3)
+	srt_g.set("sealed_tube_idx", -1)
+	srt_g.set("extra_tube_used", true)
+	srt_g.call("_recompute_geometry")
+	srt_g.call("_sync_helper_buttons")
+	_assert_true(not bool(srt_g.call("has_any_valid_move")), "Deadlocked Nadi Sort board accurately detected as 0 valid moves")
+	var rescue_pair: Array = srt_g.call("trigger_hint")
+	_assert_eq(rescue_pair.size(), 2, "trigger_hint() auto-rescues deadlocked Nadi Sort board with free reshuffle and valid hint")
+	_assert_true(bool(srt_g.call("has_any_valid_move")), "Rescued Nadi Sort board has valid playable moves again")
+
+	# 3. Arcade Game-Over -> Organ Lab -> Android Back returns to _modal_arcade_over instead of stranding on dead board!
+	srt_g.set("is_game_over", true)
+	_game_mgr.set("play_state", _game_mgr.PlayState.LOSE)
+	main_inst.call("_open_modal", main_inst.get("_modal_arcade_over"))
+	main_inst.set("_lab_return_to_arcade_over", true)
+	main_inst.call("_open_modal", main_inst.get("_modal_lab"))
+	main_inst.call("_handle_back_request")
+	_assert_true((main_inst.get("_modal_arcade_over") as Control).visible, "Android Back from post-game Organ Lab returns to Arcade Over modal cleanly")
+
+	# 4. Shorter 16:9 Phone (1080x1920) Responsive Fullscreen Modal Verification (Close button never clipped!)
+	main_inst.size = Vector2(1080, 1920)
+	main_inst.call("_update_safe_area")
+	var alm_modal: Control = main_inst.get("_modal_almanac")
+	var lab_modal: Control = main_inst.get("_modal_lab")
+	_assert_true(alm_modal.custom_minimum_size.y <= 1880.0, "Fullscreen Almanac modal fits inside 1080x1920 16:9 screen without clipping Close button")
+	_assert_true(lab_modal.custom_minimum_size.y <= 1880.0, "Fullscreen Organ Lab modal fits inside 1080x1920 16:9 screen without clipping Close button")
 
 	main_inst.queue_free()
 	_save_mgr.clear_test_save_path()

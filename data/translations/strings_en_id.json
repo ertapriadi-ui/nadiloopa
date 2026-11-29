@@ -2,7 +2,7 @@
   "en": {
     "APP_TITLE": "NADILOOPA",
     "APP_SUBTITLE": "Pulse Puzzle Sanctuary",
-    "APP_WORKING_TAG": "v3.6.0 • 8 Complete Games • 100 Stages",
+    "APP_WORKING_TAG": "v3.6.1 • 8 Complete Games • 100 Stages",
     "DIFF_TITLE": "Difficulty & Grid Size",
     "DIFF_EASY": "EASY\n5×7",
     "DIFF_MEDIUM": "MEDIUM\n6×9",
@@ -450,12 +450,13 @@
     "INTRO_ACT3_TITLE": "💥 Act 3 • Nadi Pulse Blast!",
     "INTRO_ACT3_SUB": "Link Nadi Loops & Healthy Nutrition — Blast every toxin away!",
     "INTRO_ACT4_TITLE": "👑 Defend Your Body Sanctuary!",
-    "INTRO_ACT4_SUB": "8 Exciting Organ Puzzle Games Await — Tap Skip or Get Ready!"
+    "INTRO_ACT4_SUB": "8 Exciting Organ Puzzle Games Await — Tap Skip or Get Ready!",
+    "SORT_NO_MOVES_TIP": "⚠️ No matching pours left! Tap ↩ Undo or 💡 Hint for a FREE Reshuffle!"
   },
   "id": {
     "APP_TITLE": "NADILOOPA",
     "APP_SUBTITLE": "Suaka Teka-Teki Denyut",
-    "APP_WORKING_TAG": "v3.6.0 • 8 Gim Lengkap • 100 Tahap",
+    "APP_WORKING_TAG": "v3.6.1 • 8 Gim Lengkap • 100 Tahap",
     "DIFF_TITLE": "Tingkat & Luas Kotak",
     "DIFF_EASY": "MUDAH\n5×7",
     "DIFF_MEDIUM": "SEDANG\n6×9",
@@ -903,6 +904,7 @@
     "INTRO_ACT3_TITLE": "💥 Babak 3 • Ledakan Denyut Nadi!",
     "INTRO_ACT3_SUB": "Hubungkan Nadi Loop & Nutrisi Sehat — Hempaskan semua racun!",
     "INTRO_ACT4_TITLE": "👑 Jaga Suaka Tubuhmu!",
-    "INTRO_ACT4_SUB": "8 Gim Teka-Teki Organ Seru Menantimu — Ayo Beraksi Sekarang!"
+    "INTRO_ACT4_SUB": "8 Gim Teka-Teki Organ Seru Menantimu — Ayo Beraksi Sekarang!",
+    "SORT_NO_MOVES_TIP": "⚠️ Tidak ada pasangan tuang! Tekan ↩ Batal atau 💡 Petunjuk untuk Acak Ulang GRATIS!"
   }
 }
