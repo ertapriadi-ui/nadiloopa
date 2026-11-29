@@ -63,6 +63,14 @@ var _tube_rects: Array[Rect2] = []
 var _fever_bar_rect: Rect2 = Rect2()
 var _icon_px: float = 88.0
 var _anim_time: float = 0.0
+var _seen_touch_input: bool = false
+var _drag_touch_id: int = -1
+var _press_tube: int = -1
+var _press_pos: Vector2 = Vector2.ZERO
+var _drag_pos: Vector2 = Vector2.ZERO
+var _drag_moved: bool = false
+var hint_pair: Array[int] = []
+var _hint_timer: float = 0.0
 
 var _textures: Dictionary = {}
 var _font_bold: Font
@@ -70,6 +78,7 @@ var _board_canvas: Control
 var _vfx: VFXController
 var _controls_bar: PanelContainer
 var _lbl_tip: Label
+var _btn_hint: Button
 var _btn_undo: Button
 var _btn_extra_tube: Button
 
@@ -228,8 +237,14 @@ func _build_internal_ui() -> void:
 	ctrl_vb.add_child(_lbl_tip)
 
 	var btn_hb := HBoxContainer.new()
-	btn_hb.add_theme_constant_override("separation", 14)
+	btn_hb.add_theme_constant_override("separation", 12)
 	ctrl_vb.add_child(btn_hb)
+
+	_btn_hint = Button.new()
+	_btn_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_hint.custom_minimum_size = Vector2(0, 88)
+	_btn_hint.pressed.connect(func(): trigger_hint())
+	btn_hb.add_child(_btn_hint)
 
 	_btn_undo = Button.new()
 	_btn_undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -250,10 +265,12 @@ func _build_internal_ui() -> void:
 func _apply_font_sizes() -> void:
 	if is_instance_valid(_lbl_tip):
 		_lbl_tip.add_theme_font_size_override("font_size", _fs(28))
+	if is_instance_valid(_btn_hint):
+		_style_ctrl_btn(_btn_hint, Color(0.88, 0.54, 0.10), _fs(31))
 	if is_instance_valid(_btn_undo):
-		_style_ctrl_btn(_btn_undo, Color(0.14, 0.50, 0.68), _fs(34))
+		_style_ctrl_btn(_btn_undo, Color(0.14, 0.50, 0.68), _fs(31))
 	if is_instance_valid(_btn_extra_tube):
-		_style_ctrl_btn(_btn_extra_tube, Color(0.56, 0.26, 0.78), _fs(34))
+		_style_ctrl_btn(_btn_extra_tube, Color(0.56, 0.26, 0.78), _fs(31))
 
 
 func refresh_localized_texts() -> void:
@@ -267,6 +284,8 @@ func refresh_localized_texts() -> void:
 
 
 func _sync_helper_buttons() -> void:
+	if is_instance_valid(_btn_hint):
+		_btn_hint.text = _loc_tr("SORT_BTN_HINT")
 	if is_instance_valid(_btn_undo):
 		_btn_undo.text = _loc_tr("SORT_BTN_UNDO")
 		_btn_undo.disabled = _undo_stack.is_empty()
@@ -720,6 +739,12 @@ func advance_animations(delta: float) -> void:
 		if float(_flying_pours[i]["elapsed"]) >= float(_flying_pours[i]["duration"]):
 			_flying_pours.remove_at(i)
 
+	if _hint_timer > 0.0:
+		_hint_timer = maxf(0.0, _hint_timer - delta)
+		needs_draw = true
+		if _hint_timer <= 0.0:
+			hint_pair.clear()
+
 	if needs_draw and is_instance_valid(_board_canvas):
 		_board_canvas.queue_redraw()
 
@@ -732,19 +757,160 @@ func _process(delta: float) -> void:
 	advance_animations(minf(delta, 0.25))
 
 
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_drag_touch_id = -1
+	_press_tube = -1
+	_drag_moved = false
+
+
+func find_hint_move() -> Array[int]:
+	# Prefer moves that increase uniform run length or complete a pure tube without pointless uniform->empty pours
+	var best_pair: Array[int] = []
+	var best_score := -999
+	for i in range(tubes.size()):
+		if i == sealed_tube_idx:
+			continue
+		var src: Array = tubes[i]
+		if src.is_empty() or is_tube_pure_complete(src):
+			continue
+		var top_org := str(src[src.size() - 1])
+		var run_len := 1
+		for k in range(src.size() - 2, -1, -1):
+			if str(src[k]) == top_org:
+				run_len += 1
+			else:
+				break
+		var src_uniform := (run_len == src.size())
+
+		for j in range(tubes.size()):
+			if not can_pour(i, j):
+				continue
+			var dst: Array = tubes[j]
+			if src_uniform and dst.is_empty():
+				continue
+			var sc := 10
+			if not dst.is_empty():
+				sc += 40 + dst.size() * 15
+				if dst.size() + run_len >= TUBE_CAP:
+					var dst_uniform := true
+					for item in dst:
+						if str(item) != top_org:
+							dst_uniform = false
+							break
+					if dst_uniform:
+						sc += 120
+			else:
+				sc += 15
+			# Bonus if pouring leads to a DFS-solvable state!
+			var sim_t := _clone_tubes(tubes)
+			var mv := mini(run_len, TUBE_CAP - dst.size())
+			for _m in range(mv):
+				var val := str((sim_t[i] as Array).pop_back())
+				(sim_t[j] as Array).append(val)
+			if _verify_solvable_dfs(sim_t, sealed_tube_idx, goal_pure_tubes):
+				sc += 200
+			if sc > best_score:
+				best_score = sc
+				best_pair = [i, j]
+	return best_pair
+
+
+func trigger_hint() -> Array[int]:
+	if is_game_over or is_paused:
+		return []
+	var pair := find_hint_move()
+	if pair.size() == 2:
+		hint_pair = pair
+		_hint_timer = 3.6
+		selected_tube = pair[0]
+		_play_sfx("tile_select", 1.18, -2.0)
+		_haptic(12)
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
+	else:
+		_play_sfx("invalid_path", 1.0, -3.0)
+	return pair
+
+
+func _hit_tube_at(pt: Vector2, pad: float = 14.0) -> int:
+	for i in range(_tube_rects.size()):
+		if _tube_rects[i].grow(pad).has_point(pt):
+			return i
+	return -1
+
+
+func _on_pointer_down(pos: Vector2, tid: int) -> void:
+	if is_game_over or is_paused or _drag_touch_id != -1:
+		return
+	_drag_touch_id = tid
+	_press_pos = pos
+	_drag_pos = pos
+	_drag_moved = false
+	_press_tube = _hit_tube_at(pos, 14.0)
+
+
+func _on_pointer_move(pos: Vector2) -> void:
+	if _drag_touch_id == -1:
+		return
+	_drag_pos = pos
+	if not _drag_moved and pos.distance_to(_press_pos) > 22.0:
+		if _press_tube >= 0 and _press_tube != sealed_tube_idx:
+			var src: Array = tubes[_press_tube]
+			if not src.is_empty() and not is_tube_pure_complete(src):
+				_drag_moved = true
+				selected_tube = _press_tube
+				_play_sfx("tile_select", 1.12, -3.0)
+	if _drag_moved and is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func _on_pointer_up(pos: Vector2) -> void:
+	if _drag_touch_id == -1:
+		return
+	var p_tube := _press_tube
+	var was_drag := _drag_moved
+	_drag_touch_id = -1
+	_press_tube = -1
+	_drag_moved = false
+
+	var rel_tube := _hit_tube_at(pos, 18.0)
+	if was_drag:
+		if p_tube >= 0 and rel_tube >= 0 and rel_tube != p_tube and can_pour(p_tube, rel_tube):
+			hint_pair.clear()
+			pour_tube(p_tube, rel_tube)
+		else:
+			if is_instance_valid(_board_canvas):
+				_board_canvas.queue_redraw()
+	else:
+		var tap_idx := rel_tube if rel_tube >= 0 else p_tube
+		if tap_idx >= 0:
+			hint_pair.clear()
+			tap_tube(tap_idx)
+
+
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused:
 		return
-	var click_pt := Vector2(-1, -1)
-	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
-		click_pt = (event as InputEventScreenTouch).position
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		click_pt = event.position
-	if click_pt.x >= 0.0:
-		for i in range(_tube_rects.size()):
-			if _tube_rects[i].grow(10.0).has_point(click_pt):
-				tap_tube(i)
-				return
+	if event is InputEventScreenTouch:
+		_seen_touch_input = true
+		var st := event as InputEventScreenTouch
+		if st.pressed and _drag_touch_id == -1:
+			_on_pointer_down(st.position, st.index)
+		elif not st.pressed and st.index == _drag_touch_id:
+			_on_pointer_up(st.position)
+	elif event is InputEventScreenDrag:
+		_seen_touch_input = true
+		var sd := event as InputEventScreenDrag
+		if sd.index == _drag_touch_id:
+			_on_pointer_move(sd.position)
+	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and _drag_touch_id == -1:
+			_on_pointer_down(event.position, -99)
+		elif not event.pressed and _drag_touch_id == -99:
+			_on_pointer_up(event.position)
+	elif not _seen_touch_input and event is InputEventMouseMotion and _drag_touch_id == -99:
+		_on_pointer_move(event.position)
 
 
 func _on_resized() -> void:
@@ -769,22 +935,22 @@ func _recompute_geometry() -> void:
 
 	var max_cols := maxi(row1_cnt, row2_cnt)
 	var usable_w := avail.x - 48.0
-	var usable_h := avail.y - fever_h - 48.0
+	var usable_h := avail.y - fever_h - 64.0
 	var tube_w := clampf((usable_w - float(max_cols - 1) * 20.0) / float(max_cols), 88.0, 152.0)
-	var max_tube_h := (usable_h - (54.0 if rows_n == 2 else 0.0)) / float(rows_n)
+	var max_tube_h := (usable_h - (68.0 if rows_n == 2 else 0.0)) / float(rows_n)
 	_icon_px = minf(tube_w - 18.0, (max_tube_h - 36.0) / float(TUBE_CAP))
 	var tube_h := _icon_px * float(TUBE_CAP) + 32.0
 	tube_w = _icon_px + 22.0
 
-	var block_h := float(rows_n) * tube_h + (54.0 if rows_n == 2 else 0.0)
-	var base_y := fever_h + 24.0 + maxf(16.0, (usable_h - block_h) * 0.5)
+	var block_h := float(rows_n) * tube_h + (68.0 if rows_n == 2 else 0.0)
+	var base_y := fever_h + 38.0 + maxf(16.0, (usable_h - block_h) * 0.5)
 
 	for r_idx in range(rows_n):
 		var cnt := row1_cnt if r_idx == 0 else row2_cnt
 		var offset_idx := 0 if r_idx == 0 else row1_cnt
 		var row_w := float(cnt) * tube_w + float(maxi(0, cnt - 1)) * 24.0
 		var sx := floorf((avail.x - row_w) * 0.5)
-		var sy := base_y + float(r_idx) * (tube_h + 54.0)
+		var sy := base_y + float(r_idx) * (tube_h + 68.0)
 		for c_i in range(cnt):
 			var _t_id := offset_idx + c_i
 			_tube_rects.append(Rect2(Vector2(sx + float(c_i) * (tube_w + 24.0), sy), Vector2(tube_w, tube_h)))
@@ -834,16 +1000,24 @@ func _draw_canvas() -> void:
 		_board_canvas.draw_string_outline(_font_bold, Vector2(_fever_bar_rect.position.x, ty), ltxt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_s, 5, Color(0.02, 0.10, 0.12, 0.92))
 		_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, ty), ltxt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_s, Color(1.0, 0.98, 0.76) if fever_on else Color(0.92, 1.0, 0.96))
 
-	# 2. 3D Crystal Detox Tubes
+	# 2. 3D Crystal Detox Tubes + Valid Target Arrows
+	var bounce_y := 5.0 * sin(_anim_time * 6.5) if not _is_reduce_motion() else 0.0
 	for i in range(tubes.size()):
 		var tr := _tube_rects[i]
 		var t_arr: Array = tubes[i]
 		var is_sel := (i == selected_tube)
 		var is_pure := is_tube_pure_complete(t_arr)
 		var is_sealed := (i == sealed_tube_idx)
+		var is_valid_dest := (selected_tube >= 0 and selected_tube != i and can_pour(selected_tube, i))
+		var is_hint_dest := (hint_pair.size() == 2 and _hint_timer > 0.0 and hint_pair[1] == i)
 
-		var bg_c := Color(0.08, 0.32, 0.28, 0.78) if is_pure else Color(0.05, 0.20, 0.26, 0.72)
-		var bd_c := Color(0.32, 1.0, 0.72, 0.98) if is_pure else (Color(1.0, 0.92, 0.34, 0.98) if is_sel else Color(0.84, 0.98, 0.96, 0.76))
+		var bg_c := Color(0.08, 0.36, 0.30, 0.84) if is_pure else Color(0.05, 0.20, 0.26, 0.74)
+		var bd_c := Color(1.0, 0.88, 0.28, 0.98) if is_pure else (Color(1.0, 0.92, 0.34, 0.98) if is_sel else Color(0.84, 0.98, 0.96, 0.76))
+		if is_valid_dest:
+			bg_c = Color(0.07, 0.34, 0.24, 0.82)
+			bd_c = Color(0.32, 1.0, 0.62, 0.98)
+		if is_hint_dest:
+			bd_c = Color(1.0, 0.92, 0.24, 1.0)
 		if is_sealed:
 			bg_c = Color(0.26, 0.08, 0.10, 0.78)
 			bd_c = Color(1.0, 0.42, 0.36, 0.92)
@@ -851,9 +1025,10 @@ func _draw_canvas() -> void:
 		var t_sb := StyleBoxFlat.new()
 		t_sb.bg_color = bg_c
 		t_sb.border_color = bd_c
-		t_sb.border_width_left = 4
-		t_sb.border_width_right = 4
-		t_sb.border_width_bottom = 9
+		var bw := 6 if (is_sel or is_valid_dest or is_pure) else 4
+		t_sb.border_width_left = bw
+		t_sb.border_width_right = bw
+		t_sb.border_width_bottom = 10
 		t_sb.border_width_top = 2
 		t_sb.corner_radius_bottom_left = 30
 		t_sb.corner_radius_bottom_right = 30
@@ -882,10 +1057,30 @@ func _draw_canvas() -> void:
 		for s_i in range(t_arr.size()):
 			if _is_slot_in_flight(i, s_i):
 				continue
+			if _drag_moved and is_sel and s_i == t_arr.size() - 1:
+				continue
 			var sc := _slot_center(i, s_i)
 			if is_sel and s_i >= top_run_start:
-				sc.y -= 32.0 + 4.0 * sin(_anim_time * 6.0)
+				sc.y -= 34.0 + bounce_y
 			_draw_organ_icon(sc, str(t_arr[s_i]), _icon_px, is_pure or is_sel or fever_on)
+
+		# Valid Target Emerald Downward Arrow Badge above Destination Tube!
+		if is_valid_dest and _font_bold != null:
+			var arr_c := Vector2(tr.get_center().x, tr.position.y - 26.0 + bounce_y)
+			var arr_col := Color(1.0, 0.88, 0.24, 0.98) if is_hint_dest else Color(0.16, 0.88, 0.52, 0.96)
+			_board_canvas.draw_circle(arr_c, 21.0, arr_col)
+			_board_canvas.draw_arc(arr_c, 21.0, 0.0, TAU, 20, Color.WHITE, 3.0)
+			var afs := 26
+			_board_canvas.draw_string_outline(_font_bold, Vector2(tr.position.x, arr_c.y + 9.0), "⬇", HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, afs, 4, Color(0.02, 0.16, 0.10))
+			_board_canvas.draw_string(_font_bold, Vector2(tr.position.x, arr_c.y + 9.0), "⬇", HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, afs, Color.WHITE)
+
+		# Completed Pure 4/4 Golden Star Cap!
+		if is_pure and _font_bold != null:
+			var star_c := Vector2(tr.get_center().x, tr.position.y - 22.0)
+			_board_canvas.draw_circle(star_c, 20.0, Color(0.98, 0.74, 0.12, 0.98))
+			_board_canvas.draw_arc(star_c, 20.0, 0.0, TAU, 20, Color(1.0, 0.96, 0.72), 3.0)
+			_board_canvas.draw_string_outline(_font_bold, Vector2(tr.position.x, star_c.y + 9.0), "★", HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 26, 4, Color(0.32, 0.16, 0.02))
+			_board_canvas.draw_string(_font_bold, Vector2(tr.position.x, star_c.y + 9.0), "★", HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 26, Color.WHITE)
 
 		# Villain Toxin Seal Cap on Sealed Tube!
 		if is_sealed:
@@ -905,3 +1100,12 @@ func _draw_canvas() -> void:
 		var mid := p0.lerp(p1, t)
 		mid.y -= sin(t * PI) * (_icon_px * 1.65)
 		_draw_organ_icon(mid, str(fp["organ"]), _icon_px * 1.06, true)
+
+	# 4. Floating Organ Preview Under Finger During Drag-to-Pour!
+	if _drag_moved and selected_tube >= 0 and selected_tube < tubes.size():
+		var d_arr: Array = tubes[selected_tube]
+		if not d_arr.is_empty():
+			var d_org := str(d_arr[d_arr.size() - 1])
+			var lift_pt := _drag_pos - Vector2(0.0, _icon_px * 0.85)
+			_board_canvas.draw_circle(lift_pt, _icon_px * 0.58, Color(1.0, 0.94, 0.42, 0.34))
+			_draw_organ_icon(lift_pt, d_org, _icon_px * 1.12, true)

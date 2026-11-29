@@ -1075,25 +1075,36 @@ func _end_touch(pos: Vector2) -> void:
 		cycle_piece()
 
 
+var _seen_touch_input: bool = false
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_touch_active = false
+	_touch_idx = -1
+
+
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused or not active_piece or is_animating():
 		return
 	if event is InputEventScreenTouch:
+		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
 		if st.pressed and _touch_idx == -1:
 			_begin_touch(st.position, st.index)
 		elif not st.pressed and st.index == _touch_idx:
 			_end_touch(st.position)
 	elif event is InputEventScreenDrag:
+		_seen_touch_input = true
 		var sd := event as InputEventScreenDrag
 		if _touch_active and sd.index == _touch_idx:
 			_move_touch(sd.position)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and _touch_idx == -1:
 			_begin_touch(event.position, -99)
 		elif not event.pressed and _touch_idx == -99:
 			_end_touch(event.position)
-	elif event is InputEventMouseMotion and _touch_active and _touch_idx == -99:
+	elif not _seen_touch_input and event is InputEventMouseMotion and _touch_active and _touch_idx == -99:
 		_move_touch(event.position)
 
 

@@ -734,13 +734,22 @@ func _process(delta: float) -> void:
 	advance_animations(minf(delta, 0.25))
 
 
+var _seen_touch_input: bool = false
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+
+
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused or phase != "ready":
 		return
 	var pt := Vector2(-1, -1)
-	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
-		pt = (event as InputEventScreenTouch).position
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+	if event is InputEventScreenTouch:
+		_seen_touch_input = true
+		if (event as InputEventScreenTouch).pressed:
+			pt = (event as InputEventScreenTouch).position
+	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		pt = event.position
 	if pt.x >= 0.0:
 		for i in range(_card_rects.size()):

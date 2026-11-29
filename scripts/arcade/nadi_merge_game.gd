@@ -84,6 +84,7 @@ var _evo_strip_rect: Rect2 = Rect2()
 
 var _aim_active: bool = false
 var _aim_touch_id: int = -1
+var _seen_touch_input: bool = false
 
 var _textures: Dictionary = {}
 var _font_bold: Font
@@ -731,10 +732,17 @@ func _set_aim_x(px_x: float) -> void:
 		_board_canvas.queue_redraw()
 
 
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_aim_active = false
+	_aim_touch_id = -1
+
+
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused:
 		return
 	if event is InputEventScreenTouch:
+		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
 		if st.pressed and _aim_touch_id == -1:
 			_aim_touch_id = st.index
@@ -747,10 +755,11 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_set_aim_x(st.position.x)
 				drop_current_at_ratio(drop_x_ratio)
 	elif event is InputEventScreenDrag:
+		_seen_touch_input = true
 		var sd := event as InputEventScreenDrag
 		if _aim_active and sd.index == _aim_touch_id:
 			_set_aim_x(sd.position.x)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and _aim_touch_id == -1:
 			_aim_touch_id = -99
 			_aim_active = true
@@ -761,7 +770,7 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_aim_active = false
 				_set_aim_x(event.position.x)
 				drop_current_at_ratio(drop_x_ratio)
-	elif event is InputEventMouseMotion and _aim_active and _aim_touch_id == -99:
+	elif not _seen_touch_input and event is InputEventMouseMotion and _aim_active and _aim_touch_id == -99:
 		_set_aim_x(event.position.x)
 
 
@@ -861,18 +870,31 @@ func _draw_canvas() -> void:
 		_board_canvas.draw_line(Vector2(gx, rim_danger_y), Vector2(minf(gx + 22.0, jar_rect.end.x - 14.0), rim_danger_y), warn_col, 4.0)
 		gx += 38.0
 
-	# Dropper Guide Line & Preview Sphere
+	# Dropper Guide Line, Drop Size Silhouette Ring & Preview Sphere
 	if not is_game_over and _drop_cooldown <= 0.0:
 		var ck := str(current_drop.get("kind", "organ"))
 		var ct := int(current_drop.get("tier", 0))
 		var cr := get_tier_radius(ct) if ck == "organ" else get_tier_radius(1)
 		var dx := clampf(jar_rect.position.x + jar_rect.size.x * drop_x_ratio, jar_rect.position.x + cr + 6.0, jar_rect.end.x - cr - 6.0)
-		_board_canvas.draw_line(Vector2(dx, drop_spawn_y + cr), Vector2(dx, jar_rect.end.y - 12.0), Color(1.0, 0.96, 0.78, 0.26), 3.0)
+		var impact_y := jar_rect.end.y - cr - 6.0
+		for b_hit in balls:
+			var bp: Vector2 = b_hit["pos"]
+			var br := float(b_hit["radius"])
+			var h_dist := absf(dx - bp.x)
+			if h_dist < cr + br:
+				var v_off := sqrt(maxf(0.0, (cr + br) * (cr + br) - h_dist * h_dist))
+				var cand_y := bp.y - v_off
+				if cand_y >= drop_spawn_y + cr and cand_y < impact_y:
+					impact_y = cand_y
+		_board_canvas.draw_line(Vector2(dx, drop_spawn_y + cr), Vector2(dx, impact_y), Color(1.0, 0.96, 0.78, 0.34), 3.5)
+		_board_canvas.draw_circle(Vector2(dx, impact_y), cr, Color(1.0, 0.96, 0.74, 0.14))
+		_board_canvas.draw_arc(Vector2(dx, impact_y), cr, 0.0, TAU, 28, Color(1.0, 0.96, 0.74, 0.52), 3.0)
 		_draw_sphere_ball(Vector2(dx, drop_spawn_y), cr, ck, ct, "overload", 0.95, true)
 
 	# 3. Physics Organ Spheres
 	for b in balls:
-		var pop_sc := 1.0 + 0.22 * sin((float(b["spawn_pop"]) / 0.16) * PI) if float(b["spawn_pop"]) > 0.0 else 1.0
+		var sp_pop := float(b["spawn_pop"])
+		var pop_sc := 1.0 + 0.22 * sin((sp_pop / 0.16) * PI) if sp_pop > 0.0 else 1.0
 		_draw_sphere_ball(
 			b["pos"],
 			float(b["radius"]) * pop_sc,
@@ -880,7 +902,7 @@ func _draw_canvas() -> void:
 			int(b["tier"]),
 			str(b.get("toxin_sprite", "overload")),
 			1.0,
-			fever_on or int(b["tier"]) >= 5
+			fever_on or int(b["tier"]) >= 4 or sp_pop > 0.0
 		)
 
 	# 4. Merge Shockwaves

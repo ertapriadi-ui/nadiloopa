@@ -172,6 +172,7 @@ var _lbl_arc_title: Label
 var _btn_arc_biome: Button
 var _arc_timer_pill: PanelContainer
 var _lbl_arc_free_timer: Label
+var _btn_arc_guide: Button
 var _btn_arc_pause: Button
 var _lbl_arc_score_title: Label
 var _lbl_arc_score_val: Label
@@ -187,12 +188,31 @@ var _lbl_arc_over_badge: Label
 var _lbl_arc_over_score: Label
 var _lbl_arc_over_best: Label
 var _lbl_arc_over_wave: Label
+var _lbl_arc_over_medal: Label
 var _lbl_arc_over_reason: Label
 var _lbl_arc_over_coins: Label
 var _btn_arc_over_lab: Button
 var _btn_arc_over_again: Button
 var _btn_arc_over_menu: Button
 var _lab_return_to_arcade_over: bool = false
+
+# 1-Page Illustrated Pre-Game Tutorial Modal widgets
+var _modal_mode_guide: PanelContainer
+var _guide_ribbon: PanelContainer
+var _lbl_guide_title: Label
+var _guide_hero_icon: TextureRect
+var _lbl_guide_goal: Label
+var _lbl_guide_step1: Label
+var _lbl_guide_step2: Label
+var _lbl_guide_step3: Label
+var _lbl_guide_tip: Label
+var _lbl_guide_medals: Label
+var _chk_guide_skip: CheckBox
+var _btn_guide_start: Button
+var _btn_guide_close: Button
+var _guide_mode_key: String = ""
+var _guide_launch_on_confirm: bool = false
+var _btn_game_guide: Button
 
 # Menu widgets
 var _lbl_menu_rank: Label
@@ -212,10 +232,8 @@ var _lbl_diff_title: Label
 var _btn_diff_easy: Button
 var _btn_diff_medium: Button
 var _btn_diff_hard: Button
-var _menu_mode_page: int = 0
-var _btn_pack_switch: Button
-var _mode_grid_p1: GridContainer
-var _mode_grid_p2: GridContainer
+var _mode_grid_all: GridContainer
+var _mode_card_labels: Dictionary = {}
 var _btn_play: Button
 var _btn_mode_block: Button
 var _btn_mode_swap: Button
@@ -778,15 +796,70 @@ func _build_welcome_screen(parent: Control) -> void:
 	vb.add_child(_btn_welcome_start)
 
 
-func _make_mode_hub_btn(icon_tex: Texture2D, bg: Color, hover_bg: Color) -> Button:
+func _make_numbered_mode_btn(mode_key: String, num_idx: int, icon_tex: Texture2D, bg: Color, hover_bg: Color) -> Button:
 	var b := Button.new()
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.custom_minimum_size = Vector2(0, 96)
-	b.icon = icon_tex
-	b.expand_icon = true
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.clip_text = true
-	_style_button(b, bg, hover_bg, Color.WHITE, 28, 22, 12, 8)
+	b.custom_minimum_size = Vector2(0, 106)
+	_style_button(b, bg, hover_bg, Color.WHITE, 32, 22, 10, 6)
+
+	var hb := HBoxContainer.new()
+	hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hb.offset_left = 12
+	hb.offset_right = -10
+	hb.offset_top = 6
+	hb.offset_bottom = -10
+	hb.add_theme_constant_override("separation", 10)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(hb)
+
+	var left_holder := Control.new()
+	left_holder.custom_minimum_size = Vector2(82, 84)
+	left_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	left_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(left_holder)
+
+	var ic := TextureRect.new()
+	ic.custom_minimum_size = Vector2(76, 76)
+	ic.size = Vector2(76, 76)
+	ic.position = Vector2(6, 6)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ic.texture = icon_tex
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_holder.add_child(ic)
+
+	var num_pill := PanelContainer.new()
+	num_pill.position = Vector2(-2, -2)
+	num_pill.custom_minimum_size = Vector2(36, 36)
+	num_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	num_pill.add_theme_stylebox_override("panel", _make_box(Color(0.06, 0.14, 0.22, 0.96), 18, Color(1.0, 0.88, 0.34, 0.98), 3, 6, 1))
+	left_holder.add_child(num_pill)
+	var num_lbl := _make_label(str(num_idx), 25, Color(1.0, 0.94, 0.54), true, HORIZONTAL_ALIGNMENT_CENTER)
+	num_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	num_pill.add_child(num_lbl)
+
+	var txt_vb := VBoxContainer.new()
+	txt_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	txt_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	txt_vb.add_theme_constant_override("separation", 1)
+	txt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(txt_vb)
+
+	var lbl_t := _make_label("", 33, Color.WHITE, true, HORIZONTAL_ALIGNMENT_LEFT)
+	lbl_t.clip_text = true
+	lbl_t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl_t.add_theme_color_override("font_outline_color", Color(0.02, 0.10, 0.12, 0.88))
+	lbl_t.add_theme_constant_override("outline_size", 6)
+	txt_vb.add_child(lbl_t)
+
+	var lbl_s := _make_label("", 25, Color(1.0, 0.96, 0.78), true, HORIZONTAL_ALIGNMENT_LEFT)
+	lbl_s.clip_text = true
+	lbl_s.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl_s.add_theme_color_override("font_outline_color", Color(0.02, 0.10, 0.12, 0.82))
+	lbl_s.add_theme_constant_override("outline_size", 4)
+	txt_vb.add_child(lbl_s)
+
+	_mode_card_labels[mode_key] = {"title": lbl_t, "sub": lbl_s}
 	return b
 
 
@@ -801,43 +874,43 @@ func _build_menu_screen(parent: Control) -> void:
 	outer_vb.add_theme_constant_override("separation", 8)
 	_screen_menu.add_child(outer_vb)
 
-	# Play-Store Floating Top Status Bar (Rank • Stars • Charms • Intro ?)
+	# Play-Store Floating Top Status Bar (Super-XL Rank • Stars • Charms • Intro ?)
 	var top_bar := HBoxContainer.new()
 	top_bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	top_bar.add_theme_constant_override("separation", 10)
 	outer_vb.add_child(top_bar)
 
 	var rank_pill := PanelContainer.new()
-	rank_pill.add_theme_stylebox_override("panel", _make_box(Color(0.06, 0.34, 0.32, 0.96), 22, Color(0.98, 0.84, 0.42, 0.92), 3, 16, 8, 8))
+	rank_pill.add_theme_stylebox_override("panel", _make_box(Color(0.06, 0.34, 0.32, 0.96), 22, Color(0.98, 0.84, 0.42, 0.92), 3, 18, 9, 8))
 	top_bar.add_child(rank_pill)
-	_lbl_menu_rank = _make_label("Rank 1 • Seedling", 28, Color(1.0, 0.97, 0.82), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_rank = _make_label("Rank 1 • Seedling", 31, Color(1.0, 0.97, 0.82), true, HORIZONTAL_ALIGNMENT_CENTER)
 	rank_pill.add_child(_lbl_menu_rank)
 
 	var star_pill := PanelContainer.new()
-	star_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.96, 0.86, 0.97), 22, Color(0.92, 0.66, 0.12, 0.90), 3, 16, 8, 8))
+	star_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.96, 0.86, 0.97), 22, Color(0.92, 0.66, 0.12, 0.90), 3, 16, 9, 8))
 	top_bar.add_child(star_pill)
-	_lbl_menu_stars_chip = _make_label("★ 0/300", 28, Color(0.62, 0.36, 0.02), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_stars_chip = _make_label("★ 0/300", 31, Color(0.62, 0.36, 0.02), true, HORIZONTAL_ALIGNMENT_CENTER)
 	star_pill.add_child(_lbl_menu_stars_chip)
 
 	var charm_pill := PanelContainer.new()
-	charm_pill.add_theme_stylebox_override("panel", _make_box(Color(0.95, 0.91, 1.0, 0.97), 22, Color(0.56, 0.34, 0.88, 0.88), 3, 16, 8, 8))
+	charm_pill.add_theme_stylebox_override("panel", _make_box(Color(0.95, 0.91, 1.0, 0.97), 22, Color(0.56, 0.34, 0.88, 0.88), 3, 16, 9, 8))
 	top_bar.add_child(charm_pill)
-	_lbl_menu_charms_chip = _make_label("✦ 2", 28, Color(0.32, 0.12, 0.64), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_charms_chip = _make_label("✦ 2", 31, Color(0.32, 0.12, 0.64), true, HORIZONTAL_ALIGNMENT_CENTER)
 	charm_pill.add_child(_lbl_menu_charms_chip)
 
 	_btn_menu_welcome = Button.new()
-	_btn_menu_welcome.custom_minimum_size = Vector2(132, 60)
-	_style_button(_btn_menu_welcome, Color(0.12, 0.52, 0.72), Color(0.18, 0.62, 0.82), Color.WHITE, 28, 18, 12, 6)
+	_btn_menu_welcome.custom_minimum_size = Vector2(146, 64)
+	_style_button(_btn_menu_welcome, Color(0.12, 0.52, 0.72), Color(0.18, 0.62, 0.82), Color.WHITE, 31, 18, 12, 6)
 	_btn_menu_welcome.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		show_screen("welcome")
 	)
 	top_bar.add_child(_btn_menu_welcome)
 
-	# Open Villain Sky above 3D logo + Wide Hero Organ Window below logo
+	# Top Sky Spacer + Monumental 980px-Wide 3D NADILOOPA Title Emblem!
 	var hero_spacer_top := Control.new()
 	hero_spacer_top.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hero_spacer_top.size_flags_stretch_ratio = 0.36
+	hero_spacer_top.size_flags_stretch_ratio = 0.08
 	outer_vb.add_child(hero_spacer_top)
 
 	var hero_vb := VBoxContainer.new()
@@ -847,30 +920,30 @@ func _build_menu_screen(parent: Control) -> void:
 
 	if _tex_logo_3d != null:
 		var logo_rect := TextureRect.new()
-		logo_rect.custom_minimum_size = Vector2(760, 144)
+		logo_rect.custom_minimum_size = Vector2(980, 268)
 		logo_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		logo_rect.texture = _tex_logo_3d
 		hero_vb.add_child(logo_rect)
 
-	_lbl_menu_title = _make_label("NADILOOPA", 74, Color(0.04, 0.26, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_title = _make_label("NADILOOPA", 94, Color(0.04, 0.26, 0.24), true, HORIZONTAL_ALIGNMENT_CENTER)
 	_lbl_menu_title.add_theme_color_override("font_outline_color", Color(1.0, 0.96, 0.80, 0.98))
-	_lbl_menu_title.add_theme_constant_override("outline_size", 12)
+	_lbl_menu_title.add_theme_constant_override("outline_size", 14)
 	_lbl_menu_title.visible = (_tex_logo_3d == null)
 	hero_vb.add_child(_lbl_menu_title)
 
 	var prog_center := CenterContainer.new()
 	hero_vb.add_child(prog_center)
 	var prog_pill := PanelContainer.new()
-	prog_pill.add_theme_stylebox_override("panel", _make_box(Color(0.05, 0.26, 0.26, 0.92), 20, Color(0.98, 0.86, 0.50, 0.90), 3, 22, 7, 6))
+	prog_pill.add_theme_stylebox_override("panel", _make_box(Color(0.05, 0.26, 0.26, 0.94), 22, Color(0.98, 0.86, 0.50, 0.92), 3, 24, 8, 6))
 	prog_center.add_child(prog_pill)
 	var pill_vb := VBoxContainer.new()
 	pill_vb.add_theme_constant_override("separation", 2)
 	prog_pill.add_child(pill_vb)
-	_lbl_menu_sub = _make_label("Pulse Puzzle Sanctuary", 27, Color(1.0, 0.94, 0.64), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_sub = _make_label("Pulse Puzzle Sanctuary", 31, Color(1.0, 0.94, 0.64), true, HORIZONTAL_ALIGNMENT_CENTER)
 	pill_vb.add_child(_lbl_menu_sub)
-	_lbl_menu_progress = _make_label("", 25, Color(0.96, 1.0, 0.98), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_progress = _make_label("", 28, Color(0.96, 1.0, 0.98), true, HORIZONTAL_ALIGNMENT_CENTER)
 	pill_vb.add_child(_lbl_menu_progress)
 	_lbl_menu_tagline = _make_label("", 24, Color(0.9, 0.98, 0.95), false, HORIZONTAL_ALIGNMENT_CENTER)
 	_lbl_menu_tagline.visible = false
@@ -879,139 +952,124 @@ func _build_menu_screen(parent: Control) -> void:
 	var pass_center := CenterContainer.new()
 	hero_vb.add_child(pass_center)
 	_btn_menu_pass_pill = Button.new()
-	_btn_menu_pass_pill.custom_minimum_size = Vector2(650, 54)
-	_style_button(_btn_menu_pass_pill, Color(0.14, 0.12, 0.34, 0.95), Color(0.22, 0.18, 0.48, 0.98), Color(1.0, 0.94, 0.58), 26, 22, 18, 5)
+	_btn_menu_pass_pill.custom_minimum_size = Vector2(720, 60)
+	_style_button(_btn_menu_pass_pill, Color(0.14, 0.12, 0.34, 0.95), Color(0.22, 0.18, 0.48, 0.98), Color(1.0, 0.94, 0.58), 29, 22, 20, 6)
 	_btn_menu_pass_pill.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_open_pass_modal()
 	)
 	pass_center.add_child(_btn_menu_pass_pill)
 
+	# Open Hero Organ Showcase Window right above the 8-Game Selector!
 	var hero_spacer_bot := Control.new()
 	hero_spacer_bot.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hero_spacer_bot.size_flags_stretch_ratio = 1.28
+	hero_spacer_bot.size_flags_stretch_ratio = 1.0
 	outer_vb.add_child(hero_spacer_bot)
 
-	# Sleek Multi-Mode Organ Arcade Hub Panel sitting strictly in the dark floor below Hero Organs!
+	# Unified All-8-Games Numbered Super-Hub Panel ("🎮 Pilih Gim Anda (1–8):")
 	var action_card := PanelContainer.new()
-	action_card.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.95), 28, Color(0.94, 0.78, 0.42, 0.92), 4, 18, 10, 14))
+	action_card.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.96), 28, Color(0.94, 0.78, 0.42, 0.94), 4, 18, 12, 14))
 	outer_vb.add_child(action_card)
 
 	var act_vb := VBoxContainer.new()
-	act_vb.add_theme_constant_override("separation", 8)
+	act_vb.add_theme_constant_override("separation", 9)
 	action_card.add_child(act_vb)
 
-	# Single-row XL Chain Grid Size bar + 8-Mode Pack Switcher (0 vertical pixels added!)
 	var diff_hb := HBoxContainer.new()
-	diff_hb.add_theme_constant_override("separation", 6)
+	diff_hb.add_theme_constant_override("separation", 8)
 	act_vb.add_child(diff_hb)
 
-	_lbl_diff_title = _make_label("8 Modes • Grid:", 26, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_diff_title = _make_label("🎮 Pilih Gim Anda (1–8):", 32, Color(0.04, 0.24, 0.23), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_diff_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	diff_hb.add_child(_lbl_diff_title)
 
 	_btn_diff_easy = Button.new()
-	_btn_diff_easy.custom_minimum_size = Vector2(96, 52)
+	_btn_diff_easy.custom_minimum_size = Vector2(106, 54)
 	_btn_diff_easy.pressed.connect(func(): _set_difficulty("easy"))
 	diff_hb.add_child(_btn_diff_easy)
 
 	_btn_diff_medium = Button.new()
-	_btn_diff_medium.custom_minimum_size = Vector2(96, 52)
+	_btn_diff_medium.custom_minimum_size = Vector2(106, 54)
 	_btn_diff_medium.pressed.connect(func(): _set_difficulty("medium"))
 	diff_hb.add_child(_btn_diff_medium)
 
 	_btn_diff_hard = Button.new()
-	_btn_diff_hard.custom_minimum_size = Vector2(98, 52)
+	_btn_diff_hard.custom_minimum_size = Vector2(110, 54)
 	_btn_diff_hard.pressed.connect(func(): _set_difficulty("hard"))
 	diff_hb.add_child(_btn_diff_hard)
 
-	_btn_pack_switch = Button.new()
-	_btn_pack_switch.custom_minimum_size = Vector2(214, 52)
-	_btn_pack_switch.pressed.connect(func():
-		AudioManager.play_sfx("menu_button")
-		GameManager.trigger_haptic(14)
-		set_menu_mode_page(1 - _menu_mode_page)
-	)
-	diff_hb.add_child(_btn_pack_switch)
+	# 2x4 Grid Displaying ALL 8 Numbered Games Together (1..8, Zero Hidden Pages!)
+	_mode_grid_all = GridContainer.new()
+	_mode_grid_all.columns = 2
+	_mode_grid_all.add_theme_constant_override("h_separation", 12)
+	_mode_grid_all.add_theme_constant_override("v_separation", 9)
+	act_vb.add_child(_mode_grid_all)
 
-	# Page 1 (Pack 1/2): Chain • Block • Swap • Shooter
-	_mode_grid_p1 = GridContainer.new()
-	_mode_grid_p1.columns = 2
-	_mode_grid_p1.add_theme_constant_override("h_separation", 10)
-	_mode_grid_p1.add_theme_constant_override("v_separation", 8)
-	act_vb.add_child(_mode_grid_p1)
+	_mode_card_labels.clear()
 
-	_btn_play = _make_mode_hub_btn(_tile_icons.get("heart_happy", _tex_icon), Color(0.08, 0.66, 0.46), Color(0.12, 0.76, 0.54))
+	_btn_play = _make_numbered_mode_btn("chain", 1, _tile_icons.get("heart_happy", _tex_icon), Color(0.08, 0.66, 0.46), Color(0.12, 0.76, 0.54))
 	_btn_play.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_level(SaveManager.get_unlocked_level())
+		request_start_game_mode("chain")
 	)
-	_mode_grid_p1.add_child(_btn_play)
+	_mode_grid_all.add_child(_btn_play)
 
-	_btn_mode_block = _make_mode_hub_btn(_tile_icons.get("brain_happy", _tex_icon), Color(0.16, 0.46, 0.78), Color(0.22, 0.56, 0.88))
+	_btn_mode_block = _make_numbered_mode_btn("block", 2, _tile_icons.get("brain_happy", _tex_icon), Color(0.16, 0.46, 0.78), Color(0.22, 0.56, 0.88))
 	_btn_mode_block.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_arcade_mode("block")
+		request_start_game_mode("block")
 	)
-	_mode_grid_p1.add_child(_btn_mode_block)
+	_mode_grid_all.add_child(_btn_mode_block)
 
-	_btn_mode_swap = _make_mode_hub_btn(_tile_icons.get("stomach_happy", _tex_icon), Color(0.78, 0.24, 0.50), Color(0.88, 0.32, 0.58))
+	_btn_mode_swap = _make_numbered_mode_btn("swap", 3, _tile_icons.get("stomach_happy", _tex_icon), Color(0.78, 0.24, 0.50), Color(0.88, 0.32, 0.58))
 	_btn_mode_swap.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_arcade_mode("swap")
+		request_start_game_mode("swap")
 	)
-	_mode_grid_p1.add_child(_btn_mode_swap)
+	_mode_grid_all.add_child(_btn_mode_swap)
 
-	_btn_mode_shooter = _make_mode_hub_btn(_tile_icons.get("lungs_happy", _tex_icon), Color(0.86, 0.48, 0.12), Color(0.94, 0.56, 0.18))
+	_btn_mode_shooter = _make_numbered_mode_btn("shooter", 4, _tile_icons.get("lungs_happy", _tex_icon), Color(0.86, 0.48, 0.12), Color(0.94, 0.56, 0.18))
 	_btn_mode_shooter.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_arcade_mode("shooter")
+		request_start_game_mode("shooter")
 	)
-	_mode_grid_p1.add_child(_btn_mode_shooter)
+	_mode_grid_all.add_child(_btn_mode_shooter)
 
-	# Page 2 (Pack 2/2): Fit • Merge • Sort • Memory
-	_mode_grid_p2 = GridContainer.new()
-	_mode_grid_p2.columns = 2
-	_mode_grid_p2.add_theme_constant_override("h_separation", 10)
-	_mode_grid_p2.add_theme_constant_override("v_separation", 8)
-	_mode_grid_p2.visible = false
-	act_vb.add_child(_mode_grid_p2)
-
-	_btn_mode_fit = _make_mode_hub_btn(_tile_icons.get("muscle_happy", _tex_icon), Color(0.10, 0.60, 0.56), Color(0.16, 0.70, 0.66))
+	_btn_mode_fit = _make_numbered_mode_btn("fit", 5, _tile_icons.get("muscle_happy", _tex_icon), Color(0.10, 0.60, 0.56), Color(0.16, 0.70, 0.66))
 	_btn_mode_fit.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_arcade_mode("fit")
+		request_start_game_mode("fit")
 	)
-	_mode_grid_p2.add_child(_btn_mode_fit)
+	_mode_grid_all.add_child(_btn_mode_fit)
 
-	_btn_mode_merge = _make_mode_hub_btn(_tile_icons.get("liver_happy", _tex_icon), Color(0.84, 0.52, 0.10), Color(0.94, 0.62, 0.18))
+	_btn_mode_merge = _make_numbered_mode_btn("merge", 6, _tile_icons.get("liver_happy", _tex_icon), Color(0.84, 0.52, 0.10), Color(0.94, 0.62, 0.18))
 	_btn_mode_merge.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_arcade_mode("merge")
+		request_start_game_mode("merge")
 	)
-	_mode_grid_p2.add_child(_btn_mode_merge)
+	_mode_grid_all.add_child(_btn_mode_merge)
 
-	_btn_mode_sort = _make_mode_hub_btn(_tile_icons.get("kidneys_happy", _tex_icon), Color(0.18, 0.44, 0.80), Color(0.26, 0.54, 0.90))
+	_btn_mode_sort = _make_numbered_mode_btn("sort", 7, _tile_icons.get("kidneys_happy", _tex_icon), Color(0.18, 0.44, 0.80), Color(0.26, 0.54, 0.90))
 	_btn_mode_sort.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_arcade_mode("sort")
+		request_start_game_mode("sort")
 	)
-	_mode_grid_p2.add_child(_btn_mode_sort)
+	_mode_grid_all.add_child(_btn_mode_sort)
 
-	_btn_mode_memory = _make_mode_hub_btn(_tile_icons.get("brain_happy", _tex_icon), Color(0.58, 0.24, 0.78), Color(0.68, 0.34, 0.88))
+	_btn_mode_memory = _make_numbered_mode_btn("memory", 8, _tile_icons.get("brain_happy", _tex_icon), Color(0.58, 0.24, 0.78), Color(0.68, 0.34, 0.88))
 	_btn_mode_memory.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
-		start_arcade_mode("memory")
+		request_start_game_mode("memory")
 	)
-	_mode_grid_p2.add_child(_btn_mode_memory)
+	_mode_grid_all.add_child(_btn_mode_memory)
 
-	# High-Contrast XL Bottom Navigation Dock (sits cleanly below mode hub)
+	# Super-XL High-Contrast Bottom Navigation Dock
 	var dock_panel := PanelContainer.new()
-	dock_panel.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.95), 26, Color(0.92, 0.78, 0.44, 0.90), 4, 16, 8, 12))
+	dock_panel.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.96), 26, Color(0.92, 0.78, 0.44, 0.92), 4, 16, 10, 12))
 	outer_vb.add_child(dock_panel)
 
 	var dock_vb := VBoxContainer.new()
-	dock_vb.add_theme_constant_override("separation", 6)
+	dock_vb.add_theme_constant_override("separation", 8)
 	dock_panel.add_child(dock_vb)
 
 	var row_mid := HBoxContainer.new()
@@ -1020,9 +1078,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_levels = Button.new()
 	_btn_levels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_levels.custom_minimum_size = Vector2(0, 68)
+	_btn_levels.custom_minimum_size = Vector2(0, 74)
 	_btn_levels.clip_text = true
-	_style_button(_btn_levels, Color(0.12, 0.52, 0.72), Color(0.18, 0.62, 0.82), Color.WHITE, 28, 18, 8, 6)
+	_style_button(_btn_levels, Color(0.12, 0.52, 0.72), Color(0.18, 0.62, 0.82), Color.WHITE, 31, 18, 10, 6)
 	_btn_levels.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		show_screen("levels")
@@ -1031,9 +1089,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_lab = Button.new()
 	_btn_lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_lab.custom_minimum_size = Vector2(0, 68)
+	_btn_lab.custom_minimum_size = Vector2(0, 74)
 	_btn_lab.clip_text = true
-	_style_button(_btn_lab, Color(0.56, 0.24, 0.78), Color(0.66, 0.34, 0.88), Color.WHITE, 28, 18, 8, 6)
+	_style_button(_btn_lab, Color(0.56, 0.24, 0.78), Color(0.66, 0.34, 0.88), Color.WHITE, 31, 18, 10, 6)
 	_btn_lab.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_lab_return_to_arcade_over = false
@@ -1044,9 +1102,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_quests = Button.new()
 	_btn_quests.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_quests.custom_minimum_size = Vector2(0, 68)
+	_btn_quests.custom_minimum_size = Vector2(0, 74)
 	_btn_quests.clip_text = true
-	_style_button(_btn_quests, Color(0.90, 0.56, 0.12), Color(0.98, 0.66, 0.20), Color.WHITE, 28, 18, 8, 6)
+	_style_button(_btn_quests, Color(0.90, 0.56, 0.12), Color(0.98, 0.66, 0.20), Color.WHITE, 31, 18, 10, 6)
 	_btn_quests.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_refresh_quests_ui()
@@ -1060,9 +1118,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_almanac = Button.new()
 	_btn_almanac.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_almanac.custom_minimum_size = Vector2(0, 66)
+	_btn_almanac.custom_minimum_size = Vector2(0, 72)
 	_btn_almanac.clip_text = true
-	_style_button(_btn_almanac, Color(0.14, 0.56, 0.46), Color(0.20, 0.66, 0.56), Color.WHITE, 28, 18, 10, 6)
+	_style_button(_btn_almanac, Color(0.14, 0.56, 0.46), Color(0.20, 0.66, 0.56), Color.WHITE, 31, 18, 10, 6)
 	_btn_almanac.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_refresh_almanac_ui()
@@ -1072,9 +1130,9 @@ func _build_menu_screen(parent: Control) -> void:
 
 	_btn_settings = Button.new()
 	_btn_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_settings.custom_minimum_size = Vector2(0, 66)
+	_btn_settings.custom_minimum_size = Vector2(0, 72)
 	_btn_settings.clip_text = true
-	_style_button(_btn_settings, Color(0.24, 0.36, 0.42), Color(0.32, 0.46, 0.52), Color.WHITE, 28, 18, 10, 6)
+	_style_button(_btn_settings, Color(0.24, 0.36, 0.42), Color(0.32, 0.46, 0.52), Color.WHITE, 31, 18, 10, 6)
 	_btn_settings.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_settings_return_to_pause = false
@@ -1083,7 +1141,7 @@ func _build_menu_screen(parent: Control) -> void:
 	)
 	row_bot.add_child(_btn_settings)
 
-	_lbl_menu_worktag = _make_label("", 23, Color(0.14, 0.30, 0.28), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_menu_worktag = _make_label("", 25, Color(0.14, 0.30, 0.28), true, HORIZONTAL_ALIGNMENT_CENTER)
 	dock_vb.add_child(_lbl_menu_worktag)
 
 
@@ -1299,9 +1357,18 @@ func _build_game_screen(parent: Control) -> void:
 	_star_progress_bar.add_theme_stylebox_override("fill", _make_box(Color(0.96, 0.72, 0.14), 7, Color(0, 0, 0, 0), 0, 0, 0))
 	row_stars.add_child(_star_progress_bar)
 
+	_btn_game_guide = Button.new()
+	_btn_game_guide.custom_minimum_size = Vector2(124, 82)
+	_style_button(_btn_game_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 28, 18, 8, 6)
+	_btn_game_guide.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		open_mode_guide("chain", false)
+	)
+	row1.add_child(_btn_game_guide)
+
 	_btn_pause = Button.new()
-	_btn_pause.custom_minimum_size = Vector2(142, 82)
-	_style_button(_btn_pause, Color(0.18, 0.44, 0.48), Color(0.24, 0.54, 0.58), Color.WHITE, 36, 18, 10, 6)
+	_btn_pause.custom_minimum_size = Vector2(132, 82)
+	_style_button(_btn_pause, Color(0.18, 0.44, 0.48), Color(0.24, 0.54, 0.58), Color.WHITE, 34, 18, 10, 6)
 	_btn_pause.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		pause_game()
@@ -1678,9 +1745,19 @@ func _build_arcade_screen(parent: Control) -> void:
 	_lbl_arc_free_timer = _make_label("⏱ 15:00", 27, Color(1.0, 0.95, 0.70), true)
 	_arc_timer_pill.add_child(_lbl_arc_free_timer)
 
+	_btn_arc_guide = Button.new()
+	_btn_arc_guide.custom_minimum_size = Vector2(124, 64)
+	_style_button(_btn_arc_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 28, 18, 10, 5)
+	_btn_arc_guide.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		if _active_arcade_mode != "":
+			open_mode_guide(_active_arcade_mode, false)
+	)
+	row1.add_child(_btn_arc_guide)
+
 	_btn_arc_pause = Button.new()
-	_btn_arc_pause.custom_minimum_size = Vector2(138, 64)
-	_style_button(_btn_arc_pause, Color(0.16, 0.42, 0.46), Color(0.22, 0.52, 0.56), Color.WHITE, 31, 18, 12, 5)
+	_btn_arc_pause.custom_minimum_size = Vector2(130, 64)
+	_style_button(_btn_arc_pause, Color(0.16, 0.42, 0.46), Color(0.22, 0.52, 0.56), Color.WHITE, 30, 18, 10, 5)
 	_btn_arc_pause.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		pause_game()
@@ -2689,6 +2766,9 @@ func _build_modals() -> void:
 	ao_sc_vb.add_child(_lbl_arc_over_best)
 	_lbl_arc_over_wave = _make_label("", 26, Color(0.16, 0.40, 0.38), true, HORIZONTAL_ALIGNMENT_CENTER)
 	ao_sc_vb.add_child(_lbl_arc_over_wave)
+	_lbl_arc_over_medal = _make_label("", 30, Color(0.76, 0.44, 0.02), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_arc_over_medal.visible = false
+	ao_sc_vb.add_child(_lbl_arc_over_medal)
 	_lbl_arc_over_coins = _make_label("", 30, Color(0.48, 0.20, 0.70), true, HORIZONTAL_ALIGNMENT_CENTER)
 	ao_sc_vb.add_child(_lbl_arc_over_coins)
 
@@ -2728,6 +2808,94 @@ func _build_modals() -> void:
 	)
 	ao_vb.add_child(_btn_arc_over_menu)
 
+	# --- 1-Page XL Illustrated Pre-Game Tutorial Modal (_modal_mode_guide) ---
+	_modal_mode_guide = _create_modal_card(center, 980)
+	var gd_vb := VBoxContainer.new()
+	gd_vb.add_theme_constant_override("separation", 14)
+	_modal_mode_guide.add_child(gd_vb)
+
+	_lbl_guide_title = _make_label("How to Play", 38, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_guide_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_guide_ribbon = _make_ribbon_header(_lbl_guide_title, Color(0.12, 0.54, 0.68), Color(0.06, 0.34, 0.44))
+	gd_vb.add_child(_guide_ribbon)
+
+	var gd_hero_card := PanelContainer.new()
+	gd_hero_card.add_theme_stylebox_override("panel", _make_box(Color(0.91, 0.98, 0.95), 22, Color(0.14, 0.58, 0.46, 0.48), 3, 18, 14))
+	gd_vb.add_child(gd_hero_card)
+	var gd_hero_hb := HBoxContainer.new()
+	gd_hero_hb.add_theme_constant_override("separation", 18)
+	gd_hero_card.add_child(gd_hero_hb)
+	_guide_hero_icon = TextureRect.new()
+	_guide_hero_icon.custom_minimum_size = Vector2(118, 118)
+	_guide_hero_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_guide_hero_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_guide_hero_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_guide_hero_icon.texture = _tex_icon
+	gd_hero_hb.add_child(_guide_hero_icon)
+	_lbl_guide_goal = _make_label("", 32, Color(0.05, 0.28, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_guide_goal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_guide_goal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gd_hero_hb.add_child(_lbl_guide_goal)
+
+	var step_colors := [
+		[Color(0.95, 0.98, 1.0), Color(0.16, 0.48, 0.78, 0.52)],
+		[Color(0.96, 0.95, 1.0), Color(0.50, 0.28, 0.78, 0.48)],
+		[Color(0.93, 0.99, 0.95), Color(0.12, 0.64, 0.44, 0.52)]
+	]
+	var step_labels: Array[Label] = []
+	for s_i in range(3):
+		var scard := PanelContainer.new()
+		scard.add_theme_stylebox_override("panel", _make_box(step_colors[s_i][0], 20, step_colors[s_i][1], 3, 20, 14))
+		gd_vb.add_child(scard)
+		var slbl := _make_label("", 31, Color(0.06, 0.22, 0.24), true, HORIZONTAL_ALIGNMENT_LEFT)
+		slbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		scard.add_child(slbl)
+		step_labels.append(slbl)
+	_lbl_guide_step1 = step_labels[0]
+	_lbl_guide_step2 = step_labels[1]
+	_lbl_guide_step3 = step_labels[2]
+
+	var gd_tip_card := PanelContainer.new()
+	gd_tip_card.add_theme_stylebox_override("panel", _make_box(Color(1.0, 0.96, 0.86), 20, Color(0.90, 0.64, 0.14, 0.68), 3, 20, 14))
+	gd_vb.add_child(gd_tip_card)
+	var gd_tip_vb := VBoxContainer.new()
+	gd_tip_vb.add_theme_constant_override("separation", 6)
+	gd_tip_card.add_child(gd_tip_vb)
+	_lbl_guide_tip = _make_label("", 29, Color(0.42, 0.22, 0.02), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_guide_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gd_tip_vb.add_child(_lbl_guide_tip)
+	_lbl_guide_medals = _make_label("", 28, Color(0.10, 0.44, 0.34), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_guide_medals.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gd_tip_vb.add_child(_lbl_guide_medals)
+
+	_chk_guide_skip = CheckBox.new()
+	_chk_guide_skip.custom_minimum_size = Vector2(0, 56)
+	_chk_guide_skip.add_theme_font_override("font", _font_bold)
+	_chk_guide_skip.add_theme_font_size_override("font_size", _scale_font_px(28))
+	_chk_guide_skip.set_meta("base_font_px", 28)
+	_chk_guide_skip.add_theme_color_override("font_color", Color(0.10, 0.28, 0.28))
+	_chk_guide_skip.add_theme_color_override("font_pressed_color", Color(0.06, 0.42, 0.32))
+	gd_vb.add_child(_chk_guide_skip)
+
+	_btn_guide_start = Button.new()
+	_btn_guide_start.custom_minimum_size = Vector2(0, 110)
+	_style_button(_btn_guide_start, Color(0.08, 0.68, 0.46), Color(0.12, 0.78, 0.54), Color.WHITE, 38, 24)
+	_btn_guide_start.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		GameManager.trigger_haptic(16)
+		confirm_mode_guide()
+	)
+	gd_vb.add_child(_btn_guide_start)
+
+	_btn_guide_close = Button.new()
+	_btn_guide_close.custom_minimum_size = Vector2(0, 74)
+	_style_button(_btn_guide_close, Color(0.32, 0.42, 0.46), Color(0.40, 0.50, 0.54), Color.WHITE, 28, 18)
+	_btn_guide_close.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		_close_modals()
+	)
+	gd_vb.add_child(_btn_guide_close)
+
 
 func _create_modal_card(parent: Control, width_px: int) -> PanelContainer:
 	var card := PanelContainer.new()
@@ -2751,7 +2919,8 @@ func _all_modals() -> Array[PanelContainer]:
 	return [
 		_modal_pause, _modal_win, _modal_lose, _modal_settings, _modal_howto,
 		_modal_credits, _modal_almanac, _modal_quests, _modal_reset_confirm,
-		_modal_fact, _modal_lab, _modal_pass, _modal_account, _modal_arcade_over
+		_modal_fact, _modal_lab, _modal_pass, _modal_account, _modal_arcade_over,
+		_modal_mode_guide
 	]
 
 
@@ -2916,10 +3085,13 @@ func _refresh_arcade_host_static_ui() -> void:
 		return
 	_lbl_arc_title.text = _get_arcade_mode_title(_active_arcade_mode)
 	_lbl_arc_score_title.text = LocalizationManager.tr_key("HUD_SCORE")
+	if is_instance_valid(_btn_arc_guide):
+		_btn_arc_guide.text = LocalizationManager.tr_key("HUD_BTN_GUIDE")
 	_btn_arc_pause.text = LocalizationManager.tr_key("BTN_PAUSE")
 	_btn_arc_coins_lab.text = LocalizationManager.tr_key("ARCADE_COINS_CHIP", {"coins": SaveManager.get_wellness_coins()})
 	var cur_best := SaveManager.get_arcade_best_score(_active_arcade_mode)
-	_lbl_arc_best_val.text = LocalizationManager.tr_key("ARCADE_BEST", {"best": cur_best})
+	var med_ic := SaveManager.get_arcade_medal_icon(SaveManager.get_arcade_medal_tier(_active_arcade_mode))
+	_lbl_arc_best_val.text = ((med_ic + " ") if med_ic != "" else "") + LocalizationManager.tr_key("ARCADE_BEST", {"best": cur_best})
 	_refresh_arcade_biome_pill()
 	_refresh_pass_ui()
 	if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("refresh_localized_texts"):
@@ -2968,7 +3140,8 @@ func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog
 	if is_instance_valid(_lbl_arc_best_val):
 		var saved_best := SaveManager.get_arcade_best_score(_active_arcade_mode)
 		var live_best := maxi(saved_best, sc)
-		_lbl_arc_best_val.text = LocalizationManager.tr_key("ARCADE_BEST", {"best": live_best})
+		var live_med := SaveManager.get_arcade_medal_icon(SaveManager.compute_medal_tier_for_score(_active_arcade_mode, live_best))
+		_lbl_arc_best_val.text = ((live_med + " ") if live_med != "" else "") + LocalizationManager.tr_key("ARCADE_BEST", {"best": live_best})
 	if is_instance_valid(_lbl_arc_sub_status):
 		_lbl_arc_sub_status.text = sub_label
 	if is_instance_valid(_arc_progress_bar):
@@ -3033,9 +3206,19 @@ func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: Strin
 	var is_new_best := bool(rec.get("is_new_best", false))
 	_lbl_arc_over_badge.visible = is_new_best
 	_lbl_arc_over_badge.text = LocalizationManager.tr_key("ARCADE_NEW_BEST")
+	var best_med_ic := SaveManager.get_arcade_medal_icon(int(rec.get("medal_tier", 0)))
 	_lbl_arc_over_score.text = LocalizationManager.tr_key("WIN_SCORE", {"score": final_score})
-	_lbl_arc_over_best.text = LocalizationManager.tr_key("ARCADE_BEST", {"best": int(rec.get("best_score", final_score))})
+	_lbl_arc_over_best.text = ((best_med_ic + " ") if best_med_ic != "" else "") + LocalizationManager.tr_key("ARCADE_BEST", {"best": int(rec.get("best_score", final_score))})
 	_lbl_arc_over_wave.text = LocalizationManager.tr_key("ARCADE_OVER_WAVE", {"wave": wave_reached})
+	var new_med := int(rec.get("new_medal_tier", 0))
+	if is_instance_valid(_lbl_arc_over_medal):
+		_lbl_arc_over_medal.visible = (new_med > 0)
+		if new_med > 0:
+			_lbl_arc_over_medal.text = LocalizationManager.tr_key("ARCADE_MEDAL_UNLOCKED", {
+				"medal": SaveManager.get_arcade_medal_icon(new_med),
+				"coins": int(rec.get("medal_coins", 0)),
+				"charms": int(rec.get("medal_charms", 1))
+			})
 	var coins_won := int(rec.get("coins_earned", 0)) + fever_bonus_coins
 	_lbl_arc_over_coins.text = LocalizationManager.tr_key("ARCADE_COINS_EARNED", {"coins": coins_won})
 	_lbl_arc_over_coins.visible = (coins_won > 0)
@@ -3104,28 +3287,135 @@ func _refresh_difficulty_buttons() -> void:
 		var is_sel := (cur == code)
 		var bg := active_col if is_sel else Color(0.84, 0.90, 0.88)
 		var fg := Color.WHITE if is_sel else Color(0.06, 0.24, 0.22)
-		_style_button(btn, bg, bg.lightened(0.08), fg, 26, 14, 7, 4)
+		_style_button(btn, bg, bg.lightened(0.08), fg, 29, 14, 9, 4)
 
 
-func set_menu_mode_page(page_idx: int) -> void:
-	_menu_mode_page = clampi(page_idx, 0, 1)
-	var on_p1 := (_menu_mode_page == 0)
-	if is_instance_valid(_mode_grid_p1):
-		_mode_grid_p1.visible = on_p1
-	if is_instance_valid(_mode_grid_p2):
-		_mode_grid_p2.visible = not on_p1
-	if is_instance_valid(_btn_diff_easy):
-		_btn_diff_easy.visible = on_p1
-	if is_instance_valid(_btn_diff_medium):
-		_btn_diff_medium.visible = on_p1
-	if is_instance_valid(_btn_diff_hard):
-		_btn_diff_hard.visible = on_p1
-	if is_instance_valid(_lbl_diff_title):
-		_lbl_diff_title.text = LocalizationManager.tr_key("ARCADE_HUB_LABEL" if on_p1 else "MENU_PACK_2_HEADER")
-	if is_instance_valid(_btn_pack_switch):
-		_btn_pack_switch.text = LocalizationManager.tr_key("MENU_PACK_SWITCH_TO_2" if on_p1 else "MENU_PACK_SWITCH_TO_1")
-		var p_bg := Color(0.46, 0.22, 0.72) if on_p1 else Color(0.10, 0.56, 0.48)
-		_style_button(_btn_pack_switch, p_bg, p_bg.lightened(0.10), Color.WHITE, 26, 15, 10, 4)
+func _get_mode_meta(mode_key: String) -> Dictionary:
+	match mode_key:
+		"chain":
+			return {"num": 1, "icon": "heart_happy", "prefix": "CHAIN", "title_key": "MODE_CHAIN_TITLE", "sub_key": "MODE_CHAIN_SUB", "col": Color(0.08, 0.66, 0.46)}
+		"block":
+			return {"num": 2, "icon": "brain_happy", "prefix": "BLOCK", "title_key": "MODE_BLOCK_TITLE", "sub_key": "MODE_BLOCK_SUB", "col": Color(0.16, 0.46, 0.78)}
+		"swap":
+			return {"num": 3, "icon": "stomach_happy", "prefix": "SWAP", "title_key": "MODE_SWAP_TITLE", "sub_key": "MODE_SWAP_SUB", "col": Color(0.78, 0.24, 0.50)}
+		"shooter":
+			return {"num": 4, "icon": "lungs_happy", "prefix": "SHOOTER", "title_key": "MODE_SHOOTER_TITLE", "sub_key": "MODE_SHOOTER_SUB", "col": Color(0.86, 0.48, 0.12)}
+		"fit":
+			return {"num": 5, "icon": "muscle_happy", "prefix": "FIT", "title_key": "MODE_FIT_TITLE", "sub_key": "MODE_FIT_SUB", "col": Color(0.10, 0.60, 0.56)}
+		"merge":
+			return {"num": 6, "icon": "liver_happy", "prefix": "MERGE", "title_key": "MODE_MERGE_TITLE", "sub_key": "MODE_MERGE_SUB", "col": Color(0.84, 0.52, 0.10)}
+		"sort":
+			return {"num": 7, "icon": "kidneys_happy", "prefix": "SORT", "title_key": "MODE_SORT_TITLE", "sub_key": "MODE_SORT_SUB", "col": Color(0.18, 0.44, 0.80)}
+		"memory":
+			return {"num": 8, "icon": "brain_happy", "prefix": "MEMORY", "title_key": "MODE_MEMORY_TITLE", "sub_key": "MODE_MEMORY_SUB", "col": Color(0.58, 0.24, 0.78)}
+	return {"num": 1, "icon": "heart_happy", "prefix": "CHAIN", "title_key": "MODE_CHAIN_TITLE", "sub_key": "MODE_CHAIN_SUB", "col": Color(0.08, 0.66, 0.46)}
+
+
+func _refresh_mode_hub_cards() -> void:
+	var unlocked := SaveManager.get_unlocked_level()
+	for mkey_raw in SaveManager.ALL_GAME_MODES:
+		var mkey := str(mkey_raw)
+		if not _mode_card_labels.has(mkey):
+			continue
+		var entry: Dictionary = _mode_card_labels[mkey]
+		var meta := _get_mode_meta(mkey)
+		var lbl_t: Label = entry["title"]
+		var lbl_s: Label = entry["sub"]
+		if is_instance_valid(lbl_t):
+			lbl_t.text = LocalizationManager.tr_key(str(meta["title_key"]))
+		if is_instance_valid(lbl_s):
+			if mkey == "chain":
+				lbl_s.text = LocalizationManager.tr_key("MODE_CHAIN_SUB", {"level": unlocked})
+			else:
+				var best_sc := SaveManager.get_arcade_best_score(mkey)
+				var med_tier := SaveManager.get_arcade_medal_tier(mkey)
+				var med_ic := SaveManager.get_arcade_medal_icon(med_tier)
+				var prefix_ic := (med_ic + " ") if med_ic != "" else ""
+				lbl_s.text = prefix_ic + LocalizationManager.tr_key(str(meta["sub_key"]), {"best": best_sc})
+
+
+func request_start_game_mode(mode_key: String) -> void:
+	if has_node("/root/SubscriptionManager") and not SubscriptionManager.can_start_new_game():
+		_open_pass_modal()
+		return
+	var skip_guide := bool(SaveManager.get_setting("skip_guide_" + mode_key, false))
+	if not skip_guide and is_instance_valid(_modal_mode_guide):
+		open_mode_guide(mode_key, true)
+		return
+	_launch_game_mode_now(mode_key)
+
+
+func _launch_game_mode_now(mode_key: String) -> void:
+	if mode_key == "chain":
+		start_level(SaveManager.get_unlocked_level())
+	else:
+		start_arcade_mode(mode_key)
+
+
+func open_mode_guide(mode_key: String, launch_on_confirm: bool = false) -> void:
+	if not is_instance_valid(_modal_mode_guide):
+		if launch_on_confirm:
+			_launch_game_mode_now(mode_key)
+		return
+	_populate_mode_guide(mode_key, launch_on_confirm)
+	_open_modal(_modal_mode_guide)
+
+
+func _populate_mode_guide(mode_key: String, launch_on_confirm: bool) -> void:
+	_guide_mode_key = mode_key
+	_guide_launch_on_confirm = launch_on_confirm
+	var meta := _get_mode_meta(mode_key)
+	var pfx := str(meta["prefix"])
+	var mode_title := LocalizationManager.tr_key(str(meta["title_key"]))
+	var col: Color = meta["col"]
+
+	if is_instance_valid(_guide_ribbon):
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = col
+		sb.border_color = col.darkened(0.28)
+		sb.set_border_width_all(3)
+		sb.border_width_bottom = 6
+		sb.set_corner_radius_all(22)
+		sb.content_margin_left = 20
+		sb.content_margin_right = 20
+		sb.content_margin_top = 12
+		sb.content_margin_bottom = 12
+		_guide_ribbon.add_theme_stylebox_override("panel", sb)
+
+	_lbl_guide_title.text = LocalizationManager.tr_key("GUIDE_MODAL_TITLE", {"num": int(meta["num"]), "mode": mode_title})
+	_guide_hero_icon.texture = _tile_icons.get(str(meta["icon"]), _tex_icon)
+	_lbl_guide_goal.text = LocalizationManager.tr_key("GUIDE_%s_GOAL" % pfx)
+	_lbl_guide_step1.text = LocalizationManager.tr_key("GUIDE_%s_STEP1" % pfx)
+	_lbl_guide_step2.text = LocalizationManager.tr_key("GUIDE_%s_STEP2" % pfx)
+	_lbl_guide_step3.text = LocalizationManager.tr_key("GUIDE_%s_STEP3" % pfx)
+	_lbl_guide_tip.text = LocalizationManager.tr_key("GUIDE_%s_TIP" % pfx)
+
+	if mode_key == "chain":
+		_lbl_guide_medals.text = LocalizationManager.tr_key("GUIDE_CHAIN_TARGETS")
+	else:
+		var tgts := SaveManager.get_arcade_medal_targets(mode_key)
+		_lbl_guide_medals.text = LocalizationManager.tr_key("GUIDE_MEDAL_TARGETS", {
+			"b": int(tgts[0]),
+			"s": int(tgts[1]),
+			"g": int(tgts[2])
+		})
+
+	_chk_guide_skip.visible = launch_on_confirm
+	_chk_guide_skip.text = LocalizationManager.tr_key("GUIDE_SKIP_NEXT")
+	_chk_guide_skip.set_pressed_no_signal(bool(SaveManager.get_setting("skip_guide_" + mode_key, false)))
+	_btn_guide_start.text = LocalizationManager.tr_key("GUIDE_BTN_START" if launch_on_confirm else "GUIDE_BTN_RESUME")
+	_btn_guide_close.visible = launch_on_confirm
+	_btn_guide_close.text = LocalizationManager.tr_key("BTN_BACK")
+
+
+func confirm_mode_guide() -> void:
+	var mkey := _guide_mode_key
+	var do_launch := _guide_launch_on_confirm
+	if do_launch and is_instance_valid(_chk_guide_skip):
+		SaveManager.set_setting("skip_guide_" + mkey, _chk_guide_skip.button_pressed)
+	_close_modals()
+	if do_launch and mkey != "":
+		_launch_game_mode_now(mkey)
 
 
 func _scale_level_for_difficulty(raw_lv: Dictionary) -> Dictionary:
@@ -4350,50 +4640,14 @@ func _refresh_texts() -> void:
 		"streak": int(SaveManager.data.get("daily_streak", 0)),
 		"ach": SaveManager.get_unlocked_achievement_count()
 	})
+	_lbl_diff_title.text = LocalizationManager.tr_key("MENU_CHOOSE_GAME")
 	_btn_diff_easy.text = LocalizationManager.tr_key("DIFF_EASY_SHORT")
 	_btn_diff_medium.text = LocalizationManager.tr_key("DIFF_MEDIUM_SHORT")
 	_btn_diff_hard.text = LocalizationManager.tr_key("DIFF_HARD_SHORT")
 	_refresh_difficulty_buttons()
-	set_menu_mode_page(_menu_mode_page)
-	_btn_play.text = "%s\n%s" % [
-		LocalizationManager.tr_key("MODE_CHAIN_TITLE"),
-		LocalizationManager.tr_key("MODE_CHAIN_SUB", {"level": unlocked})
-	]
-	if is_instance_valid(_btn_mode_block):
-		_btn_mode_block.text = "%s\n%s" % [
-			LocalizationManager.tr_key("MODE_BLOCK_TITLE"),
-			LocalizationManager.tr_key("MODE_BLOCK_SUB", {"best": SaveManager.get_arcade_best_score("block")})
-		]
-	if is_instance_valid(_btn_mode_swap):
-		_btn_mode_swap.text = "%s\n%s" % [
-			LocalizationManager.tr_key("MODE_SWAP_TITLE"),
-			LocalizationManager.tr_key("MODE_SWAP_SUB", {"best": SaveManager.get_arcade_best_score("swap")})
-		]
-	if is_instance_valid(_btn_mode_shooter):
-		_btn_mode_shooter.text = "%s\n%s" % [
-			LocalizationManager.tr_key("MODE_SHOOTER_TITLE"),
-			LocalizationManager.tr_key("MODE_SHOOTER_SUB", {"best": SaveManager.get_arcade_best_score("shooter")})
-		]
-	if is_instance_valid(_btn_mode_fit):
-		_btn_mode_fit.text = "%s\n%s" % [
-			LocalizationManager.tr_key("MODE_FIT_TITLE"),
-			LocalizationManager.tr_key("MODE_FIT_SUB", {"best": SaveManager.get_arcade_best_score("fit")})
-		]
-	if is_instance_valid(_btn_mode_merge):
-		_btn_mode_merge.text = "%s\n%s" % [
-			LocalizationManager.tr_key("MODE_MERGE_TITLE"),
-			LocalizationManager.tr_key("MODE_MERGE_SUB", {"best": SaveManager.get_arcade_best_score("merge")})
-		]
-	if is_instance_valid(_btn_mode_sort):
-		_btn_mode_sort.text = "%s\n%s" % [
-			LocalizationManager.tr_key("MODE_SORT_TITLE"),
-			LocalizationManager.tr_key("MODE_SORT_SUB", {"best": SaveManager.get_arcade_best_score("sort")})
-		]
-	if is_instance_valid(_btn_mode_memory):
-		_btn_mode_memory.text = "%s\n%s" % [
-			LocalizationManager.tr_key("MODE_MEMORY_TITLE"),
-			LocalizationManager.tr_key("MODE_MEMORY_SUB", {"best": SaveManager.get_arcade_best_score("memory")})
-		]
+	_refresh_mode_hub_cards()
+	if is_instance_valid(_modal_mode_guide) and _modal_mode_guide.visible and _guide_mode_key != "":
+		_populate_mode_guide(_guide_mode_key, _guide_launch_on_confirm)
 	_btn_levels.text = LocalizationManager.tr_key("BTN_LEVELS")
 	if is_instance_valid(_btn_lab):
 		_btn_lab.text = LocalizationManager.tr_key("BTN_LAB")
@@ -4410,10 +4664,10 @@ func _refresh_texts() -> void:
 	if is_instance_valid(_btn_quests):
 		if unclaimed > 0:
 			_btn_quests.text = LocalizationManager.tr_key("BTN_QUESTS_READY", {"count": unclaimed})
-			_style_button(_btn_quests, Color(0.94, 0.56, 0.08), Color(1.0, 0.66, 0.16), Color.WHITE, 28, 18, 8, 6)
+			_style_button(_btn_quests, Color(0.94, 0.56, 0.08), Color(1.0, 0.66, 0.16), Color.WHITE, 31, 18, 10, 6)
 		else:
 			_btn_quests.text = LocalizationManager.tr_key("BTN_QUESTS")
-			_style_button(_btn_quests, Color(0.86, 0.54, 0.12), Color(0.94, 0.62, 0.18), Color.WHITE, 28, 18, 8, 6)
+			_style_button(_btn_quests, Color(0.86, 0.54, 0.12), Color(0.94, 0.62, 0.18), Color.WHITE, 31, 18, 10, 6)
 	_btn_endless.text = LocalizationManager.tr_key("BTN_ENDLESS")
 	_btn_daily.text = LocalizationManager.tr_key("BTN_DAILY")
 	_btn_almanac.text = LocalizationManager.tr_key("BTN_ALMANAC")
@@ -4428,6 +4682,8 @@ func _refresh_texts() -> void:
 	_lbl_score_title.text = LocalizationManager.tr_key("HUD_SCORE")
 	_lbl_moves_title.text = LocalizationManager.tr_key("HUD_MOVES")
 	_lbl_pulse_label.text = LocalizationManager.tr_key("HUD_PULSE")
+	if is_instance_valid(_btn_game_guide):
+		_btn_game_guide.text = LocalizationManager.tr_key("HUD_BTN_GUIDE")
 	_btn_pause.text = LocalizationManager.tr_key("BTN_PAUSE")
 	_btn_game_retry.text = LocalizationManager.tr_key("BTN_RETRY")
 	_refresh_hud()

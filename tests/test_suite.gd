@@ -46,6 +46,7 @@ func _process(_delta: float) -> bool:
 	_test_smooth_animations_and_xl_readability()
 	_test_v33_concurrent_swap_skill_shooter_and_fever()
 	_test_v34_eight_mode_sanctuary_hub()
+	_test_v35_android_touch_guard_tutorials_and_medals()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1198,7 +1199,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.4.0", "App version is 3.4.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.5.0", "App version is 3.5.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -2013,7 +2014,7 @@ func _test_v34_eight_mode_sanctuary_hub() -> void:
 	_assert_eq(int(mem_game.get("wave")), 2, "advance_to_next_boss starts Wave 2 Villain Boss")
 	mem_game.queue_free()
 
-	# 6. MainController 8-Mode Sanctuary Super-Hub (2-Page 2x2 Switcher + All 7 Arcade Modes Launch)
+	# 6. MainController Unified All-8-Games Numbered Hub + All 7 Arcade Modes Launch
 	var main_packed: PackedScene = load("res://scenes/main.tscn")
 	var main_inst: Control = main_packed.instantiate()
 	main_inst.set("_skip_splash", true)
@@ -2022,11 +2023,10 @@ func _test_v34_eight_mode_sanctuary_hub() -> void:
 	root.add_child(main_inst)
 	main_inst.show_screen("menu")
 
-	_assert_true((main_inst.get("_mode_grid_p1") as Control).visible, "Menu starts on Pack 1/2 (Chain, Block, Swap, Shooter)")
-	_assert_true(not (main_inst.get("_mode_grid_p2") as Control).visible, "Pack 2/2 grid is initially hidden so 0 vertical pixels are added")
-	main_inst.call("set_menu_mode_page", 1)
-	_assert_true(not (main_inst.get("_mode_grid_p1") as Control).visible, "Switching to Pack 2/2 hides Pack 1/2 grid")
-	_assert_true((main_inst.get("_mode_grid_p2") as Control).visible, "Switching to Pack 2/2 reveals Fit, Merge, Sort, Memori")
+	_assert_true((main_inst.get("_mode_grid_all") as Control).visible, "Menu displays unified 2x4 grid of all 8 games")
+	for btn_name in ["_btn_play", "_btn_mode_block", "_btn_mode_swap", "_btn_mode_shooter", "_btn_mode_fit", "_btn_mode_merge", "_btn_mode_sort", "_btn_mode_memory"]:
+		var mbtn: Control = main_inst.get(btn_name)
+		_assert_true(mbtn != null and mbtn.is_visible_in_tree(), "Numbered game button visible on front menu: " + btn_name)
 
 	for mkey in ["fit", "merge", "sort", "memory"]:
 		var gnode: Control = main_inst.call("start_arcade_mode", mkey, 34010)
@@ -2039,6 +2039,191 @@ func _test_v34_eight_mode_sanctuary_hub() -> void:
 	for p in [tmp_save, tmp_bak]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _send_android_tap_with_emulated_mouse(target_ctrl: Control, method_name: String, pos: Vector2) -> void:
+	# Reproduces exact Android Godot runtime sequence when emulate_mouse_from_touch=true:
+	# 1) InputEventScreenTouch(pressed=true) -> 2) Emulated InputEventMouseButton(pressed=true)
+	# -> 3) InputEventScreenTouch(pressed=false) -> 4) Emulated InputEventMouseButton(pressed=false)
+	var st_down := InputEventScreenTouch.new()
+	st_down.index = 0
+	st_down.pressed = true
+	st_down.position = pos
+	target_ctrl.call(method_name, st_down)
+
+	var mb_down := InputEventMouseButton.new()
+	mb_down.button_index = MOUSE_BUTTON_LEFT
+	mb_down.pressed = true
+	mb_down.position = pos
+	target_ctrl.call(method_name, mb_down)
+
+	var st_up := InputEventScreenTouch.new()
+	st_up.index = 0
+	st_up.pressed = false
+	st_up.position = pos
+	target_ctrl.call(method_name, st_up)
+
+	var mb_up := InputEventMouseButton.new()
+	mb_up.button_index = MOUSE_BUTTON_LEFT
+	mb_up.pressed = false
+	mb_up.position = pos
+	target_ctrl.call(method_name, mb_up)
+
+
+func _test_v35_android_touch_guard_tutorials_and_medals() -> void:
+	# 1. CRITICAL REGRESSION: Android Touch + Emulated Mouse Double-Fire Guard on Nadi Sort!
+	var sort_script: GDScript = load("res://scripts/arcade/nadi_sort_game.gd")
+	var sort_g: Control = sort_script.new()
+	sort_g.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	sort_g.size = Vector2(980, 1460)
+	root.add_child(sort_g)
+	sort_g.call("setup_game", 35001)
+	var test_tubes: Array = [
+		["brain", "brain", "brain", "heart"],
+		["heart", "heart", "heart"],
+		["lungs", "lungs", "lungs", "brain"],
+		[],
+		[]
+	]
+	sort_g.set("tubes", test_tubes)
+	sort_g.set("goal_pure_tubes", 3)
+	sort_g.set("sealed_tube_idx", -1)
+	sort_g.call("_recompute_geometry")
+	var rects: Array = sort_g.get("_tube_rects")
+	var t0_center: Vector2 = (rects[0] as Rect2).get_center()
+	var t1_center: Vector2 = (rects[1] as Rect2).get_center()
+	var t3_center: Vector2 = (rects[3] as Rect2).get_center()
+
+	# Single Android tap on Tube 0 MUST select Tube 0 and NOT immediately deselect via emulated MouseButton!
+	_send_android_tap_with_emulated_mouse(sort_g, "_on_canvas_gui_input", t0_center)
+	_assert_eq(int(sort_g.get("selected_tube")), 0, "Android single tap selects Tube 0 without emulated-mouse deselection")
+
+	# Second Android tap on Tube 1 MUST pour top heart from Tube 0 into Tube 1!
+	_send_android_tap_with_emulated_mouse(sort_g, "_on_canvas_gui_input", t1_center)
+	_assert_eq(((sort_g.get("tubes") as Array)[1] as Array).size(), 4, "Second Android tap pours heart onto Tube 1 to complete 4/4 pure tube")
+
+	# Drag-to-Pour test: drag top brain from Tube 2 directly onto Tube 0!
+	var t2_center: Vector2 = (rects[2] as Rect2).get_center()
+	var st_p := InputEventScreenTouch.new()
+	st_p.index = 0
+	st_p.pressed = true
+	st_p.position = t2_center
+	sort_g.call("_on_canvas_gui_input", st_p)
+	var sd_m := InputEventScreenDrag.new()
+	sd_m.index = 0
+	sd_m.position = t0_center
+	sort_g.call("_on_canvas_gui_input", sd_m)
+	var st_r := InputEventScreenTouch.new()
+	st_r.index = 0
+	st_r.pressed = false
+	st_r.position = t0_center
+	sort_g.call("_on_canvas_gui_input", st_r)
+	_assert_eq(((sort_g.get("tubes") as Array)[0] as Array).size(), 4, "Drag-to-pour transfers brain from Tube 2 to complete Tube 0")
+	var _unused_c := t3_center
+
+	# Hint solver test on a fresh wave
+	sort_g.call("generate_wave", 2)
+	var h_pair: Array = sort_g.call("trigger_hint")
+	_assert_eq(h_pair.size(), 2, "Nadi Sort trigger_hint finds a valid [from, to] pour pair")
+	_assert_true(bool(sort_g.call("can_pour", int(h_pair[0]), int(h_pair[1]))), "Hint move is legal according to can_pour")
+	sort_g.queue_free()
+
+	# 2. Android Touch + Emulated Mouse Guard on Nadi Shooter Cannon Swap & Nadi Memori Card Flip!
+	var shooter_script: GDScript = load("res://scripts/arcade/nadi_shooter_game.gd")
+	var sh_g: Control = shooter_script.new()
+	sh_g.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	sh_g.size = Vector2(980, 1460)
+	root.add_child(sh_g)
+	sh_g.call("setup_game", 35002)
+	sh_g.call("_on_resized")
+	sh_g.set("current_organ", "heart")
+	sh_g.set("next_organ", "lungs")
+	var lpos: Vector2 = sh_g.get("launcher_pos")
+	_send_android_tap_with_emulated_mouse(sh_g, "_on_canvas_gui_input", lpos)
+	_assert_eq(str(sh_g.get("current_organ")), "lungs", "Android tap on Nadi Shooter launcher swaps bubble ONCE (no double-swap cancel)")
+	sh_g.queue_free()
+
+	# 3. Nadi Fit Golden Full-Line Hover Preview Glow!
+	var fit_script: GDScript = load("res://scripts/arcade/nadi_fit_game.gd")
+	var fit_g: Control = fit_script.new()
+	fit_g.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	fit_g.size = Vector2(980, 1460)
+	root.add_child(fit_g)
+	fit_g.call("setup_game", 35003, false)
+	fit_g.call("clear_grid")
+	for c in range(7):
+		fit_g.call("set_organ_cell", Vector2i(c, 2), "heart")
+	fit_g.call("set_custom_tray_piece", 0, [Vector2i(0, 0)], "heart", "")
+	fit_g.set("_drag_slot", 0)
+	fit_g.set("_drag_moved", true)
+	fit_g.set("_hover_anchor", Vector2i(7, 2))
+	fit_g.set("_hover_valid", true)
+	var hover_comp: Dictionary = fit_g.call("get_hover_completable_lines")
+	_assert_true(2 in (hover_comp.get("rows", []) as Array), "Nadi Fit highlights row 2 in gold when hovered block completes the row")
+	fit_g.queue_free()
+
+	# 4. 3-Tier Sanctuary Medals + v3.4 Save Backward Compatibility + 1-Page Pre-Game Tutorial Modal!
+	var tmp_save := "user://test_v35_medals_guide.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+	_save_mgr.set_test_save_path(tmp_save)
+	var legacy_v34: Dictionary = _save_mgr.create_default_data()
+	legacy_v34.erase("arcade_medals")
+	legacy_v34["arcade_best_scores"]["sort"] = 3500 # Silver threshold (3200)
+	legacy_v34["checksum"] = _save_mgr._compute_checksum(legacy_v34)
+	var wf := FileAccess.open(tmp_save, FileAccess.WRITE)
+	wf.store_string(JSON.stringify(legacy_v34))
+	wf.close()
+
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "v3.4 save without arcade_medals loads cleanly into v3.5")
+	_assert_eq(int(_save_mgr.get_arcade_medal_tier("sort")), 2, "Existing 3500 score in Nadi Sort automatically maps to Silver Medal (tier 2)")
+
+	var charms_pre := int(_save_mgr.get_sanctuary_charms())
+	var coins_pre := int(_save_mgr.get_wellness_coins())
+	var gold_rec: Dictionary = _save_mgr.record_arcade_score("swap", 9200)
+	_assert_eq(int(gold_rec.get("medal_tier", 0)), 3, "9200 score in Nadi Swap unlocks Gold Medal (tier 3)")
+	_assert_eq(int(gold_rec.get("new_medal_tier", 0)), 3, "First-time Gold Medal reports new_medal_tier=3")
+	_assert_eq(int(gold_rec.get("medal_coins", 0)), 400, "Unlocking Bronze+Silver+Gold together awards 60+120+220 = 400 bonus coins")
+	_assert_eq(int(_save_mgr.get_sanctuary_charms()), charms_pre + 3, "Unlocking all 3 medal tiers awards +3 Sanctuary Charms")
+	_assert_true(int(_save_mgr.get_wellness_coins()) >= coins_pre + 400, "Medal bonus coins added to SaveManager")
+
+	var repeat_rec: Dictionary = _save_mgr.record_arcade_score("swap", 9300)
+	_assert_eq(int(repeat_rec.get("new_medal_tier", -1)), 0, "Subsequent high score does not double-award claimed Gold Medal")
+
+	# Test 1-Page Pre-Game Tutorial Modal flow on MainController
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	main_inst.show_screen("menu")
+
+	main_inst.call("request_start_game_mode", "sort")
+	var guide_modal: Control = main_inst.get("_modal_mode_guide")
+	_assert_true(guide_modal != null and guide_modal.visible, "Selecting 7. Nadi Sort opens 1-page visual pre-game tutorial card")
+	var step1_lbl: Label = main_inst.get("_lbl_guide_step1")
+	_assert_true(step1_lbl.text.length() > 15, "1-page tutorial populates localized step-by-step instructions")
+
+	# Check "skip next time", confirm -> launches Nadi Sort AND persists skip preference!
+	var skip_chk: CheckBox = main_inst.get("_chk_guide_skip")
+	skip_chk.button_pressed = true
+	main_inst.call("confirm_mode_guide")
+	_assert_eq(str(main_inst.get("_current_screen")), "arcade", "Confirming 1-page tutorial launches Nadi Sort immediately")
+	_assert_eq(str(main_inst.get("_active_arcade_mode")), "sort", "Active arcade mode is sort")
+	_save_mgr.load_save()
+	_assert_true(bool(_save_mgr.get_setting("skip_guide_sort", false)), "skip_guide_sort setting persists across save reload")
+
+	main_inst.queue_free()
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
 
 
 

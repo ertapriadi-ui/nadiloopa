@@ -1665,25 +1665,35 @@ func _end_pointer_up(pos: Vector2) -> void:
 		_board_canvas.queue_redraw()
 
 
+var _seen_touch_input: bool = false
+
+
+func reset_touch_guard_for_test() -> void:
+	_seen_touch_input = false
+	_reset_drag_state()
+
+
 func _on_canvas_gui_input(event: InputEvent) -> void:
 	if is_game_over or is_paused or moves_left <= 0:
 		return
 	if event is InputEventScreenTouch:
+		_seen_touch_input = true
 		var st := event as InputEventScreenTouch
 		if st.pressed and _drag_touch_idx == -1:
 			_begin_pointer_down(st.position, st.index)
 		elif not st.pressed and st.index == _drag_touch_idx:
 			_end_pointer_up(st.position)
 	elif event is InputEventScreenDrag:
+		_seen_touch_input = true
 		var sd := event as InputEventScreenDrag
 		if _drag_active and sd.index == _drag_touch_idx:
 			_update_pointer_drag(sd.position)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	elif not _seen_touch_input and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and _drag_touch_idx == -1:
 			_begin_pointer_down(event.position, -99)
 		elif not event.pressed and _drag_touch_idx == -99:
 			_end_pointer_up(event.position)
-	elif event is InputEventMouseMotion and _drag_active and _drag_touch_idx == -99:
+	elif not _seen_touch_input and event is InputEventMouseMotion and _drag_active and _drag_touch_idx == -99:
 		_update_pointer_drag(event.position)
 
 
