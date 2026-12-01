@@ -65,6 +65,10 @@ var fever_timer: float = 0.0
 var fever_triggers: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var second_wind_used: bool = false
+var difficulty: String = "medium"
+var _perks: Dictionary = {}
+var _fever_max_dur: float = FEVER_DURATION_SEC
 var force_animate_in_tests: bool = false
 
 var current_drop: Dictionary = {"kind": "organ", "tier": 0}
@@ -299,6 +303,11 @@ func setup_game(seed_val: int = 0) -> void:
 	else:
 		rng.randomize()
 
+	var sm := get_node_or_null("/root/SaveManager")
+	_perks = OrganPerks.from_save_manager(sm)
+	difficulty = str(_perks.get("difficulty", "medium"))
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+
 	balls.clear()
 	_shockwaves.clear()
 	_next_ball_id = 1
@@ -318,6 +327,7 @@ func setup_game(seed_val: int = 0) -> void:
 	_overflow_warn_ratio = 0.0
 	is_game_over = false
 	is_paused = false
+	second_wind_used = false
 	_aim_active = false
 	_aim_touch_id = -1
 	_set_fever_audio(false)
@@ -376,7 +386,8 @@ func count_toxins() -> int:
 
 
 func _roll_next_drop() -> Dictionary:
-	if drops_count > 0 and drops_count % 9 == 0:
+	var cat_every := 7 if difficulty == "easy" else (9 if difficulty == "medium" else 11)
+	if drops_count > 0 and drops_count % cat_every == 0:
 		return {"kind": "catalyst", "tier": 1}
 	var max_spawn_t := mini(3, maxi(1, highest_tier_reached - 1))
 	return {"kind": "organ", "tier": rng.randi_range(0, max_spawn_t)}
@@ -413,8 +424,9 @@ func drop_current_at_ratio(x_ratio: float = -1.0) -> int:
 	drops_count += 1
 	_drop_cooldown = DROP_COOLDOWN_SEC
 
-	# Periodically drop a small Villain Toxin challenge on opposite side every 8 drops!
-	if drops_count % 8 == 0 and count_toxins() < 3:
+	var tox_every := 11 if difficulty == "easy" else (8 if difficulty == "medium" else 6)
+	var max_tox := 2 if difficulty == "easy" else (3 if difficulty == "medium" else 4)
+	if drops_count % tox_every == 0 and count_toxins() < max_tox:
 		var tox_x := jar_rect.position.x + jar_rect.size.x * (0.24 if drop_x_ratio > 0.5 else 0.76)
 		var ts := str(TOXIN_SPRITES[rng.randi_range(0, TOXIN_SPRITES.size() - 1)])
 		spawn_ball_direct("toxin", 1, Vector2(tox_x, drop_spawn_y - 24.0), ts)
@@ -633,14 +645,18 @@ func _execute_merge_event(ev: Dictionary) -> void:
 		var _unused := spawned_id
 
 	if not is_fever_active():
-		var gain := 0.22 + (0.28 if new_tier >= 5 or new_tier < 0 else 0.0) + float(purified_now) * 0.12
+		var gain := (0.22 + (0.28 if new_tier >= 5 or new_tier < 0 else 0.0) + float(purified_now) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
+		if mtype == "catalyst":
+			gain += float(_perks.get("liver_bloom_fever_bonus", 0.0))
 		fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
 		if fever_gauge >= 1.0 or merge_combo >= 4 or new_tier == 6 or new_tier < 0:
 			_ignite_fever_mode()
 
 	var fever_mult := 2.0 if is_fever_active() else 1.0
 	var combo_m := 1.0 + float(maxi(0, merge_combo - 1)) * 0.25
-	var pts := int(round(float(base_pts + purified_now * 160) * combo_m * fever_mult * _organ_mult()))
+	var tox_unit := 160 + int(_perks.get("muscle_toxin_score_bonus", 0))
+	var cat_bonus := int(_perks.get("liver_bloom_score_bonus", 0)) if mtype == "catalyst" else 0
+	var pts := int(round(float(base_pts + cat_bonus + purified_now * tox_unit) * combo_m * fever_mult * _organ_mult()))
 	score += pts
 
 	var sw_col: Color = TIER_COLORS[clampi(new_tier if new_tier >= 0 else 6, 0, 6)]
@@ -670,7 +686,8 @@ func _execute_merge_event(ev: Dictionary) -> void:
 
 func _ignite_fever_mode() -> void:
 	fever_gauge = 0.0
-	fever_timer = FEVER_DURATION_SEC
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+	fever_timer = _fever_max_dur
 	fever_triggers += 1
 	_set_fever_audio(true)
 	_play_sfx("fever_fanfare", 1.0, 0.0)
@@ -681,6 +698,31 @@ func _ignite_fever_mode() -> void:
 			_loc_tr("FEVER_BANNER_START"),
 			Color(1.0, 0.88, 0.24)
 		)
+
+
+func apply_second_wind() -> bool:
+	if not is_game_over or second_wind_used:
+		return false
+	second_wind_used = true
+	is_game_over = false
+	is_paused = false
+	_overflow_warn_ratio = 0.0
+	var mid_y := jar_rect.position.y + jar_rect.size.y * 0.52
+	for i in range(balls.size() - 1, -1, -1):
+		var b: Dictionary = balls[i]
+		var bpos: Vector2 = b.get("pos", Vector2.ZERO)
+		if str(b.get("kind", "")) == "toxin" or bpos.y < mid_y or int(b.get("tier", 0)) <= 2:
+			balls.remove_at(i)
+		else:
+			b["above_rim_sec"] = 0.0
+	current_drop = {"kind": "catalyst", "tier": 1}
+	_update_swap_label()
+	_play_sfx("victory", 1.06)
+	_haptic(30)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
 
 
 func _trigger_game_over(reason_key: String) -> void:
@@ -903,7 +945,7 @@ func _draw_canvas() -> void:
 	var f_bg := Color(0.24, 0.12, 0.02, 0.90) if fever_on else Color(0.04, 0.18, 0.22, 0.86)
 	var f_bd := Color(1.0, 0.86, 0.26, 0.98) if fever_on else Color(0.56, 0.88, 0.80, 0.72)
 	_board_canvas.draw_style_box(_make_panel_box(f_bg, 18, f_bd, 3, 0, 0), _fever_bar_rect)
-	var f_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var f_ratio := clampf(fever_timer / maxf(1.0, _fever_max_dur), 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
 	if f_ratio > 0.01:
 		var iw := (_fever_bar_rect.size.x - 8.0) * f_ratio
 		_board_canvas.draw_style_box(_make_panel_box(Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78), 14, Color.TRANSPARENT, 0, 0, 0), Rect2(_fever_bar_rect.position + Vector2(4, 4), Vector2(maxf(14.0, iw), _fever_bar_rect.size.y - 8.0)))

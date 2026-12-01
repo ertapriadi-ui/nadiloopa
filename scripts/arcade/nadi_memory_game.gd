@@ -69,6 +69,10 @@ var flipped_indices: Array[int] = []
 var last_drawn_fact: Dictionary = {}
 var is_game_over: bool = false
 var is_paused: bool = false
+var second_wind_used: bool = false
+var difficulty: String = "medium"
+var _perks: Dictionary = {}
+var _fever_max_dur: float = FEVER_DURATION_SEC
 var force_animate_in_tests: bool = false
 
 var _boss_hit_flash: float = 0.0
@@ -358,6 +362,11 @@ func setup_game(seed_val: int = 0) -> void:
 	else:
 		rng.randomize()
 
+	var sm := get_node_or_null("/root/SaveManager")
+	_perks = OrganPerks.from_save_manager(sm)
+	difficulty = str(_perks.get("difficulty", "medium"))
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+
 	score = 0
 	wave = 1
 	pulse_hp = 100
@@ -370,6 +379,7 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	second_wind_used = false
 	_projectiles.clear()
 	_set_fever_audio(false)
 	if is_instance_valid(_fact_overlay):
@@ -381,20 +391,23 @@ func setup_game(seed_val: int = 0) -> void:
 
 func _start_boss_wave(wave_num: int) -> void:
 	wave = maxi(1, wave_num)
+	var base_hp := 120
 	if wave == 1:
 		cols = 4
 		rows = 3
-		boss_max_hp = 120
+		base_hp = 120
 	elif wave <= 3:
 		cols = 4
 		rows = 4
-		boss_max_hp = 160 + (wave - 2) * 35
+		base_hp = 160 + (wave - 2) * 35
 	else:
 		cols = 4
 		rows = 5
-		boss_max_hp = 220 + (wave - 4) * 40
+		base_hp = 220 + (wave - 4) * 40
+	var hp_mult := 0.85 if difficulty == "easy" else (1.18 if difficulty == "hard" else 1.0)
+	boss_max_hp = maxi(60, int(round(float(base_hp) * hp_mult)))
 	boss_hp = boss_max_hp
-	_deal_new_card_deck(PEEK_DURATION_SEC)
+	_deal_new_card_deck(PEEK_DURATION_SEC + float(_perks.get("brain_peek_bonus_sec", 0.0)))
 
 
 func _deal_new_card_deck(peek_sec: float) -> void:
@@ -527,7 +540,10 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 	_play_combo_scale(match_streak)
 
 	if not is_fever_active():
-		fever_gauge = clampf(fever_gauge + 0.34, 0.0, 1.0)
+		var gain := 0.34 * float(_perks.get("lungs_fever_gain_mult", 1.0))
+		if kind == "heal":
+			gain += float(_perks.get("liver_bloom_fever_bonus", 0.0))
+		fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
 		if fever_gauge >= 1.0 or match_streak >= 3:
 			_ignite_fever_mode()
 
@@ -538,16 +554,23 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 	if kind == "heal":
 		healthy_heals += 1
 		var before_hp := pulse_hp
-		pulse_hp = mini(100, pulse_hp + HEAL_BONUS_HP)
+		var bonus_hp := HEAL_BONUS_HP + int(_perks.get("stomach_care_energy_bonus", 0))
+		pulse_hp = mini(100, pulse_hp + bonus_hp)
 		healed = pulse_hp - before_hp
 		dmg = int(round(28.0 * fever_mult))
 		_play_sfx("shield_activate", 1.12)
 	else:
 		var olv := _organ_level(sprite)
-		dmg = int(round(float(35 + olv * 7) * fever_mult))
+		dmg = int(round(float(35 + olv * 7) * float(_perks.get("muscle_boss_dmg_mult", 1.0)) * fever_mult))
 		_play_sfx("match_large" if dmg >= 60 else "match_small", 1.10)
 
 	boss_hp = maxi(0, boss_hp - dmg)
+	if kind != "heal" and boss_hp > 0:
+		var heart_heal := int(_perks.get("heart_memory_hp_heal", 0))
+		if heart_heal > 0:
+			var prev_hp := pulse_hp
+			pulse_hp = mini(100, pulse_hp + heart_heal)
+			healed += pulse_hp - prev_hp
 	_boss_hit_flash = 0.26
 	_haptic(24)
 
@@ -574,7 +597,7 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 		_on_boss_defeated()
 	elif count_unmatched_pairs() == 0:
 		# All cards cleared while Boss still has HP -> deal a fresh deck cleanly!
-		_deal_new_card_deck(1.6)
+		_deal_new_card_deck(1.6 + float(_perks.get("brain_peek_bonus_sec", 0.0)))
 
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
@@ -594,7 +617,8 @@ func _complete_mismatch_step() -> void:
 			cards[idx]["face_up"] = false
 	flipped_indices.clear()
 	match_streak = 0
-	pulse_hp = maxi(0, pulse_hp - MISMATCH_HP_COST)
+	var hp_cost := 6 if difficulty == "easy" else (10 if difficulty == "hard" else MISMATCH_HP_COST)
+	pulse_hp = maxi(0, pulse_hp - hp_cost)
 	_play_sfx("invalid_path", 1.0, -2.5)
 	_haptic(16)
 	phase = "ready"
@@ -646,13 +670,36 @@ func advance_to_next_boss() -> void:
 
 func _ignite_fever_mode() -> void:
 	fever_gauge = 0.0
-	fever_timer = FEVER_DURATION_SEC
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+	fever_timer = _fever_max_dur
 	fever_triggers += 1
 	_set_fever_audio(true)
 	_play_sfx("fever_fanfare", 1.0, 0.0)
 	_haptic(36)
 	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
 		_vfx.spawn_combo_banner(Vector2(_board_canvas.size.x * 0.5, _boss_box_rect.end.y + 40.0), _loc_tr("FEVER_BANNER_START"), Color(1.0, 0.88, 0.24))
+
+
+func apply_second_wind() -> bool:
+	if not is_game_over or second_wind_used:
+		return false
+	second_wind_used = true
+	is_game_over = false
+	is_paused = false
+	pulse_hp = mini(100, maxi(60, pulse_hp + 60))
+	flipped_indices.clear()
+	for c in cards:
+		if not bool(c.get("matched", false)):
+			c["face_up"] = true
+			c["flip_vis"] = 1.0
+	phase = "peek"
+	phase_timer = 1.4 + float(_perks.get("brain_peek_bonus_sec", 0.0))
+	_play_sfx("victory", 1.06)
+	_haptic(30)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
 
 
 func _trigger_game_over(reason_key: String) -> void:
@@ -827,7 +874,7 @@ func _draw_canvas() -> void:
 
 	# 1. Fever Strip
 	var fever_on := is_fever_active()
-	var f_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var f_ratio := clampf(fever_timer / maxf(1.0, _fever_max_dur), 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
 	var f_txt := _loc_tr("FEVER_CHIP_ACTIVE", {"sec": "%.1f" % fever_timer}) if fever_on else _loc_tr("FEVER_CHIP_GAUGE", {"pct": int(round(fever_gauge * 100.0))})
 	_draw_bar(_fever_bar_rect, f_ratio, Color(0.96, 0.58, 0.08, 0.90) if fever_on else Color(0.10, 0.58, 0.48, 0.82), f_txt)
 

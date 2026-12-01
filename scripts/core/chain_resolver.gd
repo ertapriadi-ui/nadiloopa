@@ -95,8 +95,10 @@ static func resolve_turn(board: BoardState, chain: Array[Vector2i], level_def: D
 	if is_loop_chain:
 		raw_chain_score = int(round(float(raw_chain_score) * 1.5))
 	var upgrades: Dictionary = progress.get("organ_upgrades", {})
-	var org_lv := clampi(int(upgrades.get(organ_type, 1)), 1, 5)
-	var upgrade_mult := 1.0 + float(org_lv - 1) * 0.08
+	var captain_org := str(progress.get("captain_organ", ""))
+	var perks := OrganPerks.compute_active_perks(upgrades, captain_org, BoardState.current_difficulty)
+	var org_eff := OrganPerks.get_effective_tier(organ_type, upgrades, captain_org)
+	var upgrade_mult := (1.0 + org_eff * 0.08) * float(perks.get("diff_score_mult", 1.0))
 	var fever_mult := 2.0 if fever_active else 1.0
 	var chain_score := int(round(float(raw_chain_score) * streak_mult * fever_mult * upgrade_mult))
 
@@ -114,6 +116,10 @@ static func resolve_turn(board: BoardState, chain: Array[Vector2i], level_def: D
 	var healthy_bonus_score := 0
 	var healthy_energy := 0
 	var healthy_pulse_gain := 0
+	var perk_pulse_heal := 0
+	if unique_chain.size() >= long_thresh or is_loop_chain:
+		perk_pulse_heal = int(perks.get("heart_pulse_heal", 0))
+		healthy_pulse_gain += perk_pulse_heal
 	var healthy_popped: Array[Dictionary] = []
 	for ci in range(unique_chain.size()):
 		var cp: Vector2i = unique_chain[ci]
@@ -127,9 +133,10 @@ static func resolve_turn(board: BoardState, chain: Array[Vector2i], level_def: D
 			if nkind == "care" or nkind == "bloom":
 				cleared_set[nb] = true
 				board.clear_cell(nb)
-				var pts := 180 if nkind == "bloom" else 120
+				var pts := (180 + int(perks.get("liver_bloom_score_bonus", 0))) if nkind == "bloom" else (120 + int(perks.get("stomach_care_score_bonus", 0)))
+				var extra_e := int(perks.get("liver_bloom_energy_bonus", 0)) if nkind == "bloom" else int(perks.get("stomach_care_energy_bonus", 0))
 				healthy_bonus_score += pts
-				healthy_energy += 10
+				healthy_energy += 10 + extra_e
 				healthy_pulse_gain += 5
 				if nkind == "care":
 					progress["care_activated"] = int(progress.get("care_activated", 0)) + 1
@@ -265,7 +272,30 @@ static func resolve_turn(board: BoardState, chain: Array[Vector2i], level_def: D
 		progress["pulse_meter"] = max_pulse
 		progress["care_energy"] = mini(100, int(progress.get("care_energy", 0)) + 25)
 
-	var turn_score: int = chain_score + healthy_bonus_score + mega_bonus_score + int(pulse_res["bonus_score"])
+	# Kidneys Passive Detox Filter: chance on 5+ chain or Nadi Loop to auto-purify 1 Overload!
+	var detox_chance := float(perks.get("kidneys_detox_chance", 0.0))
+	if (ulen >= long_thresh or is_loop_chain) and detox_chance > 0.0 and rng.randf() < detox_chance:
+		var rem_ovs: Array[Vector2i] = []
+		for r_o in range(BoardState.ROWS):
+			for c_o in range(BoardState.COLS):
+				var op := Vector2i(c_o, r_o)
+				if not cleared_set.has(op) and str(board.get_cell(op).get("kind", "")) == "overload":
+					rem_ovs.append(op)
+		if not rem_ovs.is_empty():
+			var pick_ov: Vector2i = rem_ovs[rng.randi_range(0, rem_ovs.size() - 1)]
+			cleared_set[pick_ov] = true
+			board.clear_cell(pick_ov)
+			mega_overloads_destroyed.append(pick_ov)
+			mega_cells.append(pick_ov)
+			progress["overloads_neutralized"] = int(progress.get("overloads_neutralized", 0)) + 1
+			mega_bonus_score += 140
+
+	var total_tox_cleared := int(pulse_res["overloads_neutralized"]) + mega_overloads_destroyed.size()
+	var muscle_tox_bonus := total_tox_cleared * int(perks.get("muscle_toxin_score_bonus", 0))
+	if bool(level_def.get("is_boss", false)) and float(perks.get("muscle_boss_dmg_mult", 1.0)) > 1.0:
+		muscle_tox_bonus += int(round(float(chain_score) * (float(perks.get("muscle_boss_dmg_mult", 1.0)) - 1.0)))
+
+	var turn_score: int = chain_score + healthy_bonus_score + mega_bonus_score + muscle_tox_bonus + int(pulse_res["bonus_score"])
 	progress["score"] = int(progress.get("score", 0)) + turn_score
 
 	HazardSystem.tick_restrictions(board)
@@ -333,6 +363,7 @@ static func resolve_turn(board: BoardState, chain: Array[Vector2i], level_def: D
 		"health_event": health_event,
 		"healthy_popped": healthy_popped,
 		"healthy_bonus_score": healthy_bonus_score,
+		"perk_pulse_heal": perk_pulse_heal,
 		"streak": streak,
 		"streak_mult": streak_mult,
 		"is_large_match": cleared_organ_count >= long_thresh,

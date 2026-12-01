@@ -78,6 +78,10 @@ var fever_triggers: int = 0
 var active_piece: bool = false
 var is_game_over: bool = false
 var is_paused: bool = false
+var second_wind_used: bool = false
+var difficulty: String = "medium"
+var _perks: Dictionary = {}
+var _fever_max_dur: float = FEVER_DURATION_SEC
 var force_animate_in_tests: bool = false
 
 # piece_organs = [top_organ, mid_organ, bottom_organ]
@@ -390,6 +394,11 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	else:
 		rng.randomize()
 
+	var sm := get_node_or_null("/root/SaveManager")
+	_perks = OrganPerks.from_save_manager(sm)
+	difficulty = str(_perks.get("difficulty", "medium"))
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+
 	score = 0
 	speed_level = 1
 	organs_cleared = 0
@@ -402,6 +411,7 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	second_wind_used = false
 	_fall_accum = 0.0
 	_cycle_anim_t = 0.0
 	_land_squash_t = 0.0
@@ -412,7 +422,10 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	clear_grid()
 	if spawn_initial_toxins:
 		set_toxin_cell(Vector2i(1, ROWS - 1), "overload")
-		set_toxin_cell(Vector2i(4, ROWS - 1), "overload_soda")
+		if difficulty != "easy":
+			set_toxin_cell(Vector2i(4, ROWS - 1), "overload_soda")
+		if difficulty == "hard":
+			set_toxin_cell(Vector2i(2, ROWS - 1), "overload_snack")
 
 	next_organs = _roll_triplet()
 	_spawn_next_piece()
@@ -781,10 +794,22 @@ func resolve_board_cascades() -> Dictionary:
 		match_streak += 1
 		max_cascade = maxi(max_cascade, cascades)
 		var purified := find_adjacent_toxins(matched)
+		var kd_chance := float(_perks.get("kidneys_detox_chance", 0.0))
+		if matched.size() >= 4 and kd_chance > 0.0 and rng.randf() < kd_chance:
+			for r_kd in range(ROWS - 1, -1, -1):
+				var found_kd := false
+				for c_kd in range(COLS):
+					var kp := Vector2i(c_kd, r_kd)
+					if str(get_cell(kp).get("kind", "")) == "toxin" and kp not in purified:
+						purified.append(kp)
+						found_kd = true
+						break
+				if found_kd:
+					break
 
 		_play_combo_scale(maxi(cascades, match_streak))
 		if not is_fever_active():
-			var gain := 0.25 + float(maxi(0, cascades - 1)) * 0.14 + float(purified.size()) * 0.12
+			var gain := (0.25 + float(maxi(0, cascades - 1)) * 0.14 + float(purified.size()) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
 			fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
 			if fever_gauge >= 1.0 or cascades >= 3 or match_streak >= 4:
 				_ignite_fever_mode()
@@ -792,7 +817,7 @@ func resolve_board_cascades() -> Dictionary:
 		var fever_mult := 2.0 if is_fever_active() else 1.0
 		var step_mult := 1.0 + float(cascades - 1) * 0.55
 		var base_pts := matched.size() * 55 + maxi(0, matched.size() - 3) * 35
-		var tox_pts := purified.size() * 180
+		var tox_pts := purified.size() * (180 + int(_perks.get("muscle_toxin_score_bonus", 0)))
 		var step_score := int(round(float(base_pts + tox_pts) * step_mult * fever_mult * mult_lab))
 		score += step_score
 		score_gained += step_score
@@ -869,7 +894,8 @@ func resolve_board_cascades() -> Dictionary:
 
 func _ignite_fever_mode() -> void:
 	fever_gauge = 0.0
-	fever_timer = FEVER_DURATION_SEC
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+	fever_timer = _fever_max_dur
 	fever_triggers += 1
 	_set_fever_audio(true)
 	_play_sfx("fever_fanfare", 1.0, 0.0)
@@ -936,7 +962,12 @@ func _spawn_random_toxin() -> bool:
 
 
 func _get_fall_interval() -> float:
-	return maxf(0.24, 0.88 - float(speed_level - 1) * 0.065)
+	var base := maxf(0.24, 0.88 - float(speed_level - 1) * 0.065)
+	if difficulty == "easy":
+		return base * 1.22
+	if difficulty == "hard":
+		return maxf(0.20, base * 0.85)
+	return base
 
 
 func advance_animations(delta: float) -> void:
@@ -994,6 +1025,29 @@ func _process(delta: float) -> void:
 	if is_paused or (not is_visible_in_tree() and not force_animate_in_tests):
 		return
 	advance_animations(delta)
+
+
+func apply_second_wind() -> bool:
+	if not is_game_over or second_wind_used:
+		return false
+	second_wind_used = true
+	is_game_over = false
+	is_paused = false
+	_anim_queue.clear()
+	_fall_accum = 0.0
+	# Clear top 4 rows and bottom 4 rows, then compact gravity so player gets spacious breathing room!
+	for r in range(ROWS):
+		if r < 4 or r >= ROWS - 4:
+			for c in range(COLS):
+				set_empty_cell(Vector2i(c, r))
+	apply_gravity()
+	_spawn_next_piece()
+	_play_sfx("victory", 1.06)
+	_haptic(30)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
 
 
 func _trigger_game_over(reason_key: String) -> void:
@@ -1216,7 +1270,7 @@ func _draw_fever_strip() -> void:
 	var strip_sb := _make_panel_box(bg_col, 18, bd_col, 3, 0, 0)
 	_board_canvas.draw_style_box(strip_sb, _fever_bar_rect)
 
-	var fill_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var fill_ratio := clampf(fever_timer / maxf(1.0, _fever_max_dur), 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
 	if fill_ratio > 0.01:
 		var inner_w := (_fever_bar_rect.size.x - 8.0) * fill_ratio
 		var fill_col := Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78)

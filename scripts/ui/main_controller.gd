@@ -30,14 +30,27 @@ const ALMANAC_CARDS := [
 	["muscle", "ALMANAC_CARD_MUSCLE"],
 	["liver", "ALMANAC_CARD_LIVER"],
 	["care", "ALMANAC_CARD_CARE"],
-	["bloom", "ALMANAC_CARD_BLOOM"],
-	["overload", "ALMANAC_CARD_OVERLOAD"],
-	["overload_armor", "ALMANAC_CARD_ARMOR"]
+	["bloom", "ALMANAC_CARD_BLOOM"]
+]
+
+const ALMANAC_VILLAIN_CARDS := [
+	["tile", "overload", "ALMANAC_CARD_OVERLOAD"],
+	["tile", "overload_soda", "ALMANAC_VILLAIN_SODA"],
+	["tile", "overload_snack", "ALMANAC_VILLAIN_SNACK"],
+	["tile", "overload_smoke", "ALMANAC_VILLAIN_SMOKE"],
+	["tile", "overload_armor", "ALMANAC_CARD_ARMOR"],
+	["event", "junk_feast", "ALMANAC_BOSS_JUNK"],
+	["event", "all_nighter", "ALMANAC_BOSS_SLEEP"],
+	["event", "screen_marathon", "ALMANAC_BOSS_SCREEN"],
+	["event", "wildfire_haze", "ALMANAC_BOSS_HAZE"],
+	["event", "binge_drinking", "ALMANAC_BOSS_DRINK"]
 ]
 
 const ACHIEVEMENT_KEYS := [
 	"ACH_FIRST_WIN", "ACH_CH1", "ACH_LOOP_1", "ACH_LOOP_10", "ACH_ABILITY_1",
-	"ACH_OVERLOAD_20", "ACH_HALFWAY", "ACH_ENDLESS_5", "ACH_DAILY_1", "ACH_MASTER_100"
+	"ACH_OVERLOAD_20", "ACH_HALFWAY", "ACH_ENDLESS_5", "ACH_DAILY_1", "ACH_MASTER_100",
+	"ACH_FEVER_1", "ACH_ARCADE_MEDAL_1", "ACH_ARCADE_GOLD_1", "ACH_ALL_8_MODES", "ACH_CIRCUIT_1",
+	"ACH_CAPTAIN_MAX", "ACH_SCHOLAR_25", "ACH_SCHOLAR_100", "ACH_BOSS_MEM_3", "ACH_MERGE_GOLD"
 ]
 
 var _font_reg: Font
@@ -191,6 +204,7 @@ var _lbl_arc_over_wave: Label
 var _lbl_arc_over_medal: Label
 var _lbl_arc_over_reason: Label
 var _lbl_arc_over_coins: Label
+var _btn_arc_over_revive: Button
 var _btn_arc_over_lab: Button
 var _btn_arc_over_again: Button
 var _btn_arc_over_menu: Button
@@ -348,6 +362,7 @@ var _chk_reduce_motion: CheckButton
 var _chk_screen_shake: CheckButton
 var _chk_haptics: CheckButton
 var _chk_large_text: CheckButton
+var _chk_stage_facts: CheckButton
 var _lbl_set_theme: Label
 var _btn_theme_garden: Button
 var _btn_theme_sunset: Button
@@ -365,10 +380,13 @@ var _btn_credits_close: Button
 
 var _lbl_almanac_title: Label
 var _btn_alm_cards: Button
+var _btn_alm_villains: Button
+var _btn_alm_facts: Button
 var _btn_alm_badges: Button
 var _alm_list_box: VBoxContainer
 var _btn_alm_close: Button
 var _almanac_tab: String = "cards"
+var _almanac_fact_filter: String = "all"
 
 var _lbl_quests_title: Label
 var _lbl_quests_charms: Label
@@ -379,11 +397,12 @@ var _lbl_reset_msg: Label
 var _btn_reset_confirm: Button
 var _btn_reset_cancel: Button
 var _settings_return_to_pause: bool = false
+var _skip_next_fact_popup: bool = false
 
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	BoardState.set_difficulty_grid(str(SaveManager.get_setting("difficulty", "hard")))
+	BoardState.set_difficulty_grid(str(SaveManager.get_setting("difficulty", "medium")))
 	_load_resources()
 	_build_ui()
 	LocalizationManager.language_changed.connect(_on_language_changed)
@@ -858,7 +877,22 @@ func _make_numbered_mode_btn(mode_key: String, num_idx: int, icon_tex: Texture2D
 	lbl_s.add_theme_constant_override("outline_size", 4)
 	txt_vb.add_child(lbl_s)
 
-	_mode_card_labels[mode_key] = {"title": lbl_t, "sub": lbl_s}
+	var feat_pill := PanelContainer.new()
+	feat_pill.visible = false
+	feat_pill.anchor_left = 1.0
+	feat_pill.anchor_right = 1.0
+	feat_pill.offset_left = -124
+	feat_pill.offset_right = -6
+	feat_pill.offset_top = 4
+	feat_pill.offset_bottom = 34
+	feat_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feat_pill.add_theme_stylebox_override("panel", _make_box(Color(0.96, 0.36, 0.08, 0.98), 14, Color(1.0, 0.92, 0.44, 1.0), 2, 8, 2))
+	var feat_lbl := _make_label("🔥 1.5×", 20, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
+	feat_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feat_pill.add_child(feat_lbl)
+	b.add_child(feat_pill)
+
+	_mode_card_labels[mode_key] = {"title": lbl_t, "sub": lbl_s, "feat_pill": feat_pill, "feat_lbl": feat_lbl}
 	_mode_card_icons[mode_key] = ic
 	return b
 
@@ -1538,6 +1572,7 @@ func _build_game_screen(parent: Control) -> void:
 	_btn_game_retry.visible = false
 	_btn_game_retry.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
+		_skip_next_fact_popup = true
 		if _current_mode == "endless":
 			start_endless_mode()
 		elif _current_mode == "daily":
@@ -1900,10 +1935,13 @@ func _build_modals() -> void:
 		if _current_screen == "arcade" and _active_arcade_mode != "":
 			start_arcade_mode(_active_arcade_mode)
 		elif _current_mode == "endless":
+			_skip_next_fact_popup = true
 			start_endless_mode()
 		elif _current_mode == "daily":
+			_skip_next_fact_popup = true
 			start_daily_challenge()
 		else:
+			_skip_next_fact_popup = true
 			start_level(GameManager.current_level_id)
 	)
 	p_vb.add_child(_btn_pause_retry)
@@ -2006,6 +2044,7 @@ func _build_modals() -> void:
 	_btn_win_retry.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_close_modals()
+		_skip_next_fact_popup = true
 		if _current_mode == "daily":
 			start_daily_challenge()
 		else:
@@ -2046,6 +2085,7 @@ func _build_modals() -> void:
 	_btn_lose_retry.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_close_modals()
+		_skip_next_fact_popup = true
 		if _current_mode == "endless":
 			start_endless_mode()
 		elif _current_mode == "daily":
@@ -2214,6 +2254,14 @@ func _build_modals() -> void:
 	)
 	hap_card.add_child(_chk_haptics)
 
+	var fact_opt_card := PanelContainer.new()
+	fact_opt_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.28), 2, 14, 8))
+	s_vb.add_child(fact_opt_card)
+	_chk_stage_facts = CheckButton.new()
+	_style_check_button(_chk_stage_facts, 27)
+	_chk_stage_facts.toggled.connect(func(b): SaveManager.set_setting("show_stage_facts", b))
+	fact_opt_card.add_child(_chk_stage_facts)
+
 	_lbl_set_theme = _make_label("Board Theme", 27, Color(0.08, 0.28, 0.26), true)
 	s_vb.add_child(_lbl_set_theme)
 	var thm_hb := HBoxContainer.new()
@@ -2356,27 +2404,54 @@ func _build_modals() -> void:
 	_lbl_almanac_title = _make_label("Sanctuary Almanac & Badges", 46, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
 	a_vb.add_child(_make_ribbon_header(_lbl_almanac_title, Color(0.10, 0.56, 0.46), Color(0.06, 0.36, 0.30)))
 
-	var tab_hb := HBoxContainer.new()
-	tab_hb.add_theme_constant_override("separation", 16)
-	a_vb.add_child(tab_hb)
+	var tab_grid := GridContainer.new()
+	tab_grid.columns = 2
+	tab_grid.add_theme_constant_override("h_separation", 12)
+	tab_grid.add_theme_constant_override("v_separation", 10)
+	a_vb.add_child(tab_grid)
 	_btn_alm_cards = Button.new()
 	_btn_alm_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_alm_cards.custom_minimum_size = Vector2(0, 84)
+	_btn_alm_cards.custom_minimum_size = Vector2(0, 74)
+	_btn_alm_cards.clip_text = true
 	_btn_alm_cards.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_almanac_tab = "cards"
 		_refresh_almanac_ui()
 	)
-	tab_hb.add_child(_btn_alm_cards)
+	tab_grid.add_child(_btn_alm_cards)
+
+	_btn_alm_villains = Button.new()
+	_btn_alm_villains.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_alm_villains.custom_minimum_size = Vector2(0, 74)
+	_btn_alm_villains.clip_text = true
+	_btn_alm_villains.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		_almanac_tab = "villains"
+		_refresh_almanac_ui()
+	)
+	tab_grid.add_child(_btn_alm_villains)
+
+	_btn_alm_facts = Button.new()
+	_btn_alm_facts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_alm_facts.custom_minimum_size = Vector2(0, 74)
+	_btn_alm_facts.clip_text = true
+	_btn_alm_facts.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		_almanac_tab = "facts"
+		_refresh_almanac_ui()
+	)
+	tab_grid.add_child(_btn_alm_facts)
+
 	_btn_alm_badges = Button.new()
 	_btn_alm_badges.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_alm_badges.custom_minimum_size = Vector2(0, 84)
+	_btn_alm_badges.custom_minimum_size = Vector2(0, 74)
+	_btn_alm_badges.clip_text = true
 	_btn_alm_badges.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_almanac_tab = "badges"
 		_refresh_almanac_ui()
 	)
-	tab_hb.add_child(_btn_alm_badges)
+	tab_grid.add_child(_btn_alm_badges)
 
 	var alm_scroll := ScrollContainer.new()
 	alm_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2573,6 +2648,7 @@ func _build_modals() -> void:
 		if _lab_return_to_arcade_over and is_instance_valid(_modal_arcade_over):
 			_lab_return_to_arcade_over = false
 			_refresh_texts()
+			_refresh_arcade_revive_button()
 			_open_modal(_modal_arcade_over)
 		else:
 			_close_modals()
@@ -2844,6 +2920,13 @@ func _build_modals() -> void:
 	_lbl_arc_over_reason = _make_label("", 25, Color(0.26, 0.36, 0.36), false, HORIZONTAL_ALIGNMENT_CENTER)
 	_lbl_arc_over_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ao_vb.add_child(_lbl_arc_over_reason)
+
+	_btn_arc_over_revive = Button.new()
+	_btn_arc_over_revive.visible = false
+	_btn_arc_over_revive.custom_minimum_size = Vector2(0, 88)
+	_style_button(_btn_arc_over_revive, Color(0.92, 0.58, 0.08), Color(0.98, 0.68, 0.16), Color.WHITE, 30, 22)
+	_btn_arc_over_revive.pressed.connect(_use_arcade_second_wind)
+	ao_vb.add_child(_btn_arc_over_revive)
 
 	_btn_arc_over_again = Button.new()
 	_btn_arc_over_again.custom_minimum_size = Vector2(0, 88)
@@ -3182,7 +3265,9 @@ func _refresh_arcade_biome_pill() -> void:
 func _refresh_arcade_host_static_ui() -> void:
 	if not is_instance_valid(_screen_arcade):
 		return
-	_lbl_arc_title.text = _get_arcade_mode_title(_active_arcade_mode)
+	var cap_org := SaveManager.get_captain_organ()
+	var cap_name := LocalizationManager.tr_key("ORGAN_" + cap_org.to_upper())
+	_lbl_arc_title.text = "%s  •  👑 %s" % [_get_arcade_mode_title(_active_arcade_mode), cap_name]
 	_lbl_arc_score_title.text = LocalizationManager.tr_key("HUD_SCORE")
 	if is_instance_valid(_btn_arc_guide):
 		_btn_arc_guide.text = LocalizationManager.tr_key("HUD_BTN_GUIDE")
@@ -3195,6 +3280,15 @@ func _refresh_arcade_host_static_ui() -> void:
 	_refresh_pass_ui()
 	if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("refresh_localized_texts"):
 		_active_arcade_node.call("refresh_localized_texts")
+
+
+func _check_all_modes_achievement() -> void:
+	if SaveManager.get_unlocked_level() < 2 and SaveManager.get_total_stars() <= 0:
+		return
+	for mk in SaveManager.ARCADE_MODES:
+		if SaveManager.get_arcade_best_score(mk) <= 0:
+			return
+	SaveManager.unlock_achievement("ACH_ALL_8_MODES")
 
 
 func start_arcade_mode(mode_key: String, seed_override: int = 0) -> Control:
@@ -3225,6 +3319,7 @@ func start_arcade_mode(mode_key: String, seed_override: int = 0) -> Control:
 	if game_node.has_signal("game_over"):
 		game_node.connect("game_over", _on_arcade_game_over)
 
+	SaveManager.record_daily_mode_played(mode_key)
 	GameManager.play_state = GameManager.PlayState.READY
 	show_screen("arcade")
 	game_node.call("setup_game", seed_override)
@@ -3259,6 +3354,51 @@ func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog
 		AudioManager.play_music("boss" if (wave_or_level > 0 and wave_or_level % 5 == 0) else "gameplay")
 
 
+func _refresh_arcade_revive_button() -> void:
+	if not is_instance_valid(_btn_arc_over_revive):
+		return
+	var can_revive := (
+		is_instance_valid(_active_arcade_node)
+		and _active_arcade_node.has_method("apply_second_wind")
+		and not bool(_active_arcade_node.get("second_wind_used"))
+	)
+	_btn_arc_over_revive.visible = can_revive
+	if not can_revive:
+		return
+	var charms := SaveManager.get_sanctuary_charms()
+	var coins := SaveManager.get_wellness_coins()
+	if charms > 0:
+		_btn_arc_over_revive.disabled = false
+		_btn_arc_over_revive.text = LocalizationManager.tr_key("ARCADE_BTN_REVIVE_CHARM", {"charms": charms})
+		_style_button(_btn_arc_over_revive, Color(0.92, 0.58, 0.08), Color(0.98, 0.68, 0.16), Color.WHITE, 30, 22)
+	elif coins >= 100:
+		_btn_arc_over_revive.disabled = false
+		_btn_arc_over_revive.text = LocalizationManager.tr_key("ARCADE_BTN_REVIVE_COINS", {"cost": 100})
+		_style_button(_btn_arc_over_revive, Color(0.86, 0.50, 0.10), Color(0.94, 0.60, 0.18), Color.WHITE, 30, 22)
+	else:
+		_btn_arc_over_revive.disabled = true
+		_btn_arc_over_revive.text = LocalizationManager.tr_key("ARCADE_BTN_REVIVE_LOCKED")
+		_style_button(_btn_arc_over_revive, Color(0.66, 0.72, 0.72), Color(0.66, 0.72, 0.72), Color(0.28, 0.34, 0.34), 28, 22)
+
+
+func _use_arcade_second_wind() -> void:
+	if not is_instance_valid(_active_arcade_node) or not _active_arcade_node.has_method("apply_second_wind"):
+		return
+	if bool(_active_arcade_node.get("second_wind_used")):
+		return
+	var paid := SaveManager.spend_second_wind_cost(100)
+	if paid == "":
+		AudioManager.play_sfx("invalid_path", 1.0, -3.0)
+		return
+	if bool(_active_arcade_node.call("apply_second_wind")):
+		_close_modals()
+		GameManager.play_state = GameManager.PlayState.READY
+		if _active_arcade_node.has_method("set_paused"):
+			_active_arcade_node.call("set_paused", false)
+		_refresh_arcade_host_static_ui()
+		_refresh_texts()
+
+
 func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary) -> void:
 	AudioManager.set_fever_music_boost(false)
 	GameManager.play_state = GameManager.PlayState.LOSE
@@ -3267,6 +3407,19 @@ func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: Strin
 	var fever_bonus_coins := mini(30, fever_cnt * 6)
 	if fever_bonus_coins > 0:
 		SaveManager.add_wellness_coins(fever_bonus_coins)
+
+	if fever_cnt > 0:
+		SaveManager.unlock_achievement("ACH_FEVER_1")
+	var med_tier_now := int(rec.get("medal_tier", 0))
+	if med_tier_now >= 1:
+		SaveManager.unlock_achievement("ACH_ARCADE_MEDAL_1")
+	if med_tier_now >= 3:
+		SaveManager.unlock_achievement("ACH_ARCADE_GOLD_1")
+	if int(stats.get("bosses_defeated", 0)) >= 3:
+		SaveManager.unlock_achievement("ACH_BOSS_MEM_3")
+	if int(stats.get("highest_tier", 0)) >= 7:
+		SaveManager.unlock_achievement("ACH_MERGE_GOLD")
+	_check_all_modes_achievement()
 
 	var chains_add := maxi(
 		1 if final_score > 0 else 0,
@@ -3319,12 +3472,14 @@ func _on_arcade_game_over(final_score: int, wave_reached: int, reason_key: Strin
 				"charms": int(rec.get("medal_charms", 1))
 			})
 	var coins_won := int(rec.get("coins_earned", 0)) + fever_bonus_coins
-	_lbl_arc_over_coins.text = LocalizationManager.tr_key("ARCADE_COINS_EARNED", {"coins": coins_won})
+	var feat_tag := ("  🔥 1.5×") if bool(rec.get("featured_bonus", false)) else ""
+	_lbl_arc_over_coins.text = LocalizationManager.tr_key("ARCADE_COINS_EARNED", {"coins": coins_won}) + feat_tag
 	_lbl_arc_over_coins.visible = (coins_won > 0)
 	_lbl_arc_over_reason.text = LocalizationManager.tr_key(reason_key) if reason_key != "" else ""
 	_btn_arc_over_again.text = LocalizationManager.tr_key("ARCADE_BTN_PLAY_AGAIN")
 	_btn_arc_over_lab.text = LocalizationManager.tr_key("ARCADE_BTN_OPEN_LAB")
 	_btn_arc_over_menu.text = LocalizationManager.tr_key("BTN_MENU")
+	_refresh_arcade_revive_button()
 
 	_refresh_texts()
 	_open_modal(_modal_arcade_over)
@@ -3412,6 +3567,7 @@ func _get_mode_meta(mode_key: String) -> Dictionary:
 
 func _refresh_mode_hub_cards() -> void:
 	var unlocked := SaveManager.get_unlocked_level()
+	var featured := SaveManager.get_featured_mode_for_date()
 	for mkey_raw in SaveManager.ALL_GAME_MODES:
 		var mkey := str(mkey_raw)
 		if not _mode_card_labels.has(mkey):
@@ -3420,6 +3576,12 @@ func _refresh_mode_hub_cards() -> void:
 		var meta := _get_mode_meta(mkey)
 		var lbl_t: Label = entry["title"]
 		var lbl_s: Label = entry["sub"]
+		var feat_pill: Control = entry.get("feat_pill", null)
+		var feat_lbl: Label = entry.get("feat_lbl", null)
+		if is_instance_valid(feat_pill):
+			feat_pill.visible = (mkey == featured)
+		if is_instance_valid(feat_lbl):
+			feat_lbl.text = LocalizationManager.tr_key("MENU_FEATURED_TAG")
 		if is_instance_valid(lbl_t):
 			lbl_t.text = LocalizationManager.tr_key(str(meta["title_key"]))
 		if is_instance_valid(lbl_s):
@@ -3514,6 +3676,8 @@ func confirm_mode_guide() -> void:
 		SaveManager.set_setting("skip_guide_" + mkey, _chk_guide_skip.button_pressed)
 	_close_modals()
 	if do_launch and mkey != "":
+		if mkey == "chain":
+			_skip_next_fact_popup = true
 		_launch_game_mode_now(mkey)
 
 
@@ -3542,6 +3706,8 @@ func _scale_level_for_difficulty(raw_lv: Dictionary) -> Dictionary:
 
 
 func _begin_loaded_level(raw_lv: Dictionary) -> void:
+	var was_skip_fact := _skip_next_fact_popup
+	_skip_next_fact_popup = false
 	BoardState.set_difficulty_grid(str(SaveManager.get_setting("difficulty", BoardState.current_difficulty)))
 	var lv := _scale_level_for_difficulty(raw_lv)
 	level_def = lv
@@ -3549,6 +3715,8 @@ func _begin_loaded_level(raw_lv: Dictionary) -> void:
 	board_state = LevelManager.build_board_for_level(lv, rng)
 	progress = LevelManager.create_initial_progress(lv)
 	progress["organ_upgrades"] = SaveManager.data.get("organ_upgrades", {}).duplicate(true)
+	progress["captain_organ"] = SaveManager.get_captain_organ()
+	SaveManager.record_daily_mode_played("chain")
 
 	show_screen("game")
 	var is_tut := str(lv.get("tutorial_key", "")) != ""
@@ -3564,7 +3732,9 @@ func _begin_loaded_level(raw_lv: Dictionary) -> void:
 	_lbl_preview.text = LocalizationManager.tr_key("PREVIEW_IDLE")
 	_lbl_preview.add_theme_color_override("font_color", Color(0.08, 0.30, 0.28))
 	AudioManager.play_sfx("level_transition")
-	if DisplayServer.get_name() != "headless":
+	var want_facts := bool(SaveManager.get_setting("show_stage_facts", true))
+	var already_starred := (_current_mode == "campaign" and SaveManager.get_level_stars(GameManager.current_level_id) > 0)
+	if DisplayServer.get_name() != "headless" and want_facts and not was_skip_fact and not already_starred:
 		_show_medical_fact_modal()
 
 
@@ -3619,26 +3789,36 @@ func _refresh_organ_lab_ui() -> void:
 	for ch in _lab_rows_vb.get_children():
 		ch.queue_free()
 
+	var cur_captain := SaveManager.get_captain_organ()
+	var cap_banner := PanelContainer.new()
+	cap_banner.add_theme_stylebox_override("panel", _make_box(Color(1.0, 0.96, 0.84), 22, Color(0.92, 0.66, 0.14, 0.85), 3, 20, 14))
+	var cap_lbl := _make_label(LocalizationManager.tr_key("LAB_CAPTAIN_BANNER", {
+		"organ": LocalizationManager.tr_key("ORGAN_" + cur_captain.to_upper())
+	}), 28, Color(0.48, 0.28, 0.04), true, HORIZONTAL_ALIGNMENT_CENTER)
+	cap_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cap_banner.add_child(cap_lbl)
+	_lab_rows_vb.add_child(cap_banner)
+
 	for org in BoardState.ORGANS:
 		var lv := SaveManager.get_organ_level(org)
 		var cost := SaveManager.get_organ_upgrade_cost(org)
-		var bonus_pct := (lv - 1) * 8
+		var is_captain := (org == cur_captain)
+		var eff_tier := OrganPerks.get_effective_tier(org, SaveManager.data.get("organ_upgrades", {}), cur_captain)
+		var bonus_pct := int(round(eff_tier * 8.0))
 		var is_max := (cost <= 0)
 		var can_buy := (not is_max) and (coins >= cost)
 
 		var row_card := PanelContainer.new()
-		row_card.add_theme_stylebox_override("panel", _make_box(
-			Color(0.92, 0.98, 0.95) if lv >= 5 else Color(0.95, 0.98, 0.97),
-			22,
-			Color(0.12, 0.66, 0.48, 0.65) if lv >= 5 else Color(0.16, 0.50, 0.48, 0.38),
-			3, 20, 16
-		))
+		var bg_c := Color(1.0, 0.97, 0.88) if is_captain else (Color(0.92, 0.98, 0.95) if lv >= 5 else Color(0.95, 0.98, 0.97))
+		var bd_c := Color(0.94, 0.66, 0.12, 0.92) if is_captain else (Color(0.12, 0.66, 0.48, 0.65) if lv >= 5 else Color(0.16, 0.50, 0.48, 0.38))
+		row_card.add_theme_stylebox_override("panel", _make_box(bg_c, 22, bd_c, 3, 18, 14))
 		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 20)
+		hb.add_theme_constant_override("separation", 16)
 		row_card.add_child(hb)
 
 		var ic := TextureRect.new()
-		ic.custom_minimum_size = Vector2(132, 132)
+		ic.custom_minimum_size = Vector2(124, 124)
+		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic.texture = _tile_icons.get(org + "_happy", _tile_icons.get(org, _tex_icon))
@@ -3647,34 +3827,67 @@ func _refresh_organ_lab_ui() -> void:
 		var info_vb := VBoxContainer.new()
 		info_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		info_vb.add_theme_constant_override("separation", 8)
+		info_vb.add_theme_constant_override("separation", 6)
 		hb.add_child(info_vb)
 
 		var o_name := LocalizationManager.tr_key("ORGAN_" + org.to_upper())
-		info_vb.add_child(_make_label("%s  •  Lv.%d/5" % [o_name, lv], 36, Color(0.06, 0.28, 0.26), true))
-		info_vb.add_child(_make_label(LocalizationManager.tr_key("LAB_BONUS", {"pct": bonus_pct}), 30, Color(0.14, 0.48, 0.38), true))
+		var crown_pfx := "👑 " if is_captain else ""
+		info_vb.add_child(_make_label("%s%s  •  Lv.%d/5" % [crown_pfx, o_name, lv], 34, Color(0.06, 0.28, 0.26), true))
+		var perk_txt := LocalizationManager.tr_key(OrganPerks.get_perk_summary_key(org))
+		var perk_lbl := _make_label(perk_txt, 25, Color(0.38, 0.20, 0.56) if is_captain else Color(0.16, 0.38, 0.42), true)
+		perk_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info_vb.add_child(perk_lbl)
+		info_vb.add_child(_make_label(LocalizationManager.tr_key("LAB_BONUS", {"pct": bonus_pct}), 26, Color(0.12, 0.50, 0.36), true))
+
+		var act_vb := VBoxContainer.new()
+		act_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		act_vb.add_theme_constant_override("separation", 8)
+		hb.add_child(act_vb)
+
+		var cap_btn := Button.new()
+		cap_btn.custom_minimum_size = Vector2(246, 62)
+		cap_btn.disabled = is_captain
+		if is_captain:
+			cap_btn.text = LocalizationManager.tr_key("LAB_BTN_CAPTAIN_ACTIVE")
+			_style_button(cap_btn, Color(0.88, 0.58, 0.08), Color(0.88, 0.58, 0.08), Color.WHITE, 25, 16)
+		else:
+			cap_btn.text = LocalizationManager.tr_key("LAB_BTN_SET_CAPTAIN")
+			_style_button(cap_btn, Color(0.14, 0.50, 0.68), Color(0.20, 0.60, 0.78), Color.WHITE, 25, 16)
 
 		var up_btn := Button.new()
-		up_btn.custom_minimum_size = Vector2(268, 96)
-		up_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		up_btn.custom_minimum_size = Vector2(246, 76)
 		up_btn.disabled = not can_buy
 		if is_max:
 			up_btn.text = LocalizationManager.tr_key("LAB_MAX")
-			_style_button(up_btn, Color(0.12, 0.64, 0.42), Color(0.12, 0.64, 0.42), Color.WHITE, 30, 18)
+			_style_button(up_btn, Color(0.12, 0.64, 0.42), Color(0.12, 0.64, 0.42), Color.WHITE, 27, 16)
 		elif can_buy:
 			up_btn.text = LocalizationManager.tr_key("LAB_UPGRADE", {"cost": cost})
-			_style_button(up_btn, Color(0.56, 0.24, 0.78), Color(0.66, 0.34, 0.88), Color.WHITE, 30, 18)
+			_style_button(up_btn, Color(0.56, 0.24, 0.78), Color(0.66, 0.34, 0.88), Color.WHITE, 27, 16)
 		else:
 			up_btn.text = LocalizationManager.tr_key("LAB_UPGRADE", {"cost": cost})
-			_style_button(up_btn, Color(0.76, 0.80, 0.80), Color(0.76, 0.80, 0.80), Color(0.32, 0.38, 0.38), 28, 18)
+			_style_button(up_btn, Color(0.76, 0.80, 0.80), Color(0.76, 0.80, 0.80), Color(0.32, 0.38, 0.38), 26, 16)
+
 		var org_id := org
+		cap_btn.pressed.connect(func():
+			if SaveManager.set_captain_organ(org_id):
+				AudioManager.play_sfx("ability_cast", 1.08)
+				GameManager.trigger_haptic(16)
+				if not progress.is_empty():
+					progress["captain_organ"] = org_id
+				_refresh_organ_lab_ui()
+				_refresh_hud()
+				_refresh_arcade_host_static_ui()
+		)
 		up_btn.pressed.connect(func():
 			if SaveManager.upgrade_organ(org_id):
 				AudioManager.play_sfx("star_pop", 1.12)
 				GameManager.trigger_haptic(20)
+				if not progress.is_empty():
+					progress["organ_upgrades"] = SaveManager.data.get("organ_upgrades", {}).duplicate(true)
 				_refresh_organ_lab_ui()
 		)
-		hb.add_child(up_btn)
+		act_vb.add_child(cap_btn)
+		act_vb.add_child(up_btn)
 		_lab_rows_vb.add_child(row_card)
 
 
@@ -3969,6 +4182,8 @@ func _on_chain_committed(chain: Array[Vector2i]) -> void:
 		_play_sfx_delayed("star_pop", 0.20, 1.25, 1.0)
 		GameManager.trigger_haptic(75 if mega_tier >= 3 else 55)
 	elif bool(res.get("fever_triggered", false)) or bool(res.get("vitality_burst_triggered", false)):
+		if bool(res.get("fever_triggered", false)):
+			SaveManager.unlock_achievement("ACH_FEVER_1")
 		_play_sfx_delayed("star_pop", 0.16, 1.18, 1.0)
 		GameManager.trigger_haptic(45)
 	_play_sfx_delayed("tile_refill", 0.17)
@@ -3996,6 +4211,7 @@ func _finish_turn_animations(res: Dictionary) -> void:
 		else:
 			var lid := int(level_def["id"])
 			SaveManager.record_level_win(lid, stars, int(progress["score"]))
+			_check_all_modes_achievement()
 			if lid >= 1:
 				_unlock_and_announce("ACH_FIRST_WIN")
 			if lid >= 10:
@@ -4043,6 +4259,8 @@ func _advance_endless_wave() -> void:
 	var prev_energy := int(progress.get("care_energy", 0))
 	var prev_shields := int(progress.get("shield_charges", 0))
 	var prev_streak := int(progress.get("combo_streak", 0))
+	var prev_fever_charge := int(progress.get("fever_charge", 0))
+	var prev_fever_turns := int(progress.get("fever_turns", 0))
 
 	level_def = LevelManager.build_endless_wave_def(_endless_wave, 80000)
 	rng.seed = int(level_def.get("seed", 80000))
@@ -4054,6 +4272,10 @@ func _advance_endless_wave() -> void:
 	progress["care_energy"] = prev_energy
 	progress["shield_charges"] = prev_shields
 	progress["combo_streak"] = prev_streak
+	progress["fever_charge"] = prev_fever_charge
+	progress["fever_turns"] = prev_fever_turns
+	progress["organ_upgrades"] = SaveManager.data.get("organ_upgrades", {}).duplicate(true)
+	progress["captain_organ"] = SaveManager.get_captain_organ()
 
 	_board_renderer.set_board_state(board_state, false)
 	_touch_ctrl.set_board_state(board_state)
@@ -4334,12 +4556,16 @@ func _refresh_hud() -> void:
 
 	if is_instance_valid(_lbl_cycle_badge):
 		var avg_prog := obj_done_sum / float(maxi(1, obj_count))
+		var cyc_txt := ""
 		if avg_prog < 0.45:
-			_lbl_cycle_badge.text = LocalizationManager.tr_key("CYCLE_MORNING")
+			cyc_txt = LocalizationManager.tr_key("CYCLE_MORNING")
 		elif avg_prog < 0.80:
-			_lbl_cycle_badge.text = LocalizationManager.tr_key("CYCLE_NOON")
+			cyc_txt = LocalizationManager.tr_key("CYCLE_NOON")
 		else:
-			_lbl_cycle_badge.text = LocalizationManager.tr_key("CYCLE_NIGHT")
+			cyc_txt = LocalizationManager.tr_key("CYCLE_NIGHT")
+		var cap_org := SaveManager.get_captain_organ()
+		var cap_lbl := LocalizationManager.tr_key("ORGAN_" + cap_org.to_upper())
+		_lbl_cycle_badge.text = "%s • 👑 %s" % [cyc_txt, cap_lbl]
 
 	if is_instance_valid(_boss_bar_panel):
 		var is_boss := bool(level_def.get("is_boss", false))
@@ -4440,38 +4666,175 @@ func _refresh_level_cards() -> void:
 
 func _refresh_almanac_ui() -> void:
 	_lbl_almanac_title.text = LocalizationManager.tr_key("ALMANAC_TITLE")
+	var unlocked_facts_cnt := SaveManager.get_unlocked_fact_count()
+	var total_facts_cnt := maxi(330, MedicalFactDeck.get_fact_count())
 	_btn_alm_cards.text = LocalizationManager.tr_key("ALMANAC_CARDS_TAB")
-	_btn_alm_badges.text = LocalizationManager.tr_key("ALMANAC_BADGES_TAB", {"count": SaveManager.get_unlocked_achievement_count()})
+	if is_instance_valid(_btn_alm_villains):
+		_btn_alm_villains.text = LocalizationManager.tr_key("ALMANAC_VILLAINS_TAB")
+	if is_instance_valid(_btn_alm_facts):
+		_btn_alm_facts.text = LocalizationManager.tr_key("ALMANAC_FACTS_TAB", {"cur": unlocked_facts_cnt, "total": total_facts_cnt})
+	_btn_alm_badges.text = LocalizationManager.tr_key("ALMANAC_BADGES_TAB", {"count": SaveManager.get_unlocked_achievement_count(), "total": ACHIEVEMENT_KEYS.size()})
 	_btn_alm_close.text = LocalizationManager.tr_key("BTN_CLOSE")
 
-	var c_col := Color(0.09, 0.62, 0.47) if _almanac_tab == "cards" else Color(0.32, 0.44, 0.44)
-	var b_col := Color(0.09, 0.62, 0.47) if _almanac_tab == "badges" else Color(0.32, 0.44, 0.44)
-	_style_button(_btn_alm_cards, c_col, c_col.lightened(0.1), Color.WHITE, 32, 18)
-	_style_button(_btn_alm_badges, b_col, b_col.lightened(0.1), Color.WHITE, 32, 18)
+	var tab_specs := [
+		[_btn_alm_cards, "cards", Color(0.09, 0.62, 0.47)],
+		[_btn_alm_villains, "villains", Color(0.80, 0.26, 0.24)],
+		[_btn_alm_facts, "facts", Color(0.14, 0.50, 0.72)],
+		[_btn_alm_badges, "badges", Color(0.76, 0.50, 0.10)]
+	]
+	for ts in tab_specs:
+		var tb: Button = ts[0]
+		if not is_instance_valid(tb):
+			continue
+		var tname: String = ts[1]
+		var act_c: Color = ts[2]
+		var col := act_c if _almanac_tab == tname else Color(0.30, 0.42, 0.44)
+		_style_button(tb, col, col.lightened(0.1), Color.WHITE, 27, 16)
 
 	for ch in _alm_list_box.get_children():
 		ch.queue_free()
 
 	if _almanac_tab == "cards":
 		for item in ALMANAC_CARDS:
+			var ok_id := str(item[0])
 			var card := PanelContainer.new()
 			card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 22, Color(0.14, 0.48, 0.44, 0.32), 3, 20, 18))
 			var hb := HBoxContainer.new()
 			hb.add_theme_constant_override("separation", 20)
 			card.add_child(hb)
 			var ic := TextureRect.new()
-			ic.custom_minimum_size = Vector2(132, 132)
+			ic.custom_minimum_size = Vector2(124, 124)
 			ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			ic.texture = _tile_icons.get(item[0], null)
+			ic.texture = _tile_icons.get(ok_id + "_happy", _tile_icons.get(ok_id, null))
 			hb.add_child(ic)
-			var txt := _make_label(LocalizationManager.tr_key(item[1]), 30, Color(0.06, 0.24, 0.22), true)
-			txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			txt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			var vb_info := VBoxContainer.new()
+			vb_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			vb_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			vb_info.add_theme_constant_override("separation", 6)
+			hb.add_child(vb_info)
+			var txt := _make_label(LocalizationManager.tr_key(str(item[1])), 29, Color(0.06, 0.24, 0.22), true)
 			txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			hb.add_child(txt)
+			vb_info.add_child(txt)
+			if ok_id in OrganPerks.ORGANS:
+				var p_lbl := _make_label("🧬 " + LocalizationManager.tr_key(OrganPerks.get_perk_summary_key(ok_id)), 25, Color(0.42, 0.18, 0.62), true)
+				p_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				vb_info.add_child(p_lbl)
 			_alm_list_box.add_child(card)
+	elif _almanac_tab == "villains":
+		for vitem in ALMANAC_VILLAIN_CARDS:
+			var src_kind := str(vitem[0])
+			var key_id := str(vitem[1])
+			var tr_k := str(vitem[2])
+			var vcard := PanelContainer.new()
+			vcard.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.94, 0.93), 22, Color(0.76, 0.24, 0.22, 0.42), 3, 20, 18))
+			var vhb := HBoxContainer.new()
+			vhb.add_theme_constant_override("separation", 20)
+			vcard.add_child(vhb)
+			var vic := TextureRect.new()
+			vic.custom_minimum_size = Vector2(124, 124)
+			vic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			vic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			vic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			vic.texture = _event_textures.get(key_id, _tex_icon) if src_kind == "event" else _tile_icons.get(key_id, _tex_icon)
+			vhb.add_child(vic)
+			var vtxt := _make_label(LocalizationManager.tr_key(tr_k), 29, Color(0.32, 0.08, 0.10), true)
+			vtxt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			vtxt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			vtxt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			vhb.add_child(vtxt)
+			_alm_list_box.add_child(vcard)
+	elif _almanac_tab == "facts":
+		var hdr_card := PanelContainer.new()
+		hdr_card.add_theme_stylebox_override("panel", _make_box(Color(0.90, 0.96, 0.99), 20, Color(0.14, 0.50, 0.72, 0.50), 3, 18, 14))
+		var hdr_hb := HBoxContainer.new()
+		hdr_hb.add_theme_constant_override("separation", 14)
+		hdr_card.add_child(hdr_hb)
+		var hdr_lbl := _make_label(LocalizationManager.tr_key("FACT_ARCHIVE_HEADER", {
+			"cur": unlocked_facts_cnt,
+			"total": total_facts_cnt,
+			"coins": SaveManager.get_wellness_coins()
+		}), 28, Color(0.06, 0.28, 0.42), true)
+		hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hdr_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hdr_hb.add_child(hdr_lbl)
+
+		var can_draw_fact := (unlocked_facts_cnt < total_facts_cnt) and (SaveManager.get_wellness_coins() >= 30)
+		var btn_buy_fact := Button.new()
+		btn_buy_fact.custom_minimum_size = Vector2(240, 74)
+		btn_buy_fact.disabled = not can_draw_fact
+		btn_buy_fact.text = LocalizationManager.tr_key("FACT_ARCHIVE_UNLOCK_BTN")
+		var fb_c := Color(0.14, 0.54, 0.76) if can_draw_fact else Color(0.72, 0.78, 0.80)
+		_style_button(btn_buy_fact, fb_c, fb_c.lightened(0.1), Color.WHITE if can_draw_fact else Color(0.32, 0.38, 0.40), 25, 16)
+		btn_buy_fact.pressed.connect(func():
+			if SaveManager.get_wellness_coins() >= 30:
+				SaveManager.add_wellness_coins(-30, false)
+				MedicalFactDeck.draw_next_fact(SaveManager)
+				AudioManager.play_sfx("star_pop", 1.12)
+				_refresh_almanac_ui()
+				_refresh_texts()
+		)
+		hdr_hb.add_child(btn_buy_fact)
+		_alm_list_box.add_child(hdr_card)
+
+		var flt_grid := GridContainer.new()
+		flt_grid.columns = 4
+		flt_grid.add_theme_constant_override("h_separation", 8)
+		flt_grid.add_theme_constant_override("v_separation", 8)
+		_alm_list_box.add_child(flt_grid)
+		var filters: Array[String] = ["all", "heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
+		for fk in filters:
+			var filter_id: String = str(fk)
+			var fbtn := Button.new()
+			fbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			fbtn.custom_minimum_size = Vector2(0, 56)
+			fbtn.clip_text = true
+			fbtn.text = LocalizationManager.tr_key("FACT_FILTER_ALL") if filter_id == "all" else LocalizationManager.tr_key("ORGAN_" + filter_id.to_upper())
+			var f_sel: bool = (_almanac_fact_filter == filter_id)
+			var fc := Color(0.12, 0.56, 0.74) if f_sel else Color(0.36, 0.48, 0.52)
+			_style_button(fbtn, fc, fc.lightened(0.1), Color.WHITE, 23, 12, 8, 4)
+			fbtn.pressed.connect(func():
+				AudioManager.play_sfx("menu_button")
+				_almanac_fact_filter = filter_id
+				_refresh_almanac_ui()
+			)
+			flt_grid.add_child(fbtn)
+
+		var unlocked_ids := SaveManager.get_unlocked_fact_ids()
+		var is_id_loc := (LocalizationManager.current_locale == "id")
+		var shown_n := 0
+		for fid in unlocked_ids:
+			var fdict := MedicalFactDeck.get_fact_by_id(fid)
+			if fdict.is_empty():
+				continue
+			var forg := str(fdict.get("organ", "heart"))
+			if _almanac_fact_filter != "all" and forg != _almanac_fact_filter:
+				continue
+			shown_n += 1
+			var fcard := PanelContainer.new()
+			fcard.add_theme_stylebox_override("panel", _make_box(Color(0.95, 0.99, 0.98), 18, Color(0.14, 0.54, 0.62, 0.35), 2, 16, 14))
+			var fhb := HBoxContainer.new()
+			fhb.add_theme_constant_override("separation", 14)
+			fcard.add_child(fhb)
+			var fic := TextureRect.new()
+			fic.custom_minimum_size = Vector2(78, 78)
+			fic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			fic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			fic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			fic.texture = _tile_icons.get(forg + "_happy", _tile_icons.get(forg, _tex_icon))
+			fhb.add_child(fic)
+			var fcat := str(fdict.get("cat_id" if is_id_loc else "cat_en", ""))
+			var fbody := str(fdict.get("text_id" if is_id_loc else "text_en", ""))
+			var flbl := _make_label("#%d • %s\n%s" % [fid, fcat, fbody], 26, Color(0.06, 0.24, 0.26), true)
+			flbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			flbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			fhb.add_child(flbl)
+			_alm_list_box.add_child(fcard)
+		if shown_n == 0:
+			var empty_lbl := _make_label(LocalizationManager.tr_key("FACT_ARCHIVE_EMPTY"), 28, Color(0.28, 0.40, 0.42), true, HORIZONTAL_ALIGNMENT_CENTER)
+			empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_alm_list_box.add_child(empty_lbl)
 	else:
 		var st_dict: Dictionary = SaveManager.data.get("stats", {})
 		var stats_card := PanelContainer.new()
@@ -4492,7 +4855,7 @@ func _refresh_almanac_ui() -> void:
 			var bg := Color(0.84, 0.98, 0.89) if got else Color(0.93, 0.95, 0.94)
 			var bc := Color(0.10, 0.72, 0.40) if got else Color(0.6, 0.68, 0.66, 0.5)
 			card.add_theme_stylebox_override("panel", _make_box(bg, 20, bc, 3, 20, 16))
-			var txt := _make_label(("★ " if got else "○ ") + LocalizationManager.tr_key(ak), 30, Color(0.06, 0.36, 0.22) if got else Color(0.32, 0.40, 0.40), got)
+			var txt := _make_label(("★ " if got else "○ ") + LocalizationManager.tr_key(ak), 28, Color(0.06, 0.36, 0.22) if got else Color(0.32, 0.40, 0.40), got)
 			txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			card.add_child(txt)
 			_alm_list_box.add_child(card)
@@ -4507,6 +4870,71 @@ func _refresh_quests_ui() -> void:
 
 	for ch in _quests_list_box.get_children():
 		ch.queue_free()
+
+	var today := SaveManager.get_today_date_str()
+
+	# 0. Daily 3-Game Sanctuary Circuit Card (+120 Coins & +1 Charm!)
+	var circ := SaveManager.get_daily_circuit_state(today)
+	var circ_cur := int(circ.get("current", 0))
+	var circ_tgt := int(circ.get("target", 3))
+	var circ_claimed := bool(circ.get("claimed", false))
+	var circ_claimable := bool(circ.get("claimable", false))
+	var feat_mode := SaveManager.get_featured_mode_for_date(today)
+	var feat_title := LocalizationManager.tr_key(str(_get_mode_meta(feat_mode).get("title_key", "MODE_CHAIN_TITLE")))
+
+	var circ_card := PanelContainer.new()
+	var c_bg := Color(0.86, 0.98, 0.90) if circ_claimed else (Color(1.0, 0.95, 0.82) if circ_claimable else Color(0.92, 0.96, 1.0))
+	var c_bc := Color(0.10, 0.70, 0.40) if circ_claimed else (Color(0.94, 0.58, 0.10) if circ_claimable else Color(0.24, 0.46, 0.78, 0.55))
+	circ_card.add_theme_stylebox_override("panel", _make_box(c_bg, 22, c_bc, 3, 20, 16))
+	var circ_vb := VBoxContainer.new()
+	circ_vb.add_theme_constant_override("separation", 10)
+	circ_card.add_child(circ_vb)
+	var circ_hb := HBoxContainer.new()
+	circ_hb.add_theme_constant_override("separation", 14)
+	circ_vb.add_child(circ_hb)
+	var circ_txt_vb := VBoxContainer.new()
+	circ_txt_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	circ_txt_vb.add_theme_constant_override("separation", 4)
+	circ_hb.add_child(circ_txt_vb)
+	circ_txt_vb.add_child(_make_label(LocalizationManager.tr_key("CIRCUIT_TITLE", {
+		"current": mini(circ_cur, circ_tgt),
+		"target": circ_tgt
+	}), 32, Color(0.12, 0.24, 0.48), true))
+	var circ_desc := _make_label(LocalizationManager.tr_key("CIRCUIT_DESC", {"featured": feat_title}), 25, Color(0.22, 0.34, 0.42), true)
+	circ_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	circ_txt_vb.add_child(circ_desc)
+
+	var btn_circ := Button.new()
+	btn_circ.custom_minimum_size = Vector2(236, 84)
+	btn_circ.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	btn_circ.disabled = not circ_claimable
+	if circ_claimed:
+		btn_circ.text = LocalizationManager.tr_key("BTN_CLAIMED")
+		_style_button(btn_circ, Color(0.12, 0.64, 0.42), Color(0.12, 0.64, 0.42), Color.WHITE, 27, 18)
+	elif circ_claimable:
+		btn_circ.text = LocalizationManager.tr_key("CIRCUIT_BTN_CLAIM")
+		_style_button(btn_circ, Color(0.92, 0.56, 0.08), Color(0.98, 0.66, 0.16), Color.WHITE, 26, 18)
+	else:
+		btn_circ.text = LocalizationManager.tr_key("BTN_IN_PROGRESS")
+		_style_button(btn_circ, Color(0.76, 0.82, 0.84), Color(0.76, 0.82, 0.84), Color(0.32, 0.40, 0.44), 25, 18)
+	btn_circ.pressed.connect(func():
+		if SaveManager.claim_daily_circuit(today):
+			SaveManager.unlock_achievement("ACH_CIRCUIT_1")
+			AudioManager.play_sfx("star_pop", 1.16)
+			_refresh_quests_ui()
+			_refresh_texts()
+	)
+	circ_hb.add_child(btn_circ)
+
+	var circ_bar := ProgressBar.new()
+	circ_bar.custom_minimum_size = Vector2(0, 20)
+	circ_bar.show_percentage = false
+	circ_bar.max_value = float(circ_tgt)
+	circ_bar.value = minf(float(circ_cur), float(circ_tgt))
+	circ_bar.add_theme_stylebox_override("background", _make_box(Color(0.84, 0.88, 0.90), 9, Color(0, 0, 0, 0), 0, 0, 0))
+	circ_bar.add_theme_stylebox_override("fill", _make_box(Color(0.10, 0.72, 0.46) if (circ_claimed or circ_claimable) else Color(0.24, 0.52, 0.86), 9, Color(0, 0, 0, 0), 0, 0, 0))
+	circ_vb.add_child(circ_bar)
+	_quests_list_box.add_child(circ_card)
 
 	# 1. Star Milestone Chest Card
 	var chest := SaveManager.get_star_chest_info()
@@ -4566,8 +4994,7 @@ func _refresh_quests_ui() -> void:
 	ch_vb.add_child(ch_bar)
 	_quests_list_box.add_child(chest_card)
 
-	# 2. Daily Quest Cards
-	var today := SaveManager.get_today_date_str()
+	# 2. Daily Quest Cards (+1 Charm & +40 Wellness Coins!)
 	var quests := SaveManager.get_daily_quest_states(today)
 	for q in quests:
 		var q_idx := int(q.get("idx", 0))
@@ -4599,15 +5026,15 @@ func _refresh_quests_ui() -> void:
 		q_hb.add_child(q_lbl)
 
 		var q_btn := Button.new()
-		q_btn.custom_minimum_size = Vector2(220, 84)
+		q_btn.custom_minimum_size = Vector2(236, 84)
 		q_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		q_btn.disabled = not claimable
 		if claimed:
 			q_btn.text = LocalizationManager.tr_key("BTN_CLAIMED")
 			_style_button(q_btn, Color(0.12, 0.64, 0.42), Color(0.12, 0.64, 0.42), Color.WHITE, 28, 18)
 		elif claimable:
-			q_btn.text = LocalizationManager.tr_key("BTN_CLAIM", {"reward": reward})
-			_style_button(q_btn, Color(0.92, 0.58, 0.10), Color(0.98, 0.68, 0.18), Color.WHITE, 28, 18)
+			q_btn.text = "%s +40🪙" % LocalizationManager.tr_key("BTN_CLAIM", {"reward": reward})
+			_style_button(q_btn, Color(0.92, 0.58, 0.10), Color(0.98, 0.68, 0.18), Color.WHITE, 26, 18)
 		else:
 			q_btn.text = LocalizationManager.tr_key("BTN_IN_PROGRESS")
 			_style_button(q_btn, Color(0.76, 0.82, 0.80), Color(0.76, 0.82, 0.80), Color(0.32, 0.40, 0.40), 26, 18)
@@ -4661,6 +5088,8 @@ func _sync_settings_ui() -> void:
 	_chk_screen_shake.set_pressed_no_signal(bool(SaveManager.get_setting("screen_shake", true)))
 	if is_instance_valid(_chk_haptics):
 		_chk_haptics.set_pressed_no_signal(bool(SaveManager.get_setting("haptics", true)))
+	if is_instance_valid(_chk_stage_facts):
+		_chk_stage_facts.set_pressed_no_signal(bool(SaveManager.get_setting("show_stage_facts", true)))
 
 	var cur_thm := str(SaveManager.get_setting("board_theme", "garden"))
 	var theme_specs := [
@@ -4745,7 +5174,12 @@ func _refresh_texts() -> void:
 		_populate_mode_guide(_guide_mode_key, _guide_launch_on_confirm)
 	_btn_levels.text = LocalizationManager.tr_key("MENU_DOCK_LEVELS")
 	if is_instance_valid(_btn_lab):
-		_btn_lab.text = LocalizationManager.tr_key("MENU_DOCK_LAB")
+		if SaveManager.can_afford_any_organ_upgrade():
+			_btn_lab.text = LocalizationManager.tr_key("BTN_LAB_READY")
+			_style_button(_btn_lab, Color(0.64, 0.26, 0.88), Color(0.74, 0.36, 0.96), Color.WHITE, 30, 18, 10, 5)
+		else:
+			_btn_lab.text = LocalizationManager.tr_key("MENU_DOCK_LAB")
+			_style_button(_btn_lab, Color(0.56, 0.24, 0.78), Color(0.66, 0.34, 0.88), Color.WHITE, 30, 18, 10, 5)
 	if is_instance_valid(_lbl_fact_title):
 		_lbl_fact_title.text = LocalizationManager.tr_key("FACT_TITLE")
 	if is_instance_valid(_btn_fact_shuffle):
@@ -4811,6 +5245,8 @@ func _refresh_texts() -> void:
 	_chk_screen_shake.text = LocalizationManager.tr_key("SETTINGS_SCREEN_SHAKE")
 	if is_instance_valid(_chk_haptics):
 		_chk_haptics.text = LocalizationManager.tr_key("SETTINGS_HAPTICS")
+	if is_instance_valid(_chk_stage_facts):
+		_chk_stage_facts.text = LocalizationManager.tr_key("SETTINGS_STAGE_FACTS")
 	if is_instance_valid(_lbl_set_theme):
 		_lbl_set_theme.text = LocalizationManager.tr_key("SETTINGS_BOARD_THEME")
 	_btn_set_reset.text = LocalizationManager.tr_key("BTN_RESET_PROGRESS")

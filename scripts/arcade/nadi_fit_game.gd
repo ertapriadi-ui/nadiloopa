@@ -80,6 +80,10 @@ var fever_timer: float = 0.0
 var fever_triggers: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var second_wind_used: bool = false
+var difficulty: String = "medium"
+var _perks: Dictionary = {}
+var _fever_max_dur: float = FEVER_DURATION_SEC
 var force_animate_in_tests: bool = false
 
 var _shattering_cells: Array[Dictionary] = []
@@ -331,6 +335,11 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	else:
 		rng.randomize()
 
+	var sm := get_node_or_null("/root/SaveManager")
+	_perks = OrganPerks.from_save_manager(sm)
+	difficulty = str(_perks.get("difficulty", "medium"))
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+
 	score = 0
 	wave = 1
 	lines_cleared = 0
@@ -343,6 +352,7 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	second_wind_used = false
 	_shattering_cells.clear()
 	_cancel_drag()
 	_set_fever_audio(false)
@@ -350,7 +360,10 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	clear_grid()
 	if spawn_initial_toxins:
 		set_toxin_cell(Vector2i(2, 5), "overload")
-		set_toxin_cell(Vector2i(5, 2), "overload_soda")
+		if difficulty != "easy":
+			set_toxin_cell(Vector2i(5, 2), "overload_soda")
+		if difficulty == "hard":
+			set_toxin_cell(Vector2i(1, 1), "overload_snack")
 
 	_refill_tray()
 	_recompute_geometry()
@@ -502,6 +515,8 @@ func _refill_tray() -> void:
 			}
 			continue
 		var tmpl: Array = SHAPES[rng.randi_range(0, SHAPES.size() - 1)]
+		if difficulty == "easy" and i == 0 and tmpl.size() > 3:
+			tmpl = [Vector2i(0, 0), Vector2i(1, 0)]
 		var cells := normalize_shape(tmpl)
 		var rots := rng.randi_range(0, 3)
 		for _r in range(rots):
@@ -509,7 +524,8 @@ func _refill_tray() -> void:
 		var org := ORGANS[rng.randi_range(0, ORGANS.size() - 1)]
 		var b_idx := -1
 		var b_kind := ""
-		if rng.randf() < 0.26 and not cells.is_empty():
+		var healthy_chance := 0.34 if difficulty == "easy" else (0.26 if difficulty == "medium" else 0.20)
+		if rng.randf() < healthy_chance and not cells.is_empty():
 			b_idx = rng.randi_range(0, cells.size() - 1)
 			b_kind = "care" if rng.randf() < 0.55 else "bloom"
 		tray_pieces[i] = {
@@ -683,14 +699,18 @@ func _resolve_completed_lines() -> Dictionary:
 	_play_combo_scale(combo_streak + num_lines - 1)
 
 	if not is_fever_active():
-		var gain := 0.24 * float(num_lines) + float(step_toxins) * 0.10 + float(step_healthy) * 0.12
+		var gain := (0.24 * float(num_lines) + float(step_toxins) * 0.10 + float(step_healthy) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
+		if step_healthy > 0:
+			gain += float(_perks.get("liver_bloom_fever_bonus", 0.0))
 		fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
 		if fever_gauge >= 1.0 or combo_streak >= 4 or num_lines >= 3:
 			_ignite_fever_mode()
 
 	var fever_mult := 2.0 if is_fever_active() else 1.0
 	var line_mult := 1.0 + float(num_lines - 1) * 0.55 + float(maxi(0, combo_streak - 1)) * 0.25
-	var raw_pts := num_lines * 160 + clear_map.size() * 15 + step_toxins * 150 + step_healthy * 140
+	var tox_unit := 150 + int(_perks.get("muscle_toxin_score_bonus", 0))
+	var heal_unit := 140 + int(_perks.get("stomach_care_score_bonus", 0)) + int(_perks.get("liver_bloom_score_bonus", 0))
+	var raw_pts := num_lines * 160 + clear_map.size() * 15 + step_toxins * tox_unit + step_healthy * heal_unit
 	var pts := int(round(float(raw_pts) * line_mult * fever_mult * _organ_mult()))
 	score += pts
 
@@ -722,7 +742,8 @@ func _resolve_completed_lines() -> Dictionary:
 
 
 func _spawn_safe_wave_toxin() -> void:
-	if count_toxins() >= 5:
+	var max_tox := 3 if difficulty == "easy" else (5 if difficulty == "medium" else 7)
+	if count_toxins() >= max_tox:
 		return
 	var empties: Array[Vector2i] = []
 	for r in range(ROWS):
@@ -739,7 +760,8 @@ func _spawn_safe_wave_toxin() -> void:
 
 func _ignite_fever_mode() -> void:
 	fever_gauge = 0.0
-	fever_timer = FEVER_DURATION_SEC
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+	fever_timer = _fever_max_dur
 	fever_triggers += 1
 	_set_fever_audio(true)
 	_play_sfx("fever_fanfare", 1.0, 0.0)
@@ -750,6 +772,27 @@ func _ignite_fever_mode() -> void:
 			_loc_tr("FEVER_BANNER_START"),
 			Color(1.0, 0.88, 0.24)
 		)
+
+
+func apply_second_wind() -> bool:
+	if not is_game_over or second_wind_used:
+		return false
+	second_wind_used = true
+	is_game_over = false
+	is_paused = false
+	for r in range(ROWS):
+		for c in range(COLS):
+			if (r >= 2 and r <= 5) or (c >= 2 and c <= 5):
+				grid[r][c] = _empty_cell()
+	set_custom_tray_piece(0, [Vector2i(0, 0)], "heart", "bloom")
+	set_custom_tray_piece(1, [Vector2i(0, 0), Vector2i(1, 0)], "lungs", "care")
+	set_custom_tray_piece(2, [Vector2i(0, 0), Vector2i(0, 1)], "brain", "")
+	_play_sfx("victory", 1.06)
+	_haptic(30)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
 
 
 func _trigger_game_over(reason_key: String) -> void:
@@ -1108,7 +1151,7 @@ func _draw_fever_strip() -> void:
 	var bd_col := Color(1.0, 0.86, 0.26, 0.98) if fever_on else Color(0.56, 0.88, 0.80, 0.72)
 	_board_canvas.draw_style_box(_make_panel_box(bg_col, 18, bd_col, 3, 0, 0), _fever_bar_rect)
 
-	var fill_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var fill_ratio := clampf(fever_timer / maxf(1.0, _fever_max_dur), 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
 	if fill_ratio > 0.01:
 		var inner_w := (_fever_bar_rect.size.x - 8.0) * fill_ratio
 		var fill_col := Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78)

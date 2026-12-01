@@ -288,7 +288,12 @@ func set_board_state(state: BoardState, is_tutorial_stage: bool = false) -> void
 	_hint_chain.clear()
 	_ftue_spotlight = is_tutorial_stage
 	_idle_hint_timer = 0.0
-	hint_delay_sec = 1.8 if is_tutorial_stage else 5.2
+	if is_tutorial_stage:
+		hint_delay_sec = 1.8
+	else:
+		var sm := get_node_or_null("/root/SaveManager")
+		var perks := OrganPerks.from_save_manager(sm)
+		hint_delay_sec = float(perks.get("brain_hint_delay_sec", 5.0))
 	if is_instance_valid(_vfx):
 		_vfx.clear_all()
 	_recompute_geometry()

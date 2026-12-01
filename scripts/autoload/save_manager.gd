@@ -48,6 +48,13 @@ func clear_test_save_path() -> void:
 	_save_path_override = ""
 
 
+func _detect_initial_language() -> String:
+	if DisplayServer.get_name() == "headless":
+		return "en"
+	var sys_lang := OS.get_locale_language().to_lower()
+	return "id" if (sys_lang == "id" or sys_lang == "in") else "en"
+
+
 func create_default_data() -> Dictionary:
 	return {
 		"schema_version": SCHEMA_VERSION,
@@ -61,6 +68,7 @@ func create_default_data() -> Dictionary:
 		"last_daily_date": "",
 		"sanctuary_charms": 2,
 		"wellness_coins": 150,
+		"captain_organ": "heart",
 		"organ_upgrades": {
 			"heart": 1,
 			"brain": 1,
@@ -70,6 +78,7 @@ func create_default_data() -> Dictionary:
 			"liver": 1,
 			"muscle": 1
 		},
+		"unlocked_facts": [],
 		"fact_deck": {
 			"order": [],
 			"cursor": 0
@@ -81,6 +90,11 @@ func create_default_data() -> Dictionary:
 			"loops": 0,
 			"healthy": 0,
 			"claimed": [false, false, false]
+		},
+		"daily_circuit": {
+			"date": "",
+			"modes": [],
+			"claimed": false
 		},
 		"achievements": {},
 		"arcade_best_scores": {
@@ -108,8 +122,8 @@ func create_default_data() -> Dictionary:
 			"total_overloads_cleared": 0
 		},
 		"settings": {
-			"language": "en",
-			"difficulty": "hard",
+			"language": _detect_initial_language(),
+			"difficulty": "medium",
 			"music_volume": 0.78,
 			"sfx_volume": 0.85,
 			"music_muted": false,
@@ -119,7 +133,8 @@ func create_default_data() -> Dictionary:
 			"haptics": true,
 			"board_theme": "garden",
 			"welcome_seen": false,
-			"large_text": true
+			"large_text": true,
+			"show_stage_facts": true
 		}
 	}
 
@@ -158,10 +173,14 @@ func _compute_checksum(payload: Dictionary) -> String:
 		parts.append("ws=%d" % (1 if bool(s.get("welcome_seen", false)) else 0))
 	if s.has("large_text"):
 		parts.append("lt=%d" % (1 if bool(s.get("large_text", true)) else 0))
+	if s.has("show_stage_facts"):
+		parts.append("ssf=%d" % (1 if bool(s.get("show_stage_facts", true)) else 0))
 	if payload.has("sanctuary_charms"):
 		parts.append("sc=%d" % clampi(int(payload.get("sanctuary_charms", 2)), 0, 99))
 	if payload.has("star_chests_claimed"):
 		parts.append("scc=%d" % maxi(0, int(payload.get("star_chests_claimed", 0))))
+	if payload.has("captain_organ"):
+		parts.append("cap=%s" % str(payload.get("captain_organ", "heart")))
 	if payload.has("daily_quests") and typeof(payload["daily_quests"]) == TYPE_DICTIONARY:
 		var dq: Dictionary = payload["daily_quests"]
 		var cl: Array = dq.get("claimed", [false, false, false])
@@ -176,6 +195,15 @@ func _compute_checksum(payload: Dictionary) -> String:
 			maxi(0, int(dq.get("loops", 0))),
 			maxi(0, int(dq.get("healthy", 0))),
 			cl_str
+		])
+	if payload.has("daily_circuit") and typeof(payload["daily_circuit"]) == TYPE_DICTIONARY:
+		var dc: Dictionary = payload["daily_circuit"]
+		var dm_arr: Variant = dc.get("modes", [])
+		var dm_cnt := (dm_arr as Array).size() if typeof(dm_arr) == TYPE_ARRAY else 0
+		parts.append("dc=%s:%d:%d" % [
+			str(dc.get("date", "")),
+			dm_cnt,
+			1 if bool(dc.get("claimed", false)) else 0
 		])
 	var stars_in: Variant = payload.get("level_stars", {})
 	var scores_in: Variant = payload.get("level_best_scores", {})
@@ -261,11 +289,23 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 	clean["star_chests_claimed"] = maxi(0, int(d.get("star_chests_claimed", 0)))
 	if d.has("wellness_coins"):
 		clean["wellness_coins"] = maxi(0, int(d.get("wellness_coins", 150)))
+	var cap_in := str(d.get("captain_organ", "heart"))
+	clean["captain_organ"] = cap_in if cap_in in ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"] else "heart"
 	if d.has("organ_upgrades") and typeof(d["organ_upgrades"]) == TYPE_DICTIONARY:
 		var ou_in: Dictionary = d["organ_upgrades"]
 		for ok in clean["organ_upgrades"].keys():
 			if ou_in.has(ok):
 				clean["organ_upgrades"][ok] = clampi(int(ou_in[ok]), 1, 5)
+	if d.has("unlocked_facts") and typeof(d["unlocked_facts"]) == TYPE_ARRAY:
+		var uf_clean: Array = []
+		var seen_uf := {}
+		for fv in (d["unlocked_facts"] as Array):
+			var fid := int(fv)
+			if fid > 0 and not seen_uf.has(fid):
+				seen_uf[fid] = true
+				uf_clean.append(fid)
+		uf_clean.sort()
+		clean["unlocked_facts"] = uf_clean
 	if d.has("fact_deck") and typeof(d["fact_deck"]) == TYPE_DICTIONARY:
 		var fd_in: Dictionary = d["fact_deck"]
 		var ord_in: Variant = fd_in.get("order", [])
@@ -297,6 +337,20 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 			"claimed": cl_clean
 		}
 
+	if d.has("daily_circuit") and typeof(d["daily_circuit"]) == TYPE_DICTIONARY:
+		var dc_in: Dictionary = d["daily_circuit"]
+		var m_clean: Array = []
+		if typeof(dc_in.get("modes", null)) == TYPE_ARRAY:
+			for mv in (dc_in["modes"] as Array):
+				var ms := str(mv)
+				if ms in ALL_GAME_MODES and ms not in m_clean:
+					m_clean.append(ms)
+		clean["daily_circuit"] = {
+			"date": str(dc_in.get("date", "")),
+			"modes": m_clean,
+			"claimed": bool(dc_in.get("claimed", false))
+		}
+
 	var ach_in: Variant = d.get("achievements", {})
 	if typeof(ach_in) == TYPE_DICTIONARY:
 		for k in ach_in.keys():
@@ -313,9 +367,9 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 	if lang != "en" and lang != "id":
 		lang = "en"
 	clean["settings"]["language"] = lang
-	var diff: String = str(s_in.get("difficulty", "hard"))
+	var diff: String = str(s_in.get("difficulty", "medium"))
 	if diff != "easy" and diff != "medium" and diff != "hard":
-		diff = "hard"
+		diff = "medium"
 	clean["settings"]["difficulty"] = diff
 	clean["settings"]["music_volume"] = clampf(float(s_in.get("music_volume", 0.78)), 0.0, 1.0)
 	clean["settings"]["sfx_volume"] = clampf(float(s_in.get("sfx_volume", 0.85)), 0.0, 1.0)
@@ -330,6 +384,7 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 	clean["settings"]["board_theme"] = thm
 	clean["settings"]["welcome_seen"] = bool(s_in.get("welcome_seen", false))
 	clean["settings"]["large_text"] = bool(s_in.get("large_text", true))
+	clean["settings"]["show_stage_facts"] = bool(s_in.get("show_stage_facts", true))
 	for gm in ALL_GAME_MODES:
 		var skey := "skip_guide_" + str(gm)
 		if s_in.has(skey):
@@ -408,25 +463,56 @@ func save_to_disk() -> bool:
 	return true
 
 
-func record_level_win(level_id: int, stars: int, score: int) -> void:
+static func _date_hash(date_str: String) -> int:
+	var h: int = 2166136261
+	for i in range(date_str.length()):
+		h = int(((h ^ date_str.unicode_at(i)) * 16777619) & 0x7FFFFFFF)
+	return maxi(0, h)
+
+
+static func get_featured_mode_for_date(date_str: String = "") -> String:
+	var dstr := date_str if date_str != "" else get_today_date_str()
+	var idx := _date_hash(dstr) % ALL_GAME_MODES.size()
+	return str(ALL_GAME_MODES[idx])
+
+
+func get_coin_bonus_multiplier(mode_key: String = "", date_str: String = "") -> float:
+	var diff := str(get_setting("difficulty", "medium"))
+	var mult := OrganPerks.get_difficulty_coin_multiplier(diff)
+	if mode_key != "" and mode_key == get_featured_mode_for_date(date_str):
+		mult *= 1.5
+	return mult
+
+
+func record_level_win(level_id: int, stars: int, score: int) -> int:
 	var key := str(level_id)
 	var prev_stars := int(data["level_stars"].get(key, 0))
 	data["level_stars"][key] = maxi(prev_stars, clampi(stars, 1, 3))
 	var prev_score := int(data["level_best_scores"].get(key, 0))
 	data["level_best_scores"][key] = maxi(prev_score, maxi(0, score))
-	var coin_gain := clampi(stars, 1, 3) * 60 + maxi(0, score) / 120
+	var base_coins := clampi(stars, 1, 3) * 60 + maxi(0, score) / 120
+	var coin_gain := maxi(1, int(round(float(base_coins) * get_coin_bonus_multiplier("chain"))))
 	data["wellness_coins"] = get_wellness_coins() + coin_gain
 	if level_id >= int(data.get("unlocked_level", 1)) and level_id < MAX_LEVELS:
 		data["unlocked_level"] = level_id + 1
+	record_daily_mode_played("chain", "", false)
 	save_to_disk()
 	progress_changed.emit()
+	return coin_gain
 
 
-func record_endless_run(wave: int, score: int) -> void:
+func record_endless_run(wave: int, score: int) -> int:
 	data["best_endless_wave"] = maxi(int(data.get("best_endless_wave", 0)), wave)
 	data["best_endless_score"] = maxi(int(data.get("best_endless_score", 0)), score)
+	var coin_gain := 0
+	if score > 0 or wave > 1:
+		var base_coins := 25 + maxi(0, wave - 1) * 18 + maxi(0, score) / 110
+		coin_gain = maxi(1, int(round(float(base_coins) * get_coin_bonus_multiplier("chain"))))
+		data["wellness_coins"] = get_wellness_coins() + coin_gain
+	record_daily_mode_played("chain", "", false)
 	save_to_disk()
 	progress_changed.emit()
+	return coin_gain
 
 
 static func _is_consecutive_day(prev_date: String, cur_date: String) -> bool:
@@ -545,6 +631,21 @@ func spend_sanctuary_charm() -> bool:
 	return true
 
 
+func can_afford_second_wind(coin_cost: int = 100) -> bool:
+	return get_sanctuary_charms() > 0 or get_wellness_coins() >= coin_cost
+
+
+func spend_second_wind_cost(coin_cost: int = 100) -> String:
+	if spend_sanctuary_charm():
+		return "charm"
+	if get_wellness_coins() >= coin_cost:
+		data["wellness_coins"] = get_wellness_coins() - coin_cost
+		save_to_disk()
+		progress_changed.emit()
+		return "coins"
+	return ""
+
+
 func ensure_daily_quests_for_date(date_str: String = "") -> Dictionary:
 	var dstr := date_str if date_str != "" else get_today_date_str()
 	if not data.has("daily_quests") or typeof(data["daily_quests"]) != TYPE_DICTIONARY:
@@ -567,12 +668,17 @@ func record_daily_quest_progress(date_str: String, chains_delta: int, loops_delt
 
 
 func get_daily_quest_states(date_str: String = "") -> Array[Dictionary]:
-	var dq := ensure_daily_quests_for_date(date_str)
+	var dstr := date_str if date_str != "" else get_today_date_str()
+	var dq := ensure_daily_quests_for_date(dstr)
 	var claimed: Array = dq.get("claimed", [false, false, false])
+	var h := _date_hash(dstr)
+	var chain_targets := [25, 30, 35]
+	var loop_targets := [1, 2]
+	var healthy_targets := [4, 5, 6]
 	var specs := [
-		{"idx": 0, "key": "QUEST_CHAINS", "current": int(dq.get("chains", 0)), "target": 35, "reward": 1},
-		{"idx": 1, "key": "QUEST_LOOPS", "current": int(dq.get("loops", 0)), "target": 2, "reward": 1},
-		{"idx": 2, "key": "QUEST_HEALTHY", "current": int(dq.get("healthy", 0)), "target": 6, "reward": 1}
+		{"idx": 0, "key": "QUEST_CHAINS", "current": int(dq.get("chains", 0)), "target": int(chain_targets[h % 3]), "reward": 1, "coin_reward": 40},
+		{"idx": 1, "key": "QUEST_LOOPS", "current": int(dq.get("loops", 0)), "target": int(loop_targets[(h / 3) % 2]), "reward": 1, "coin_reward": 40},
+		{"idx": 2, "key": "QUEST_HEALTHY", "current": int(dq.get("healthy", 0)), "target": int(healthy_targets[(h / 7) % 3]), "reward": 1, "coin_reward": 40}
 	]
 	var out: Array[Dictionary] = []
 	for sp in specs:
@@ -599,6 +705,62 @@ func claim_daily_quest(date_str: String, idx: int) -> bool:
 	claimed[idx] = true
 	dq["claimed"] = claimed
 	data["sanctuary_charms"] = clampi(get_sanctuary_charms() + int(states[idx].get("reward", 1)), 0, 99)
+	data["wellness_coins"] = get_wellness_coins() + int(states[idx].get("coin_reward", 40))
+	save_to_disk()
+	progress_changed.emit()
+	return true
+
+
+func ensure_daily_circuit_for_date(date_str: String = "") -> Dictionary:
+	var dstr := date_str if date_str != "" else get_today_date_str()
+	if not data.has("daily_circuit") or typeof(data["daily_circuit"]) != TYPE_DICTIONARY:
+		data["daily_circuit"] = {"date": dstr, "modes": [], "claimed": false}
+	var dc: Dictionary = data["daily_circuit"]
+	if str(dc.get("date", "")) != dstr:
+		data["daily_circuit"] = {"date": dstr, "modes": [], "claimed": false}
+		dc = data["daily_circuit"]
+	if typeof(dc.get("modes", null)) != TYPE_ARRAY:
+		dc["modes"] = []
+	return dc
+
+
+func record_daily_mode_played(mode_key: String, date_str: String = "", persist: bool = true) -> void:
+	if mode_key not in ALL_GAME_MODES:
+		return
+	var dc := ensure_daily_circuit_for_date(date_str)
+	var modes: Array = dc.get("modes", [])
+	if mode_key not in modes:
+		modes.append(mode_key)
+		dc["modes"] = modes
+		if persist:
+			save_to_disk()
+			progress_changed.emit()
+
+
+func get_daily_circuit_state(date_str: String = "") -> Dictionary:
+	var dc := ensure_daily_circuit_for_date(date_str)
+	var modes: Array = dc.get("modes", [])
+	var is_claimed := bool(dc.get("claimed", false))
+	var cur := modes.size()
+	return {
+		"current": cur,
+		"target": 3,
+		"modes": modes.duplicate(),
+		"claimed": is_claimed,
+		"claimable": (not is_claimed) and (cur >= 3),
+		"coin_reward": 120,
+		"charm_reward": 1
+	}
+
+
+func claim_daily_circuit(date_str: String = "") -> bool:
+	var st := get_daily_circuit_state(date_str)
+	if not bool(st.get("claimable", false)):
+		return false
+	var dc := ensure_daily_circuit_for_date(date_str)
+	dc["claimed"] = true
+	data["wellness_coins"] = get_wellness_coins() + int(st.get("coin_reward", 120))
+	data["sanctuary_charms"] = clampi(get_sanctuary_charms() + int(st.get("charm_reward", 1)), 0, 99)
 	save_to_disk()
 	progress_changed.emit()
 	return true
@@ -634,6 +796,8 @@ func get_unclaimed_rewards_count(date_str: String = "") -> int:
 	for q in get_daily_quest_states(date_str):
 		if bool(q.get("claimable", false)):
 			n += 1
+	if bool(get_daily_circuit_state(date_str).get("claimable", false)):
+		n += 1
 	if bool(get_star_chest_info().get("claimable", false)):
 		n += 1
 	return n
@@ -680,6 +844,22 @@ func add_wellness_coins(delta: int, persist: bool = true) -> int:
 	return int(data["wellness_coins"])
 
 
+func get_captain_organ() -> String:
+	var cap := str(data.get("captain_organ", "heart"))
+	if cap in OrganPerks.ORGANS:
+		return cap
+	return "heart"
+
+
+func set_captain_organ(organ_key: String) -> bool:
+	if organ_key not in OrganPerks.ORGANS:
+		return false
+	data["captain_organ"] = organ_key
+	save_to_disk()
+	progress_changed.emit()
+	return true
+
+
 func get_organ_level(organ_key: String) -> int:
 	if not data.has("organ_upgrades") or typeof(data["organ_upgrades"]) != TYPE_DICTIONARY:
 		return 1
@@ -693,6 +873,15 @@ func get_organ_upgrade_cost(organ_key: String) -> int:
 	return lv * 120
 
 
+func can_afford_any_organ_upgrade() -> bool:
+	var coins := get_wellness_coins()
+	for org in OrganPerks.ORGANS:
+		var cost := get_organ_upgrade_cost(org)
+		if cost > 0 and coins >= cost:
+			return true
+	return false
+
+
 func upgrade_organ(organ_key: String) -> bool:
 	var lv := get_organ_level(organ_key)
 	if lv >= 5:
@@ -704,9 +893,53 @@ func upgrade_organ(organ_key: String) -> bool:
 		data["organ_upgrades"] = create_default_data()["organ_upgrades"]
 	data["wellness_coins"] = get_wellness_coins() - cost
 	data["organ_upgrades"][organ_key] = lv + 1
+	if lv + 1 >= 5:
+		if not data.has("achievements") or typeof(data["achievements"]) != TYPE_DICTIONARY:
+			data["achievements"] = {}
+		data["achievements"]["ACH_CAPTAIN_MAX"] = true
 	save_to_disk()
 	progress_changed.emit()
 	return true
+
+
+func unlock_fact_id(fact_id: int, persist: bool = true) -> bool:
+	if fact_id <= 0:
+		return false
+	if not data.has("unlocked_facts") or typeof(data["unlocked_facts"]) != TYPE_ARRAY:
+		data["unlocked_facts"] = []
+	var arr: Array = data["unlocked_facts"]
+	for existing in arr:
+		if int(existing) == fact_id:
+			return false
+	arr.append(fact_id)
+	arr.sort()
+	data["unlocked_facts"] = arr
+	if arr.size() >= 25 or arr.size() >= 100:
+		if not data.has("achievements") or typeof(data["achievements"]) != TYPE_DICTIONARY:
+			data["achievements"] = {}
+		if arr.size() >= 25:
+			data["achievements"]["ACH_SCHOLAR_25"] = true
+		if arr.size() >= 100:
+			data["achievements"]["ACH_SCHOLAR_100"] = true
+	if persist:
+		save_to_disk()
+		progress_changed.emit()
+	return true
+
+
+func get_unlocked_fact_ids() -> Array[int]:
+	var out: Array[int] = []
+	if data.has("unlocked_facts") and typeof(data["unlocked_facts"]) == TYPE_ARRAY:
+		for item in data["unlocked_facts"]:
+			var fid := int(item)
+			if fid > 0 and fid not in out:
+				out.append(fid)
+	out.sort()
+	return out
+
+
+func get_unlocked_fact_count() -> int:
+	return get_unlocked_fact_ids().size()
 
 
 func get_fact_deck_state() -> Dictionary:
@@ -763,7 +996,7 @@ static func get_arcade_medal_icon(tier: int) -> String:
 
 func record_arcade_score(mode_key: String, score: int) -> Dictionary:
 	if mode_key not in ARCADE_MODES:
-		return {"best_score": 0, "is_new_best": false, "coins_earned": 0, "medal_tier": 0, "new_medal_tier": 0, "medal_coins": 0, "medal_charms": 0}
+		return {"best_score": 0, "is_new_best": false, "coins_earned": 0, "medal_tier": 0, "new_medal_tier": 0, "medal_coins": 0, "medal_charms": 0, "featured_bonus": false}
 	if not data.has("arcade_best_scores") or typeof(data["arcade_best_scores"]) != TYPE_DICTIONARY:
 		data["arcade_best_scores"] = create_default_data()["arcade_best_scores"]
 	if not data.has("arcade_medals") or typeof(data["arcade_medals"]) != TYPE_DICTIONARY:
@@ -793,13 +1026,18 @@ func record_arcade_score(mode_key: String, score: int) -> Dictionary:
 			medal_coins += int(ARCADE_MEDAL_COIN_REWARDS[clampi(t_idx - 1, 0, 2)])
 			medal_charms += 1
 
-	var coins_earned := ((25 + clean_score / 90) if clean_score > 0 else 0) + medal_coins
-	if is_new_best:
-		coins_earned += 25
+	var is_featured := mode_key == get_featured_mode_for_date()
+	var run_coins := 0
+	if clean_score > 0:
+		var raw_run := 25 + clean_score / 90 + (25 if is_new_best else 0)
+		run_coins = maxi(1, int(round(float(raw_run) * get_coin_bonus_multiplier(mode_key))))
+	var coins_earned := run_coins + medal_coins
 	if coins_earned > 0:
 		data["wellness_coins"] = get_wellness_coins() + coins_earned
 	if medal_charms > 0:
 		data["sanctuary_charms"] = clampi(get_sanctuary_charms() + medal_charms, 0, 99)
+	if clean_score > 0:
+		record_daily_mode_played(mode_key, "", false)
 	save_to_disk()
 	progress_changed.emit()
 	return {
@@ -809,7 +1047,8 @@ func record_arcade_score(mode_key: String, score: int) -> Dictionary:
 		"medal_tier": new_medal,
 		"new_medal_tier": new_medal if new_medal > prev_medal else 0,
 		"medal_coins": medal_coins,
-		"medal_charms": medal_charms
+		"medal_charms": medal_charms,
+		"featured_bonus": is_featured
 	}
 
 
@@ -828,10 +1067,10 @@ func record_arcade_activity(chains_add: int, loops_add: int, healthy_add: int, o
 
 
 func get_organ_score_multiplier(organ_key: String = "") -> float:
+	var ups: Dictionary = data.get("organ_upgrades", {}) if typeof(data.get("organ_upgrades", null)) == TYPE_DICTIONARY else {}
+	var cap := get_captain_organ()
+	var diff := str(get_setting("difficulty", "medium"))
 	if organ_key != "":
-		return 1.0 + float(get_organ_level(organ_key) - 1) * 0.08
-	var sum_bonus := 0.0
-	var organs := ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
-	for org in organs:
-		sum_bonus += float(get_organ_level(org) - 1) * 0.08
-	return 1.0 + (sum_bonus / float(organs.size()))
+		var eff := OrganPerks.get_effective_tier(organ_key, ups, cap)
+		return (1.0 + eff * 0.08) * OrganPerks.get_difficulty_score_multiplier(diff)
+	return float(OrganPerks.compute_active_perks(ups, cap, diff).get("global_score_mult", 1.0))

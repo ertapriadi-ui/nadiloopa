@@ -1,0 +1,105 @@
+class_name OrganPerks
+extends RefCounted
+## Centralizes Organ Lab 2.0 passive superpowers, Captain Organ 1.5x synergy,
+## and global Easy/Medium/Hard difficulty multipliers across all 8 game modes.
+
+const ORGANS: Array[String] = ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
+
+
+static func get_difficulty_coin_multiplier(diff: String) -> float:
+	match diff:
+		"easy":
+			return 1.00
+		"medium":
+			return 1.15
+		"hard":
+			return 1.35
+	return 1.15
+
+
+static func get_difficulty_score_multiplier(diff: String) -> float:
+	match diff:
+		"easy":
+			return 1.00
+		"medium":
+			return 1.10
+		"hard":
+			return 1.25
+	return 1.10
+
+
+static func get_effective_tier(organ_key: String, upgrades: Dictionary, captain_organ: String) -> float:
+	var lv := clampi(int(upgrades.get(organ_key, 1)), 1, 5)
+	var steps := float(lv - 1)
+	if organ_key != "" and organ_key == captain_organ:
+		return 0.75 + steps * 1.5
+	return steps
+
+
+static func compute_active_perks(upgrades: Dictionary, captain_organ: String = "", diff: String = "medium") -> Dictionary:
+	var eff_heart := get_effective_tier("heart", upgrades, captain_organ)
+	var eff_brain := get_effective_tier("brain", upgrades, captain_organ)
+	var eff_lungs := get_effective_tier("lungs", upgrades, captain_organ)
+	var eff_kidneys := get_effective_tier("kidneys", upgrades, captain_organ)
+	var eff_stomach := get_effective_tier("stomach", upgrades, captain_organ)
+	var eff_liver := get_effective_tier("liver", upgrades, captain_organ)
+	var eff_muscle := get_effective_tier("muscle", upgrades, captain_organ)
+
+	var sum_lv := 0.0
+	for org in ORGANS:
+		sum_lv += float(clampi(int(upgrades.get(org, 1)), 1, 5) - 1) * 0.08
+	var base_org_mult := 1.0 + (sum_lv / float(ORGANS.size())) + (0.05 if captain_organ in ORGANS else 0.0)
+
+	return {
+		"captain_organ": captain_organ if captain_organ in ORGANS else "heart",
+		"difficulty": diff if diff in ["easy", "medium", "hard"] else "medium",
+		"diff_coin_mult": get_difficulty_coin_multiplier(diff),
+		"diff_score_mult": get_difficulty_score_multiplier(diff),
+		"global_score_mult": base_org_mult * get_difficulty_score_multiplier(diff),
+		"heart_pulse_heal": int(round(eff_heart * 1.5)),
+		"heart_memory_hp_heal": int(round(eff_heart * 2.0)),
+		"brain_peek_bonus_sec": eff_brain * 0.24,
+		"brain_hint_delay_sec": maxf(2.4, 5.0 - eff_brain * 0.35),
+		"lungs_fever_bonus_sec": eff_lungs * 0.45,
+		"lungs_fever_gain_mult": 1.0 + eff_lungs * 0.06,
+		"kidneys_detox_chance": clampf(eff_kidneys * 0.08, 0.0, 0.54),
+		"stomach_care_energy_bonus": int(round(eff_stomach * 2.5)),
+		"stomach_care_score_bonus": int(round(eff_stomach * 25.0)),
+		"liver_bloom_energy_bonus": int(round(eff_liver * 3.0)),
+		"liver_bloom_score_bonus": int(round(eff_liver * 30.0)),
+		"liver_bloom_fever_bonus": eff_liver * 0.04,
+		"muscle_boss_dmg_mult": 1.0 + eff_muscle * 0.07,
+		"muscle_toxin_score_bonus": int(round(eff_muscle * 22.0))
+	}
+
+
+static func from_save_manager(sm: Node) -> Dictionary:
+	if sm == null:
+		return compute_active_perks({}, "heart", "medium")
+	var ups: Dictionary = {}
+	if "data" in sm and typeof(sm.get("data")) == TYPE_DICTIONARY:
+		var d: Dictionary = sm.get("data")
+		if typeof(d.get("organ_upgrades", null)) == TYPE_DICTIONARY:
+			ups = d["organ_upgrades"]
+	var cap := str(sm.call("get_captain_organ")) if sm.has_method("get_captain_organ") else "heart"
+	var diff := str(sm.call("get_setting", "difficulty", "medium")) if sm.has_method("get_setting") else "medium"
+	return compute_active_perks(ups, cap, diff)
+
+
+static func get_perk_summary_key(organ_key: String) -> String:
+	match organ_key:
+		"heart":
+			return "LAB_PERK_HEART"
+		"brain":
+			return "LAB_PERK_BRAIN"
+		"lungs":
+			return "LAB_PERK_LUNGS"
+		"kidneys":
+			return "LAB_PERK_KIDNEYS"
+		"stomach":
+			return "LAB_PERK_STOMACH"
+		"liver":
+			return "LAB_PERK_LIVER"
+		"muscle":
+			return "LAB_PERK_MUSCLE"
+	return "LAB_PERK_HEART"
