@@ -78,10 +78,24 @@ static func draw_next_fact(save_node: Node = null, rng: RandomNumberGenerator = 
 		order = _make_shuffled_order(total, use_rng)
 		cursor = 0
 
-	if save_node != null and save_node.has_method("set_fact_deck_state"):
-		save_node.set_fact_deck_state(order, cursor)
+	if save_node != null:
+		if save_node.has_method("unlock_fact_id"):
+			save_node.call("unlock_fact_id", int(fact.get("id", fact_idx + 1)), false)
+		if save_node.has_method("set_fact_deck_state"):
+			save_node.set_fact_deck_state(order, cursor)
 	else:
 		_mem_order = order
 		_mem_cursor = cursor
 
 	return fact
+
+
+static func get_fact_by_id(fact_id: int) -> Dictionary:
+	var facts := get_all_facts()
+	for item in facts:
+		if typeof(item) == TYPE_DICTIONARY and int((item as Dictionary).get("id", -1)) == fact_id:
+			return (item as Dictionary).duplicate(true)
+	if fact_id >= 1 and fact_id <= facts.size() and typeof(facts[fact_id - 1]) == TYPE_DICTIONARY:
+		return (facts[fact_id - 1] as Dictionary).duplicate(true)
+	return {}
+

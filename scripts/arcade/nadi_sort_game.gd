@@ -55,6 +55,9 @@ var fever_timer: float = 0.0
 var fever_triggers: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var difficulty: String = "medium"
+var _perks: Dictionary = {}
+var _fever_max_dur: float = FEVER_DURATION_SEC
 var force_animate_in_tests: bool = false
 
 var _undo_stack: Array[Dictionary] = []
@@ -315,6 +318,11 @@ func setup_game(seed_val: int = 0) -> void:
 	else:
 		rng.randomize()
 
+	var sm := get_node_or_null("/root/SaveManager")
+	_perks = OrganPerks.from_save_manager(sm)
+	difficulty = str(_perks.get("difficulty", "medium"))
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+
 	score = 0
 	wave = 1
 	moves_count = 0
@@ -374,8 +382,13 @@ func generate_wave(wave_num: int) -> void:
 	_undo_stack.clear()
 	_flying_pours.clear()
 
-	goal_pure_tubes = clampi(3 + (wave + 1) / 2, 4, 7)
-	var use_seal := (wave >= 3)
+	if difficulty == "easy":
+		goal_pure_tubes = clampi(3 + wave / 2, 3, 6)
+	elif difficulty == "hard":
+		goal_pure_tubes = clampi(4 + (wave + 1) / 2, 5, 7)
+	else:
+		goal_pure_tubes = clampi(3 + (wave + 1) / 2, 4, 7)
+	var use_seal := (wave >= 4) if difficulty == "easy" else ((wave >= 2) if difficulty == "hard" else (wave >= 3))
 	sealed_toxin_sprite = TOXIN_SPRITES[(wave - 1) % TOXIN_SPRITES.size()]
 
 	# Build pool of goal_pure_tubes * 4 organs and verify 100% forward solvability via bounded DFS!
@@ -402,9 +415,11 @@ func generate_wave(wave_num: int) -> void:
 			for s_i in range(TUBE_CAP):
 				arr.append(bag[t_i * TUBE_CAP + s_i])
 			candidate.append(arr)
-		# 2 open empty buffer tubes; on Wave 3+, add a 3rd bonus empty tube sealed by a Toxin!
+		# 2 open empty buffer tubes (3 on Easy Waves 1-2); on sealed waves, add a bonus empty tube sealed by a Toxin!
 		candidate.append([])
 		candidate.append([])
+		if difficulty == "easy" and not use_seal and wave <= 2:
+			candidate.append([])
 		var cand_seal := -1
 		if use_seal:
 			candidate.append([])
@@ -580,12 +595,14 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 			_play_sfx("shield_block", 1.10)
 
 		if not is_fever_active():
-			fever_gauge = clampf(fever_gauge + 0.36 + (0.14 if unlocked_seal else 0.0), 0.0, 1.0)
+			var gain := (0.36 + (0.14 if unlocked_seal else 0.0)) * float(_perks.get("lungs_fever_gain_mult", 1.0))
+			fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
 			if fever_gauge >= 1.0 or pure_streak >= 3:
 				_ignite_fever_mode()
 
 		var f_mult := 2.0 if is_fever_active() else 1.0
-		pts_gained = int(round(float(220 + (150 if unlocked_seal else 0)) * f_mult * _organ_mult()))
+		var seal_pts := (150 + int(_perks.get("muscle_toxin_score_bonus", 0))) if unlocked_seal else 0
+		pts_gained = int(round(float(220 + seal_pts) * f_mult * _organ_mult()))
 		score += pts_gained
 		_play_sfx("match_large", 1.12)
 		_haptic(28)
@@ -709,7 +726,8 @@ func add_extra_tube() -> bool:
 
 func _ignite_fever_mode() -> void:
 	fever_gauge = 0.0
-	fever_timer = FEVER_DURATION_SEC
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+	fever_timer = _fever_max_dur
 	fever_triggers += 1
 	_set_fever_audio(true)
 	_play_sfx("fever_fanfare", 1.0, 0.0)
@@ -1171,7 +1189,7 @@ func _draw_canvas() -> void:
 	var f_bg := Color(0.24, 0.12, 0.02, 0.90) if fever_on else Color(0.04, 0.18, 0.22, 0.86)
 	var f_bd := Color(1.0, 0.86, 0.26, 0.98) if fever_on else Color(0.56, 0.88, 0.80, 0.72)
 	_board_canvas.draw_style_box(_make_panel_box(f_bg, 18, f_bd, 3, 0, 0), _fever_bar_rect)
-	var f_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var f_ratio := clampf(fever_timer / maxf(1.0, _fever_max_dur), 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
 	if f_ratio > 0.01:
 		var iw := (_fever_bar_rect.size.x - 8.0) * f_ratio
 		_board_canvas.draw_style_box(_make_panel_box(Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78), 14, Color.TRANSPARENT, 0, 0, 0), Rect2(_fever_bar_rect.position + Vector2(4, 4), Vector2(maxf(14.0, iw), _fever_bar_rect.size.y - 8.0)))

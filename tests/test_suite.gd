@@ -49,6 +49,7 @@ func _process(_delta: float) -> bool:
 	_test_v35_android_touch_guard_tutorials_and_medals()
 	_test_v36_intro_cinematic_icons_and_polished_menu()
 	_test_v361_anti_freeze_touch_release_and_modal_state_audit()
+	_test_v37_organ_perks_difficulty_revive_archive_and_circuit()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1201,7 +1202,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.6.1", "App version is 3.6.1")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.7.0", "App version is 3.7.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -2563,6 +2564,190 @@ func _test_v361_anti_freeze_touch_release_and_modal_state_audit() -> void:
 	for p in [tmp_save, tmp_bak]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _test_v37_organ_perks_difficulty_revive_archive_and_circuit() -> void:
+	var tmp_save := "user://test_v370_deepening.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+	_save_mgr.set_test_save_path(tmp_save)
+
+	# 1. Backward-Compatible v3.6.1 Save Migration (No Checksum Corruption!) + Medium Fresh Default
+	var fresh_def: Dictionary = _save_mgr.create_default_data()
+	_assert_eq(str(fresh_def["settings"]["difficulty"]), "medium", "Fresh v3.7.0 profile defaults difficulty to friendly Medium (6x9)")
+	var legacy_v361: Dictionary = fresh_def.duplicate(true)
+	legacy_v361.erase("captain_organ")
+	legacy_v361.erase("unlocked_facts")
+	legacy_v361.erase("daily_circuit")
+	(legacy_v361["settings"] as Dictionary).erase("show_stage_facts")
+	legacy_v361["unlocked_level"] = 14
+	legacy_v361["wellness_coins"] = 380
+	legacy_v361["checksum"] = _save_mgr._compute_checksum(legacy_v361)
+	var fw := FileAccess.open(tmp_save, FileAccess.WRITE)
+	fw.store_string(JSON.stringify(legacy_v361))
+	fw.close()
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "v3.6.1 save loads into v3.7.0 with 0 SHA-256 checksum mismatch")
+	_assert_eq(int(_save_mgr.get_unlocked_level()), 14, "v3.6.1 unlocked_level preserved after migration")
+	_assert_eq(str(_save_mgr.get_captain_organ()), "heart", "Migrated v3.6.1 profile receives default Captain Organ 'heart'")
+
+	# 2. Organ Lab 2.0 Passive Superpowers & 1.5x Captain Synergy
+	_save_mgr.data = _save_mgr.create_default_data()
+	_save_mgr.data["wellness_coins"] = 2500
+	_assert_true(_save_mgr.set_captain_organ("lungs"), "set_captain_organ('lungs') succeeds")
+	_assert_eq(str(_save_mgr.get_captain_organ()), "lungs", "Captain Organ updated to 'lungs'")
+	_assert_true(_save_mgr.upgrade_organ("lungs"), "Upgrade lungs Lv1->2")
+	_assert_true(_save_mgr.upgrade_organ("heart"), "Upgrade heart Lv1->2")
+	var perks_now := OrganPerks.from_save_manager(_save_mgr)
+	_assert_true(float(perks_now.get("lungs_fever_bonus_sec", 0.0)) > 0.9, "Captain Lungs Lv.2 grants 1.5x boosted Fever duration (>0.9s)")
+	_assert_true(int(perks_now.get("heart_pulse_heal", 0)) >= 2, "Non-Captain Heart Lv.2 still grants simultaneous passive Pulse heal")
+
+	# Verify Heart Perk heals Pulse on a 5-tile chain in ChainResolver!
+	BoardState.set_difficulty_grid("medium")
+	var bs_p := BoardState.new()
+	for r in range(BoardState.ROWS):
+		for c in range(BoardState.COLS):
+			bs_p.set_organ(Vector2i(c, r), "brain")
+	var chain5: Array[Vector2i] = [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0)]
+	for pt in chain5:
+		bs_p.set_organ(pt, "heart")
+	var lv_p := {"id": 1, "moves": 10, "organ_pool": ["heart", "brain", "lungs"], "objectives": {"score": 99999}}
+	var prog_p := LevelManager.create_initial_progress(lv_p)
+	prog_p["pulse_meter"] = 70
+	prog_p["organ_upgrades"] = _save_mgr.data["organ_upgrades"].duplicate(true)
+	prog_p["captain_organ"] = "heart"
+	var rng_p := RandomNumberGenerator.new()
+	rng_p.seed = 3701
+	var res_p := ChainResolver.resolve_turn(bs_p, chain5, lv_p, prog_p, rng_p, _game_mgr.config.get("balance", {}))
+	_assert_true(int(res_p.get("perk_pulse_heal", 0)) > 0 and int(prog_p["pulse_meter"]) > 70, "Heart Perk heals Pulse Meter on 5+ chain")
+
+	# 3. Global Difficulty (Easy / Medium / Hard) Scaling Across Arcade Modes
+	var swap_sc: GDScript = load("res://scripts/arcade/nadi_swap_game.gd")
+	var shoot_sc: GDScript = load("res://scripts/arcade/nadi_shooter_game.gd")
+	var mem_sc: GDScript = load("res://scripts/arcade/nadi_memory_game.gd")
+	var blk_sc: GDScript = load("res://scripts/arcade/nadi_block_game.gd")
+
+	_save_mgr.set_setting("difficulty", "easy")
+	var sw_e: Control = swap_sc.new()
+	root.add_child(sw_e)
+	sw_e.call("setup_game", 3710)
+	var sh_e: Control = shoot_sc.new()
+	root.add_child(sh_e)
+	sh_e.call("setup_game", 3711)
+	var mm_e: Control = mem_sc.new()
+	root.add_child(mm_e)
+	mm_e.call("setup_game", 3712)
+	var bl_e: Control = blk_sc.new()
+	root.add_child(bl_e)
+	bl_e.call("setup_game", 3713)
+
+	_save_mgr.set_setting("difficulty", "hard")
+	var sw_h: Control = swap_sc.new()
+	root.add_child(sw_h)
+	sw_h.call("setup_game", 3710)
+	var sh_h: Control = shoot_sc.new()
+	root.add_child(sh_h)
+	sh_h.call("setup_game", 3711)
+	var mm_h: Control = mem_sc.new()
+	root.add_child(mm_h)
+	mm_h.call("setup_game", 3712)
+	var bl_h: Control = blk_sc.new()
+	root.add_child(bl_h)
+	bl_h.call("setup_game", 3713)
+
+	_assert_true(int(sw_e.get("moves_left")) > int(sw_h.get("moves_left")), "Nadi Swap Easy grants more starting moves than Hard")
+	_assert_true(int(sh_e.get("shots_until_push")) > int(sh_h.get("shots_until_push")), "Nadi Shooter Easy grants more shots before ceiling push than Hard")
+	_assert_true(int(mm_e.get("boss_max_hp")) < int(mm_h.get("boss_max_hp")), "Nadi Memory Easy spawns gentler Boss HP than Hard")
+	_assert_true(float(bl_e.call("_get_fall_interval")) > float(bl_h.call("_get_fall_interval")), "Nadi Block Easy falls slower than Hard")
+
+	# 4. Arcade Second Wind Revival (All 6 Losing Modes + 1x Cap + Charm/Coin Payment)
+	var fit_sc: GDScript = load("res://scripts/arcade/nadi_fit_game.gd")
+	var mrg_sc: GDScript = load("res://scripts/arcade/nadi_merge_game.gd")
+	var ft_g: Control = fit_sc.new()
+	root.add_child(ft_g)
+	ft_g.call("setup_game", 3720)
+	var mg_g: Control = mrg_sc.new()
+	mg_g.size = Vector2(980, 1420)
+	root.add_child(mg_g)
+	mg_g.call("setup_game", 3721)
+
+	for arc_n in [bl_e, sw_e, sh_e, ft_g, mg_g, mm_e]:
+		arc_n.set("is_game_over", true)
+		_assert_true(bool(arc_n.call("apply_second_wind")), "%s apply_second_wind() rescues dead board on 1st revive" % arc_n.get_class())
+		_assert_true(not bool(arc_n.get("is_game_over")), "Revived Arcade mode clears is_game_over")
+		arc_n.set("is_game_over", true)
+		_assert_true(not bool(arc_n.call("apply_second_wind")), "Arcade Second Wind strictly capped to 1x per session")
+
+	_save_mgr.data["sanctuary_charms"] = 1
+	_save_mgr.data["wellness_coins"] = 250
+	_assert_eq(str(_save_mgr.spend_second_wind_cost(100)), "charm", "Second Wind spends 1 Sanctuary Charm first when available")
+	_assert_eq(str(_save_mgr.spend_second_wind_cost(100)), "coins", "Second Wind falls back to 100 Wellness Coins when Charms == 0")
+	_assert_eq(int(_save_mgr.get_wellness_coins()), 150, "Wellness Coins deducted by 100 on coin-based Second Wind")
+
+	for n_free in [sw_e, sh_e, mm_e, bl_e, sw_h, sh_h, mm_h, bl_h, ft_g, mg_g]:
+		n_free.queue_free()
+
+	# 5. Fact Archive (330 Facts), 4-Tab Encyclopedia, 20 Achievements, Daily 3-Game Circuit, Featured 1.5x & Endless Wave 2+ Fix
+	_save_mgr.set_setting("difficulty", "medium")
+	var fact_drawn := MedicalFactDeck.draw_next_fact(_save_mgr)
+	_assert_true(not fact_drawn.is_empty() and _save_mgr.get_unlocked_fact_count() >= 1, "Drawing a Medical Fact automatically records it in unlocked_facts archive")
+	var arch_fact := MedicalFactDeck.get_fact_by_id(int(fact_drawn.get("id", 1)))
+	_assert_true(not arch_fact.is_empty(), "MedicalFactDeck.get_fact_by_id retrieves archived fact cleanly")
+
+	var test_day := "2026-12-01"
+	var feat_m := str(_save_mgr.call("get_featured_mode_for_date", test_day))
+	_assert_true(feat_m in (_save_mgr.get("ALL_GAME_MODES") as Array), "Daily Featured 1.5x Mode selects valid game mode")
+	_save_mgr.record_daily_mode_played("chain", test_day)
+	_save_mgr.record_daily_mode_played("swap", test_day)
+	_assert_true(not bool(_save_mgr.get_daily_circuit_state(test_day).get("claimable", true)), "2 modes played does not yet unlock 3-Game Circuit")
+	_save_mgr.record_daily_mode_played("memory", test_day)
+	_assert_true(bool(_save_mgr.get_daily_circuit_state(test_day).get("claimable", false)), "Playing 3 distinct modes unlocks Daily 3-Game Circuit")
+	var pre_circ_coins := int(_save_mgr.get_wellness_coins())
+	var pre_circ_charms := int(_save_mgr.get_sanctuary_charms())
+	_assert_true(_save_mgr.claim_daily_circuit(test_day), "Claiming Daily 3-Game Circuit succeeds")
+	_assert_eq(int(_save_mgr.get_wellness_coins()), pre_circ_coins + 120, "Daily 3-Game Circuit awards +120 Wellness Coins")
+	_assert_eq(int(_save_mgr.get_sanctuary_charms()), pre_circ_charms + 1, "Daily 3-Game Circuit awards +1 Sanctuary Charm")
+
+	var end_coins := int(_save_mgr.record_endless_run(4, 3300))
+	_assert_true(end_coins > 0, "Endless Zen runs now award Wellness Coins for Organ Lab")
+
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	_assert_eq((main_inst.get("ACHIEVEMENT_KEYS") as Array).size(), 20, "Sanctuary Encyclopedia registers 20 Achievements across all 8 games")
+
+	# Verify all 4 Almanac tabs render without errors
+	for t_key in ["cards", "villains", "facts", "badges"]:
+		main_inst.set("_almanac_tab", t_key)
+		main_inst.call("_refresh_almanac_ui")
+		_assert_true((main_inst.get("_alm_list_box") as VBoxContainer).get_child_count() > 0, "Almanac tab '%s' populates entries cleanly" % t_key)
+
+	# Verify Endless Wave 2+ preserves organ_upgrades, captain_organ, and fever state!
+	_save_mgr.set_captain_organ("lungs")
+	main_inst.call("start_endless_mode")
+	var prog_w1: Dictionary = main_inst.get("progress")
+	prog_w1["fever_charge"] = 2
+	prog_w1["fever_turns"] = 1
+	main_inst.call("_advance_endless_wave")
+	var prog_w2: Dictionary = main_inst.get("progress")
+	_assert_eq(str(prog_w2.get("captain_organ", "")), "lungs", "Endless Wave 2+ preserves Captain Organ")
+	_assert_true(typeof(prog_w2.get("organ_upgrades", null)) == TYPE_DICTIONARY and int((prog_w2["organ_upgrades"] as Dictionary).get("lungs", 1)) >= 2, "Endless Wave 2+ preserves Organ Lab upgrades")
+	_assert_eq(int(prog_w2.get("fever_turns", 0)), 1, "Endless Wave 2+ preserves active Harmony Fever turns")
+
+	main_inst.queue_free()
+	_save_mgr.set_setting("difficulty", "hard")
+	BoardState.set_difficulty_grid("hard")
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
 
 
 

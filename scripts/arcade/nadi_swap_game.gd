@@ -71,6 +71,10 @@ var fever_triggers: int = 0
 var max_combo_chain: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var second_wind_used: bool = false
+var difficulty: String = "medium"
+var _perks: Dictionary = {}
+var _fever_max_dur: float = FEVER_DURATION_SEC
 var force_animate_in_tests: bool = false
 
 # Speed-Combo & Zona Harmoni (Fever Mode) state
@@ -411,11 +415,16 @@ func setup_game(seed_val: int = 0) -> void:
 	else:
 		rng.randomize()
 
+	var sm := get_node_or_null("/root/SaveManager")
+	_perks = OrganPerks.from_save_manager(sm)
+	difficulty = str(_perks.get("difficulty", "medium"))
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+
 	score = 0
 	wave = 1
-	moves_left = 20
+	moves_left = 26 if difficulty == "easy" else (22 if difficulty == "medium" else 18)
 	wave_start_score = 0
-	wave_target_score = 1600
+	wave_target_score = 1400 if difficulty == "easy" else (1600 if difficulty == "medium" else 1850)
 	total_swaps = 0
 	specials_triggered = 0
 	reshuffle_count = 0
@@ -427,6 +436,7 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_timer = 0.0
 	is_game_over = false
 	is_paused = false
+	second_wind_used = false
 	selected_cell = Vector2i(-1, -1)
 	hint_pair.clear()
 	_active_swaps.clear()
@@ -902,7 +912,9 @@ func _register_combo_and_fever(cleared_count: int, specials_forged: int, special
 	_play_combo_scale(combo_chain)
 
 	if not is_fever_active():
-		var gain := 0.20 + float(maxi(0, cleared_count - 3)) * 0.04 + float(specials_forged + special_blasts) * 0.12
+		var gain := (0.20 + float(maxi(0, cleared_count - 3)) * 0.04 + float(specials_forged + special_blasts) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
+		if specials_forged + special_blasts > 0:
+			gain += float(_perks.get("liver_bloom_fever_bonus", 0.0))
 		if combo_chain >= 3:
 			gain += 0.08
 		fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
@@ -916,7 +928,8 @@ func _register_combo_and_fever(cleared_count: int, specials_forged: int, special
 
 func _ignite_fever_mode() -> void:
 	fever_gauge = 0.0
-	fever_timer = FEVER_DURATION_SEC
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+	fever_timer = _fever_max_dur
 	fever_triggers += 1
 	_set_fever_audio(true)
 	_play_sfx("fever_fanfare", 1.0, 0.0)
@@ -1344,6 +1357,32 @@ func _on_board_settled_checks() -> void:
 		_trigger_game_over("SWAP_REASON_MOVES")
 
 	_emit_hud()
+
+
+func apply_second_wind() -> bool:
+	if not is_game_over or second_wind_used:
+		return false
+	second_wind_used = true
+	is_game_over = false
+	is_paused = false
+	moves_left = maxi(moves_left, 0) + 6
+	var plain_idle: Array[Vector2i] = []
+	for r in range(ROWS):
+		for c in range(COLS):
+			var p := Vector2i(c, r)
+			var cd := get_cell(p)
+			if str(cd.get("organ", "")) != "" and str(cd.get("special", "")) == "":
+				plain_idle.append(p)
+	if not plain_idle.is_empty():
+		var lucky: Vector2i = plain_idle[rng.randi_range(0, plain_idle.size() - 1)]
+		grid[lucky.y][lucky.x]["special"] = "rainbow"
+	ensure_playable_or_reshuffle()
+	_play_sfx("victory", 1.06)
+	_haptic(30)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
 
 
 func _trigger_game_over(reason_key: String) -> void:
@@ -1874,7 +1913,7 @@ func _draw_fever_and_combo_strip() -> void:
 	var strip_sb := _make_panel_box(bg_col, 18, bd_col, 3, 0, 0)
 	_board_canvas.draw_style_box(strip_sb, _fever_bar_rect)
 
-	var fill_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var fill_ratio := clampf(fever_timer / maxf(1.0, _fever_max_dur), 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
 	if fill_ratio > 0.01:
 		var inner_w := (_fever_bar_rect.size.x - 8.0) * fill_ratio
 		var fill_col := Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78)

@@ -67,6 +67,11 @@ var fever_triggers: int = 0
 var wave_initial_bubbles: int = 32
 var is_game_over: bool = false
 var is_paused: bool = false
+var second_wind_used: bool = false
+var difficulty: String = "medium"
+var _shots_per_push: int = SHOTS_PER_PUSH
+var _perks: Dictionary = {}
+var _fever_max_dur: float = FEVER_DURATION_SEC
 var force_animate_in_tests: bool = false
 
 # Geometry
@@ -314,11 +319,17 @@ func setup_game(seed_val: int = 0) -> void:
 	else:
 		rng.randomize()
 
+	var sm := get_node_or_null("/root/SaveManager")
+	_perks = OrganPerks.from_save_manager(sm)
+	difficulty = str(_perks.get("difficulty", "medium"))
+	_shots_per_push = 9 if difficulty == "easy" else (7 if difficulty == "medium" else 5)
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+
 	score = 0
 	wave = 1
 	row_parity = 0
 	shots_fired = 0
-	shots_until_push = SHOTS_PER_PUSH
+	shots_until_push = _shots_per_push
 	total_popped = 0
 	total_avalanche = 0
 	pop_streak = 0
@@ -327,6 +338,7 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	second_wind_used = false
 	_flying_active = false
 	_aiming = false
 	_aim_touch_idx = -1
@@ -341,7 +353,8 @@ func setup_game(seed_val: int = 0) -> void:
 	_set_fever_audio(false)
 
 	clear_grid()
-	_populate_wave_rows(4)
+	var init_rows := 3 if difficulty == "easy" else (4 if difficulty == "medium" else 5)
+	_populate_wave_rows(init_rows)
 	current_organ = _pick_shooter_organ()
 	next_organ = _pick_shooter_organ(current_organ)
 	_recompute_geometry()
@@ -842,7 +855,7 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		_play_combo_scale(pop_streak)
 
 		if not is_fever_active():
-			var gain := 0.25 + float(avalanche_count) * 0.06 + (0.08 if wall_bounces > 0 else 0.0)
+			var gain := (0.25 + float(avalanche_count) * 0.06 + (0.08 if wall_bounces > 0 else 0.0)) * float(_perks.get("lungs_fever_gain_mult", 1.0))
 			fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
 			if fever_gauge >= 1.0 or pop_streak >= 4:
 				_ignite_fever_mode()
@@ -877,7 +890,7 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		var wave_bonus := int(round(500.0 * (2.0 if is_fever_active() else 1.0) * mult_lab))
 		score += wave_bonus
 		score_gained += wave_bonus
-		shots_until_push = SHOTS_PER_PUSH
+		shots_until_push = _shots_per_push
 		_populate_wave_rows(mini(6, 3 + wave / 2))
 		_play_sfx("victory")
 		if is_instance_valid(_vfx):
@@ -886,7 +899,7 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 	else:
 		shots_until_push -= 1
 		if shots_until_push <= 0:
-			shots_until_push = SHOTS_PER_PUSH
+			shots_until_push = _shots_per_push
 			push_ceiling_row()
 
 	var present := _get_present_organs()
@@ -918,7 +931,8 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 
 func _ignite_fever_mode() -> void:
 	fever_gauge = 0.0
-	fever_timer = FEVER_DURATION_SEC
+	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
+	fever_timer = _fever_max_dur
 	fever_triggers += 1
 	_set_fever_audio(true)
 	_play_sfx("fever_fanfare", 1.0, 0.0)
@@ -950,6 +964,30 @@ func _has_bubble_in_danger_row() -> bool:
 		if get_bubble(Vector2i(c, ROWS - 1)) != "":
 			return true
 	return false
+
+
+func apply_second_wind() -> bool:
+	if not is_game_over or second_wind_used:
+		return false
+	second_wind_used = true
+	is_game_over = false
+	is_paused = false
+	_flying_active = false
+	for r in range(maxi(1, ROWS - 5), ROWS):
+		for c in range(COLS):
+			set_bubble(Vector2i(c, r), "")
+	for fp in find_floating_avalanche():
+		set_bubble(fp, "")
+	if count_occupied() == 0:
+		_populate_wave_rows(3)
+	shots_until_push = _shots_per_push
+	_cached_traj = compute_aim_trajectory(aim_angle)
+	_play_sfx("victory", 1.06)
+	_haptic(30)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
 
 
 func _trigger_game_over(reason_key: String) -> void:
@@ -1257,7 +1295,7 @@ func _draw_fever_strip() -> void:
 	var strip_sb := _make_panel_box(bg_col, 18, bd_col, 3, 0, 0)
 	_board_canvas.draw_style_box(strip_sb, _fever_bar_rect)
 
-	var fill_ratio := clampf(fever_timer / FEVER_DURATION_SEC, 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
+	var fill_ratio := clampf(fever_timer / maxf(1.0, _fever_max_dur), 0.0, 1.0) if fever_on else clampf(fever_gauge, 0.0, 1.0)
 	if fill_ratio > 0.01:
 		var inner_w := (_fever_bar_rect.size.x - 8.0) * fill_ratio
 		var fill_col := Color(0.96, 0.58, 0.08, 0.88) if fever_on else Color(0.10, 0.58, 0.48, 0.78)
