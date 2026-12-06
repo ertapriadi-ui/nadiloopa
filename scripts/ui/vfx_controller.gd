@@ -385,13 +385,32 @@ func spawn_event_atmosphere(board_rect: Rect2, event_id: String) -> void:
 
 
 func trigger_shake(target: Control, strength: float = 8.0) -> void:
-	if DisplayServer.get_name() == "headless" or target == null:
+	if DisplayServer.get_name() == "headless" or target == null or not is_instance_valid(target):
 		return
 	if not GameManager.is_screen_shake_enabled():
 		return
-	var base_pos := target.position
+	if target.has_method("apply_visual_shake"):
+		target.call("apply_visual_shake", strength)
+		return
+	if target.get_parent() is Container:
+		# Never mutate Control.position of a direct Container child; delegate to parent game if supported
+		var par_game := target.get_parent().get_parent()
+		if par_game != null and par_game.has_method("apply_visual_shake"):
+			par_game.call("apply_visual_shake", strength)
+		return
+	var base_pos: Vector2 = target.position
+	if target.has_meta("_nadiloopa_shake_tween"):
+		var prev_tw: Variant = target.get_meta("_nadiloopa_shake_tween")
+		if prev_tw is Tween and (prev_tw as Tween).is_valid():
+			(prev_tw as Tween).kill()
+		if target.has_meta("_nadiloopa_base_pos"):
+			base_pos = target.get_meta("_nadiloopa_base_pos") as Vector2
+			target.position = base_pos
+	target.set_meta("_nadiloopa_base_pos", base_pos)
 	var tw := target.create_tween()
+	target.set_meta("_nadiloopa_shake_tween", tw)
 	tw.tween_property(target, "position", base_pos + Vector2(strength, -strength * 0.5), 0.04)
 	tw.tween_property(target, "position", base_pos + Vector2(-strength * 0.8, strength * 0.6), 0.04)
 	tw.tween_property(target, "position", base_pos + Vector2(strength * 0.4, strength * 0.3), 0.04)
 	tw.tween_property(target, "position", base_pos, 0.04)
+

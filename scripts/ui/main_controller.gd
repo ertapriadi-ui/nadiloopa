@@ -210,6 +210,19 @@ var _btn_arc_over_again: Button
 var _btn_arc_over_menu: Button
 var _lab_return_to_arcade_over: bool = false
 
+var _modal_arcade_level_up: PanelContainer
+var _lbl_arc_lvup_title: Label
+var _lbl_arc_lvup_sub: Label
+var _lbl_arc_lvup_score: Label
+var _lbl_arc_lvup_coins: Label
+var _lbl_arc_lvup_next_desc: Label
+var _arc_lvup_fact_card: PanelContainer
+var _lbl_arc_lvup_fact_title: Label
+var _lbl_arc_lvup_fact_body: Label
+var _btn_arc_lvup_next: Button
+var _btn_arc_lvup_menu: Button
+var _lvup_is_endless_chain: bool = false
+
 # 1-Page Illustrated Pre-Game Tutorial Modal widgets
 var _modal_mode_guide: PanelContainer
 var _guide_ribbon: PanelContainer
@@ -1334,6 +1347,7 @@ func _build_levels_screen(parent: Control) -> void:
 func _build_game_screen(parent: Control) -> void:
 	_screen_game = Control.new()
 	_screen_game.name = "GameplayScreen"
+	_screen_game.clip_contents = true
 	parent.add_child(_screen_game)
 	_screen_game.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -1342,91 +1356,46 @@ func _build_game_screen(parent: Control) -> void:
 	_screen_game.add_child(root_vb)
 	root_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	# --- Compact Elevated Top HUD (Hero Moves + Stage/Score/Stars + Pause) ---
+	# --- Compact Anti-Overflow Top HUD (Guaranteed <= 700px min width across ID/EN & XL Fonts!) ---
 	_hud_panel = PanelContainer.new()
-	_hud_panel.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.985, 0.955, 0.96), 26, Color(0.92, 0.78, 0.44, 0.80), 3, 16, 10, 12))
+	_hud_panel.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.985, 0.955, 0.96), 26, Color(0.92, 0.78, 0.44, 0.80), 3, 14, 8, 10))
 	root_vb.add_child(_hud_panel)
 
 	var hud_vb := VBoxContainer.new()
 	hud_vb.add_theme_constant_override("separation", 6)
 	_hud_panel.add_child(hud_vb)
 
-	# Row 1: Moves Hero Pill | Stage + Score + 3-Star Bar | Compact Pause Button
+	# Row 1: Moves Hero Pill | Stage Title (Expand+Clip) | Timer Pill | Guide | Pause
 	var row1 := HBoxContainer.new()
-	row1.add_theme_constant_override("separation", 10)
+	row1.add_theme_constant_override("separation", 8)
 	hud_vb.add_child(row1)
 
 	_moves_pill = PanelContainer.new()
-	_moves_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.93, 0.84), 18, Color(0.88, 0.50, 0.16, 0.65), 3, 16, 6))
+	_moves_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.93, 0.84), 16, Color(0.88, 0.50, 0.16, 0.65), 3, 12, 4))
 	row1.add_child(_moves_pill)
 	var moves_hb := HBoxContainer.new()
-	moves_hb.add_theme_constant_override("separation", 8)
+	moves_hb.add_theme_constant_override("separation", 6)
 	_moves_pill.add_child(moves_hb)
-	_lbl_moves_title = _make_label("Moves", 34, Color(0.55, 0.28, 0.08), true)
-	_lbl_moves_val = _make_label("14", 54, Color(0.75, 0.30, 0.06), true)
+	_lbl_moves_title = _make_label("Moves", 28, Color(0.55, 0.28, 0.08), true)
+	_lbl_moves_val = _make_label("14", 44, Color(0.75, 0.30, 0.06), true)
 	moves_hb.add_child(_lbl_moves_title)
 	moves_hb.add_child(_lbl_moves_val)
 
-	var mid_vb := VBoxContainer.new()
-	mid_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mid_vb.add_theme_constant_override("separation", 4)
-	row1.add_child(mid_vb)
-
-	var mid_top := HBoxContainer.new()
-	mid_top.add_theme_constant_override("separation", 10)
-	mid_vb.add_child(mid_top)
-
-	_lbl_stage = _make_label("Stage 1", 36, Color(0.06, 0.28, 0.26), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_stage = _make_label("Stage 1", 32, Color(0.06, 0.28, 0.26), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_stage.clip_text = true
-	mid_top.add_child(_lbl_stage)
-
-	var cycle_pill := PanelContainer.new()
-	cycle_pill.add_theme_stylebox_override("panel", _make_box(Color(1.0, 0.96, 0.84), 14, Color(0.90, 0.62, 0.14, 0.55), 2, 10, 3))
-	mid_top.add_child(cycle_pill)
-	_lbl_cycle_badge = _make_label("🌅 Morning", 28, Color(0.58, 0.30, 0.04), true)
-	cycle_pill.add_child(_lbl_cycle_badge)
+	_lbl_stage.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row1.add_child(_lbl_stage)
 
 	_hud_timer_pill = PanelContainer.new()
-	_hud_timer_pill.add_theme_stylebox_override("panel", _make_box(Color(0.14, 0.18, 0.34, 0.92), 14, Color(0.96, 0.78, 0.32, 0.72), 2, 10, 3))
-	mid_top.add_child(_hud_timer_pill)
-	_lbl_hud_free_timer = _make_label("⏱ 15:00", 24, Color(1.0, 0.94, 0.68), true)
+	_hud_timer_pill.add_theme_stylebox_override("panel", _make_box(Color(0.14, 0.18, 0.34, 0.92), 14, Color(0.96, 0.78, 0.32, 0.72), 2, 8, 3))
+	row1.add_child(_hud_timer_pill)
+	_lbl_hud_free_timer = _make_label("⏱ 15:00", 22, Color(1.0, 0.94, 0.68), true)
 	_hud_timer_pill.add_child(_lbl_hud_free_timer)
 
-	var score_pill := PanelContainer.new()
-	score_pill.add_theme_stylebox_override("panel", _make_box(Color(0.90, 0.96, 0.93), 14, Color(0.15, 0.55, 0.45, 0.40), 2, 12, 3))
-	mid_top.add_child(score_pill)
-	var score_hb := HBoxContainer.new()
-	score_hb.add_theme_constant_override("separation", 6)
-	score_pill.add_child(score_hb)
-	_lbl_score_title = _make_label("Score", 34, Color(0.18, 0.40, 0.36), true)
-	_lbl_score_val = _make_label("0", 42, Color(0.05, 0.26, 0.24), true)
-	score_hb.add_child(_lbl_score_title)
-	score_hb.add_child(_lbl_score_val)
-
-	var row_stars := HBoxContainer.new()
-	row_stars.add_theme_constant_override("separation", 8)
-	mid_vb.add_child(row_stars)
-
-	_lbl_star_icons = _make_label("☆☆☆", 38, Color(0.88, 0.58, 0.08), true)
-	_lbl_star_icons.custom_minimum_size = Vector2(126, 0)
-	row_stars.add_child(_lbl_star_icons)
-
-	_star_progress_bar = ProgressBar.new()
-	_star_progress_bar.min_value = 0
-	_star_progress_bar.max_value = 3000
-	_star_progress_bar.value = 0
-	_star_progress_bar.show_percentage = false
-	_star_progress_bar.custom_minimum_size = Vector2(0, 22)
-	_star_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_star_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_star_progress_bar.add_theme_stylebox_override("background", _make_box(Color(0.88, 0.90, 0.86), 8, Color(0.78, 0.62, 0.20, 0.35), 1, 0, 0))
-	_star_progress_bar.add_theme_stylebox_override("fill", _make_box(Color(0.96, 0.72, 0.14), 7, Color(0, 0, 0, 0), 0, 0, 0))
-	row_stars.add_child(_star_progress_bar)
-
 	_btn_game_guide = Button.new()
-	_btn_game_guide.custom_minimum_size = Vector2(124, 82)
-	_style_button(_btn_game_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 28, 18, 8, 6)
+	_btn_game_guide.custom_minimum_size = Vector2(116, 66)
+	_style_button(_btn_game_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 24, 16, 8, 5)
 	_btn_game_guide.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		open_mode_guide("chain", false)
@@ -1434,20 +1403,58 @@ func _build_game_screen(parent: Control) -> void:
 	row1.add_child(_btn_game_guide)
 
 	_btn_pause = Button.new()
-	_btn_pause.custom_minimum_size = Vector2(132, 82)
-	_style_button(_btn_pause, Color(0.18, 0.44, 0.48), Color(0.24, 0.54, 0.58), Color.WHITE, 34, 18, 10, 6)
+	_btn_pause.custom_minimum_size = Vector2(110, 66)
+	_style_button(_btn_pause, Color(0.18, 0.44, 0.48), Color(0.24, 0.54, 0.58), Color.WHITE, 26, 16, 8, 5)
 	_btn_pause.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		pause_game()
 	)
 	row1.add_child(_btn_pause)
 
-	# Row 2: Pulse Bar + Shield + Fever + Streak
+	# Row 1B: Cycle Badge | Score Pill | 3-Star Icons & Progress Bar (Full width so score digits never shift layout!)
+	var row_stars := HBoxContainer.new()
+	row_stars.add_theme_constant_override("separation", 8)
+	hud_vb.add_child(row_stars)
+
+	var cycle_pill := PanelContainer.new()
+	cycle_pill.add_theme_stylebox_override("panel", _make_box(Color(1.0, 0.96, 0.84), 13, Color(0.90, 0.62, 0.14, 0.55), 2, 8, 2))
+	row_stars.add_child(cycle_pill)
+	_lbl_cycle_badge = _make_label("🌅 Morning", 24, Color(0.58, 0.30, 0.04), true)
+	cycle_pill.add_child(_lbl_cycle_badge)
+
+	var score_pill := PanelContainer.new()
+	score_pill.add_theme_stylebox_override("panel", _make_box(Color(0.90, 0.96, 0.93), 13, Color(0.15, 0.55, 0.45, 0.40), 2, 10, 2))
+	row_stars.add_child(score_pill)
+	var score_hb := HBoxContainer.new()
+	score_hb.add_theme_constant_override("separation", 6)
+	score_pill.add_child(score_hb)
+	_lbl_score_title = _make_label("Score", 26, Color(0.18, 0.40, 0.36), true)
+	_lbl_score_val = _make_label("0", 34, Color(0.05, 0.26, 0.24), true)
+	score_hb.add_child(_lbl_score_title)
+	score_hb.add_child(_lbl_score_val)
+
+	_lbl_star_icons = _make_label("☆☆☆", 32, Color(0.88, 0.58, 0.08), true)
+	_lbl_star_icons.custom_minimum_size = Vector2(104, 0)
+	row_stars.add_child(_lbl_star_icons)
+
+	_star_progress_bar = ProgressBar.new()
+	_star_progress_bar.min_value = 0
+	_star_progress_bar.max_value = 3000
+	_star_progress_bar.value = 0
+	_star_progress_bar.show_percentage = false
+	_star_progress_bar.custom_minimum_size = Vector2(60, 20)
+	_star_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_star_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_star_progress_bar.add_theme_stylebox_override("background", _make_box(Color(0.88, 0.90, 0.86), 8, Color(0.78, 0.62, 0.20, 0.35), 1, 0, 0))
+	_star_progress_bar.add_theme_stylebox_override("fill", _make_box(Color(0.96, 0.72, 0.14), 7, Color(0, 0, 0, 0), 0, 0, 0))
+	row_stars.add_child(_star_progress_bar)
+
+	# Row 2: Pulse Bar + Shield + Fever + Streak (Compact pills so active Fever/Streak never overflows!)
 	var row2 := HBoxContainer.new()
-	row2.add_theme_constant_override("separation", 10)
+	row2.add_theme_constant_override("separation", 8)
 	hud_vb.add_child(row2)
 
-	_lbl_pulse_label = _make_label("Pulse", 36, Color(0.10, 0.34, 0.32), true)
+	_lbl_pulse_label = _make_label("Pulse", 27, Color(0.10, 0.34, 0.32), true)
 	row2.add_child(_lbl_pulse_label)
 
 	_pulse_bar = ProgressBar.new()
@@ -1455,33 +1462,33 @@ func _build_game_screen(parent: Control) -> void:
 	_pulse_bar.max_value = 100
 	_pulse_bar.value = 100
 	_pulse_bar.show_percentage = false
-	_pulse_bar.custom_minimum_size = Vector2(0, 30)
+	_pulse_bar.custom_minimum_size = Vector2(60, 26)
 	_pulse_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pulse_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_pulse_bar.add_theme_stylebox_override("background", _make_box(Color(0.84, 0.90, 0.88), 12, Color(0.12, 0.38, 0.36, 0.25), 2, 0, 0))
 	_pulse_bar.add_theme_stylebox_override("fill", _make_box(Color(0.12, 0.76, 0.48), 10, Color(0, 0, 0, 0), 0, 0, 0))
 	row2.add_child(_pulse_bar)
 
-	_lbl_pulse_val = _make_label("100/100", 36, Color(0.06, 0.32, 0.24), true)
+	_lbl_pulse_val = _make_label("100/100", 27, Color(0.06, 0.32, 0.24), true)
 	row2.add_child(_lbl_pulse_val)
 
 	_shield_pill = PanelContainer.new()
-	_shield_pill.add_theme_stylebox_override("panel", _make_box(Color(0.88, 0.94, 0.92), 14, Color(0.2, 0.5, 0.4, 0.3), 2, 12, 4))
+	_shield_pill.add_theme_stylebox_override("panel", _make_box(Color(0.88, 0.94, 0.92), 12, Color(0.2, 0.5, 0.4, 0.3), 2, 8, 3))
 	row2.add_child(_shield_pill)
-	_lbl_shield = _make_label("Shield 0", 34, Color(0.20, 0.36, 0.34), true)
+	_lbl_shield = _make_label("Shield 0", 25, Color(0.20, 0.36, 0.34), true)
 	_shield_pill.add_child(_lbl_shield)
 
 	_fever_pill = PanelContainer.new()
-	_fever_pill.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.95, 0.94), 14, Color(0.24, 0.56, 0.50, 0.45), 2, 12, 4))
+	_fever_pill.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.95, 0.94), 12, Color(0.24, 0.56, 0.50, 0.45), 2, 8, 3))
 	row2.add_child(_fever_pill)
-	_lbl_fever = _make_label("Fever 0/3", 34, Color(0.14, 0.40, 0.36), true)
+	_lbl_fever = _make_label("Fever 0/3", 25, Color(0.14, 0.40, 0.36), true)
 	_fever_pill.add_child(_lbl_fever)
 
 	_streak_pill = PanelContainer.new()
-	_streak_pill.add_theme_stylebox_override("panel", _make_box(Color(1.0, 0.88, 0.42), 14, Color(0.84, 0.48, 0.08), 2, 12, 4))
+	_streak_pill.add_theme_stylebox_override("panel", _make_box(Color(1.0, 0.88, 0.42), 12, Color(0.84, 0.48, 0.08), 2, 8, 3))
 	_streak_pill.visible = false
 	row2.add_child(_streak_pill)
-	_lbl_streak = _make_label("x1.2", 34, Color(0.48, 0.20, 0.04), true)
+	_lbl_streak = _make_label("x1.2", 25, Color(0.48, 0.20, 0.04), true)
 	_streak_pill.add_child(_lbl_streak)
 
 	_boss_bar_panel = PanelContainer.new()
@@ -1501,7 +1508,9 @@ func _build_game_screen(parent: Control) -> void:
 	boss_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	boss_vb.add_theme_constant_override("separation", 4)
 	boss_hb.add_child(boss_vb)
-	_lbl_boss_name = _make_label("Boss", 34, Color(0.70, 0.14, 0.12), true)
+	_lbl_boss_name = _make_label("Boss", 28, Color(0.70, 0.14, 0.12), true)
+	_lbl_boss_name.clip_text = true
+	_lbl_boss_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	boss_vb.add_child(_lbl_boss_name)
 	_boss_hp_bar = ProgressBar.new()
 	_boss_hp_bar.min_value = 0
@@ -1515,20 +1524,21 @@ func _build_game_screen(parent: Control) -> void:
 
 	_objectives_box = HFlowContainer.new()
 	_objectives_box.alignment = FlowContainer.ALIGNMENT_CENTER
-	_objectives_box.add_theme_constant_override("h_separation", 12)
+	_objectives_box.add_theme_constant_override("h_separation", 10)
 	_objectives_box.add_theme_constant_override("v_separation", 6)
 	hud_vb.add_child(_objectives_box)
 
 	_tutorial_bar = PanelContainer.new()
 	_tutorial_bar.add_theme_stylebox_override("panel", _make_box(Color(0.12, 0.56, 0.46, 0.95), 16, Color(1, 1, 1, 0.50), 2, 16, 8))
 	hud_vb.add_child(_tutorial_bar)
-	_lbl_tutorial = _make_label("", 38, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_tutorial = _make_label("", 34, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
 	_lbl_tutorial.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tutorial_bar.add_child(_lbl_tutorial)
 
 	# --- Center Adaptive Board Container ---
 	_board_host = Control.new()
 	_board_host.name = "BoardHost"
+	_board_host.clip_contents = true
 	_board_host.custom_minimum_size = Vector2(0, 480)
 	_board_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_board_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1771,6 +1781,7 @@ func _make_ability_btn(icon_tex: Texture2D, bg: Color) -> Button:
 func _build_arcade_screen(parent: Control) -> void:
 	_screen_arcade = Control.new()
 	_screen_arcade.name = "ArcadeHostScreen"
+	_screen_arcade.clip_contents = true
 	_screen_arcade.visible = false
 	parent.add_child(_screen_arcade)
 	_screen_arcade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1781,26 +1792,29 @@ func _build_arcade_screen(parent: Control) -> void:
 	root_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_arcade_hud_panel = PanelContainer.new()
-	_arcade_hud_panel.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.97), 26, Color(0.92, 0.76, 0.40, 0.92), 4, 16, 12, 12))
+	_arcade_hud_panel.add_theme_stylebox_override("panel", _make_box(Color(0.995, 0.99, 0.965, 0.97), 26, Color(0.92, 0.76, 0.40, 0.92), 4, 14, 10, 10))
 	root_vb.add_child(_arcade_hud_panel)
 
 	var hud_vb := VBoxContainer.new()
 	hud_vb.add_theme_constant_override("separation", 8)
 	_arcade_hud_panel.add_child(hud_vb)
 
-	# Row 1: Mode Title | Biome Switcher Pill | dr. Erta Pass Timer Pill | Pause Button
+	# Row 1: Mode Title | Biome Switcher Pill | dr. Erta Pass Timer Pill | Guide | Pause
 	var row1 := HBoxContainer.new()
 	row1.add_theme_constant_override("separation", 8)
 	hud_vb.add_child(row1)
 
-	_lbl_arc_title = _make_label("Nadi Block", 38, Color(0.04, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_arc_title = _make_label("Nadi Block", 34, Color(0.04, 0.25, 0.24), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_arc_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_arc_title.clip_text = true
+	_lbl_arc_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row1.add_child(_lbl_arc_title)
 
 	_btn_arc_biome = Button.new()
-	_btn_arc_biome.custom_minimum_size = Vector2(210, 58)
-	_style_button(_btn_arc_biome, Color(0.09, 0.48, 0.40), Color(0.14, 0.58, 0.48), Color.WHITE, 25, 16, 12, 4)
+	_btn_arc_biome.custom_minimum_size = Vector2(188, 56)
+	_btn_arc_biome.clip_text = true
+	_btn_arc_biome.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_style_button(_btn_arc_biome, Color(0.09, 0.48, 0.40), Color(0.14, 0.58, 0.48), Color.WHITE, 23, 16, 10, 4)
 	_btn_arc_biome.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_cycle_arcade_biome()
@@ -1808,14 +1822,14 @@ func _build_arcade_screen(parent: Control) -> void:
 	row1.add_child(_btn_arc_biome)
 
 	_arc_timer_pill = PanelContainer.new()
-	_arc_timer_pill.add_theme_stylebox_override("panel", _make_box(Color(0.12, 0.16, 0.34, 0.95), 14, Color(0.96, 0.78, 0.32, 0.80), 2, 12, 5))
+	_arc_timer_pill.add_theme_stylebox_override("panel", _make_box(Color(0.12, 0.16, 0.34, 0.95), 14, Color(0.96, 0.78, 0.32, 0.80), 2, 10, 4))
 	row1.add_child(_arc_timer_pill)
-	_lbl_arc_free_timer = _make_label("⏱ 15:00", 27, Color(1.0, 0.95, 0.70), true)
+	_lbl_arc_free_timer = _make_label("⏱ 15:00", 24, Color(1.0, 0.95, 0.70), true)
 	_arc_timer_pill.add_child(_lbl_arc_free_timer)
 
 	_btn_arc_guide = Button.new()
-	_btn_arc_guide.custom_minimum_size = Vector2(124, 64)
-	_style_button(_btn_arc_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 28, 18, 10, 5)
+	_btn_arc_guide.custom_minimum_size = Vector2(118, 60)
+	_style_button(_btn_arc_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 25, 16, 8, 5)
 	_btn_arc_guide.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		if _active_arcade_mode != "":
@@ -1824,8 +1838,8 @@ func _build_arcade_screen(parent: Control) -> void:
 	row1.add_child(_btn_arc_guide)
 
 	_btn_arc_pause = Button.new()
-	_btn_arc_pause.custom_minimum_size = Vector2(130, 64)
-	_style_button(_btn_arc_pause, Color(0.16, 0.42, 0.46), Color(0.22, 0.52, 0.56), Color.WHITE, 30, 18, 10, 5)
+	_btn_arc_pause.custom_minimum_size = Vector2(112, 60)
+	_style_button(_btn_arc_pause, Color(0.16, 0.42, 0.46), Color(0.22, 0.52, 0.56), Color.WHITE, 26, 16, 8, 5)
 	_btn_arc_pause.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		pause_game()
@@ -1839,26 +1853,29 @@ func _build_arcade_screen(parent: Control) -> void:
 
 	var sc_pill := PanelContainer.new()
 	sc_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc_pill.add_theme_stylebox_override("panel", _make_box(Color(0.89, 0.96, 0.93), 16, Color(0.12, 0.52, 0.42, 0.48), 2, 14, 5))
+	sc_pill.add_theme_stylebox_override("panel", _make_box(Color(0.89, 0.96, 0.93), 16, Color(0.12, 0.52, 0.42, 0.48), 2, 12, 4))
 	row2.add_child(sc_pill)
 	var sc_hb := HBoxContainer.new()
 	sc_hb.add_theme_constant_override("separation", 8)
 	sc_pill.add_child(sc_hb)
-	_lbl_arc_score_title = _make_label("Score", 30, Color(0.12, 0.36, 0.32), true)
-	_lbl_arc_score_val = _make_label("0", 42, Color(0.03, 0.23, 0.21), true)
+	_lbl_arc_score_title = _make_label("Score", 27, Color(0.12, 0.36, 0.32), true)
+	_lbl_arc_score_val = _make_label("0", 38, Color(0.03, 0.23, 0.21), true)
 	sc_hb.add_child(_lbl_arc_score_title)
 	sc_hb.add_child(_lbl_arc_score_val)
 
 	var best_pill := PanelContainer.new()
 	best_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	best_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.95, 0.82), 16, Color(0.90, 0.64, 0.12, 0.66), 2, 12, 5))
+	best_pill.add_theme_stylebox_override("panel", _make_box(Color(0.99, 0.95, 0.82), 16, Color(0.90, 0.64, 0.12, 0.66), 2, 10, 4))
 	row2.add_child(best_pill)
-	_lbl_arc_best_val = _make_label("🏆 Best: 0", 30, Color(0.50, 0.28, 0.02), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_arc_best_val = _make_label("🏆 Best: 0", 27, Color(0.50, 0.28, 0.02), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_arc_best_val.clip_text = true
+	_lbl_arc_best_val.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	best_pill.add_child(_lbl_arc_best_val)
 
 	_btn_arc_coins_lab = Button.new()
-	_btn_arc_coins_lab.custom_minimum_size = Vector2(182, 60)
-	_style_button(_btn_arc_coins_lab, Color(0.54, 0.24, 0.76), Color(0.64, 0.34, 0.86), Color.WHITE, 29, 16, 12, 5)
+	_btn_arc_coins_lab.custom_minimum_size = Vector2(170, 56)
+	_btn_arc_coins_lab.clip_text = true
+	_style_button(_btn_arc_coins_lab, Color(0.54, 0.24, 0.76), Color(0.64, 0.34, 0.86), Color.WHITE, 26, 16, 10, 5)
 	_btn_arc_coins_lab.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_lab_return_to_arcade_over = false
@@ -1873,8 +1890,10 @@ func _build_arcade_screen(parent: Control) -> void:
 	row3.add_theme_constant_override("separation", 10)
 	hud_vb.add_child(row3)
 
-	_lbl_arc_sub_status = _make_label("", 29, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_arc_sub_status = _make_label("", 27, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_arc_sub_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_arc_sub_status.clip_text = true
+	_lbl_arc_sub_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row3.add_child(_lbl_arc_sub_status)
 
 	_arc_progress_bar = ProgressBar.new()
@@ -1882,7 +1901,7 @@ func _build_arcade_screen(parent: Control) -> void:
 	_arc_progress_bar.max_value = 1.0
 	_arc_progress_bar.value = 0.0
 	_arc_progress_bar.show_percentage = false
-	_arc_progress_bar.custom_minimum_size = Vector2(220, 22)
+	_arc_progress_bar.custom_minimum_size = Vector2(176, 22)
 	_arc_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_arc_progress_bar.add_theme_stylebox_override("background", _make_box(Color(0.84, 0.89, 0.87), 10, Color(0.16, 0.42, 0.38, 0.36), 2, 0, 0))
 	_arc_progress_bar.add_theme_stylebox_override("fill", _make_box(Color(0.95, 0.70, 0.14), 8, Color(0, 0, 0, 0), 0, 0, 0))
@@ -1891,6 +1910,7 @@ func _build_arcade_screen(parent: Control) -> void:
 	# Adaptive Center Host for Active Arcade Mini-Game
 	_arcade_host = Control.new()
 	_arcade_host.name = "ArcadeGameHost"
+	_arcade_host.clip_contents = true
 	_arcade_host.custom_minimum_size = Vector2(0, 480)
 	_arcade_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_arcade_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3060,6 +3080,80 @@ func _build_modals() -> void:
 	)
 	gd_outer_vb.add_child(_btn_guide_close)
 
+	# --- Stage-by-Stage Level-Up Celebration Modal (_modal_arcade_level_up) ---
+	_modal_arcade_level_up = _create_modal_card(center, 940)
+	var lvup_vb := VBoxContainer.new()
+	lvup_vb.add_theme_constant_override("separation", 16)
+	_modal_arcade_level_up.add_child(lvup_vb)
+
+	_lbl_arc_lvup_title = _make_label("🎉 SELAMAT! LEVEL 1 BERHASIL!", 40, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_arc_lvup_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lvup_vb.add_child(_make_ribbon_header(_lbl_arc_lvup_title, Color(0.08, 0.72, 0.46), Color(0.05, 0.48, 0.32)))
+
+	var lvup_mascots_hb := HBoxContainer.new()
+	lvup_mascots_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	lvup_mascots_hb.add_theme_constant_override("separation", 14)
+	lvup_vb.add_child(lvup_mascots_hb)
+	for m_org in ["heart_happy", "brain_happy", "lungs_happy", "liver_happy", "kidneys_happy"]:
+		var m_ic := TextureRect.new()
+		m_ic.custom_minimum_size = Vector2(88, 88)
+		m_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		m_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		m_ic.texture = _tile_icons.get(m_org, _tex_icon)
+		lvup_mascots_hb.add_child(m_ic)
+
+	_lbl_arc_lvup_sub = _make_label("", 28, Color(0.06, 0.36, 0.28), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_arc_lvup_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lvup_vb.add_child(_lbl_arc_lvup_sub)
+
+	var lvup_stats_card := PanelContainer.new()
+	lvup_stats_card.add_theme_stylebox_override("panel", _make_box(Color(0.95, 0.99, 0.96), 22, Color(0.16, 0.68, 0.46, 0.55), 3, 22, 16))
+	lvup_vb.add_child(lvup_stats_card)
+	var lvup_stats_vb := VBoxContainer.new()
+	lvup_stats_vb.add_theme_constant_override("separation", 8)
+	lvup_stats_card.add_child(lvup_stats_vb)
+
+	_lbl_arc_lvup_score = _make_label("", 34, Color(0.05, 0.26, 0.22), true, HORIZONTAL_ALIGNMENT_CENTER)
+	lvup_stats_vb.add_child(_lbl_arc_lvup_score)
+
+	_lbl_arc_lvup_coins = _make_label("", 28, Color(0.74, 0.44, 0.04), true, HORIZONTAL_ALIGNMENT_CENTER)
+	lvup_stats_vb.add_child(_lbl_arc_lvup_coins)
+
+	_lbl_arc_lvup_next_desc = _make_label("", 24, Color(0.14, 0.34, 0.44), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_arc_lvup_next_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lvup_stats_vb.add_child(_lbl_arc_lvup_next_desc)
+
+	_arc_lvup_fact_card = PanelContainer.new()
+	_arc_lvup_fact_card.add_theme_stylebox_override("panel", _make_box(Color(1.0, 0.97, 0.88), 20, Color(0.90, 0.68, 0.20, 0.72), 3, 20, 14))
+	lvup_vb.add_child(_arc_lvup_fact_card)
+	var lvup_fact_vb := VBoxContainer.new()
+	lvup_fact_vb.add_theme_constant_override("separation", 6)
+	_arc_lvup_fact_card.add_child(lvup_fact_vb)
+
+	_lbl_arc_lvup_fact_title = _make_label("", 24, Color(0.56, 0.34, 0.04), true, HORIZONTAL_ALIGNMENT_LEFT)
+	lvup_fact_vb.add_child(_lbl_arc_lvup_fact_title)
+
+	_lbl_arc_lvup_fact_body = _make_label("", 24, Color(0.10, 0.22, 0.24), false, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_arc_lvup_fact_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lvup_fact_vb.add_child(_lbl_arc_lvup_fact_body)
+
+	_btn_arc_lvup_next = Button.new()
+	_btn_arc_lvup_next.custom_minimum_size = Vector2(0, 96)
+	_style_button(_btn_arc_lvup_next, Color(0.08, 0.68, 0.46), Color(0.12, 0.78, 0.54), Color.WHITE, 32, 24)
+	_btn_arc_lvup_next.pressed.connect(_confirm_arcade_next_level)
+	lvup_vb.add_child(_btn_arc_lvup_next)
+
+	_btn_arc_lvup_menu = Button.new()
+	_btn_arc_lvup_menu.custom_minimum_size = Vector2(0, 76)
+	_style_button(_btn_arc_lvup_menu, Color(0.30, 0.40, 0.44), Color(0.38, 0.50, 0.54), Color.WHITE, 26, 20)
+	_btn_arc_lvup_menu.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		_lvup_is_endless_chain = false
+		_close_modals()
+		show_screen("menu")
+	)
+	lvup_vb.add_child(_btn_arc_lvup_menu)
+
 
 func _create_modal_card(parent: Control, width_px: int) -> PanelContainer:
 	var card := PanelContainer.new()
@@ -3086,7 +3180,7 @@ func _all_modals() -> Array[PanelContainer]:
 		_modal_pause, _modal_win, _modal_lose, _modal_settings, _modal_howto,
 		_modal_credits, _modal_almanac, _modal_quests, _modal_reset_confirm,
 		_modal_fact, _modal_lab, _modal_pass, _modal_account, _modal_arcade_over,
-		_modal_mode_guide
+		_modal_mode_guide, _modal_arcade_level_up
 	]
 
 
@@ -3126,7 +3220,8 @@ func _close_modals() -> void:
 			_touch_ctrl.set_input_enabled(true)
 	elif _current_screen == "arcade":
 		var arc_over := bool(_active_arcade_node.get("is_game_over")) if (is_instance_valid(_active_arcade_node) and "is_game_over" in _active_arcade_node) else false
-		if not arc_over and GameManager.play_state in [GameManager.PlayState.READY, GameManager.PlayState.PAUSED, GameManager.PlayState.SELECTING]:
+		var arc_waiting := bool(_active_arcade_node.get("awaiting_next_level")) if (is_instance_valid(_active_arcade_node) and "awaiting_next_level" in _active_arcade_node) else false
+		if not arc_over and not arc_waiting and GameManager.play_state in [GameManager.PlayState.READY, GameManager.PlayState.PAUSED, GameManager.PlayState.SELECTING]:
 			GameManager.play_state = GameManager.PlayState.READY
 			_set_arcade_paused(false)
 
@@ -3314,8 +3409,12 @@ func start_arcade_mode(mode_key: String, seed_override: int = 0) -> Control:
 	game_node.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_active_arcade_node = game_node
 
+	if "pause_on_level_complete" in game_node:
+		game_node.set("pause_on_level_complete", true)
 	if game_node.has_signal("hud_updated"):
 		game_node.connect("hud_updated", _on_arcade_hud_updated)
+	if game_node.has_signal("level_completed"):
+		game_node.connect("level_completed", _on_arcade_level_completed)
 	if game_node.has_signal("game_over"):
 		game_node.connect("game_over", _on_arcade_game_over)
 
@@ -3326,6 +3425,152 @@ func start_arcade_mode(mode_key: String, seed_override: int = 0) -> Control:
 	_refresh_arcade_host_static_ui()
 	AudioManager.play_sfx("level_transition")
 	return game_node
+
+
+func _format_arcade_next_challenge_desc(mode_key: String, next_level: int, info: Dictionary) -> String:
+	match mode_key:
+		"block":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_BLOCK", {
+				"next": next_level,
+				"colors": int(info.get("next_colors", 6)),
+				"toxins": int(info.get("next_toxins", 1)),
+				"target": int(info.get("next_target", 1200))
+			})
+		"swap":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_SWAP", {
+				"next": next_level,
+				"moves": int(info.get("next_moves", 18)),
+				"colors": int(info.get("next_colors", 6)),
+				"target": int(info.get("next_target", 1600))
+			})
+		"shooter":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_SHOOTER", {
+				"next": next_level,
+				"rows": int(info.get("next_rows", 4)),
+				"colors": int(info.get("next_colors", 5))
+			})
+		"fit":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_FIT", {
+				"next": next_level,
+				"lines": int(info.get("next_lines", 4)),
+				"target": int(info.get("next_target", 1400)),
+				"toxins": int(info.get("next_toxins", 3))
+			})
+		"merge":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_MERGE", {
+				"next": next_level,
+				"target": int(info.get("next_target", 1500))
+			})
+		"sort":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_SORT", {
+				"next": next_level,
+				"tubes": int(info.get("next_tubes", 4))
+			})
+		"memory":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_MEMORY", {
+				"next": next_level,
+				"pairs": int(info.get("next_pairs", 8)),
+				"grid": str(info.get("next_grid", "4×4"))
+			})
+		"endless":
+			return LocalizationManager.tr_key("ARCADE_NEXT_DESC_ENDLESS", {
+				"next": next_level,
+				"moves": int(info.get("move_reward", 7))
+			})
+	return ""
+
+
+func _populate_level_up_fact_card(fact: Dictionary) -> void:
+	if not is_instance_valid(_arc_lvup_fact_card):
+		return
+	if fact.is_empty():
+		_arc_lvup_fact_card.visible = false
+		return
+	var is_id := (LocalizationManager.current_locale == "id")
+	var fallback_cat := "Kesehatan" if is_id else "Health"
+	var cat_str := str(fact.get("cat_id" if is_id else "cat_en", fallback_cat))
+	var body_str := str(fact.get("text_id" if is_id else "text_en", ""))
+	if body_str == "":
+		_arc_lvup_fact_card.visible = false
+		return
+	_arc_lvup_fact_card.visible = true
+	if is_instance_valid(_lbl_arc_lvup_fact_title):
+		_lbl_arc_lvup_fact_title.text = "%s — %s" % [LocalizationManager.tr_key("FACT_TITLE"), cat_str]
+	if is_instance_valid(_lbl_arc_lvup_fact_body):
+		_lbl_arc_lvup_fact_body.text = body_str
+
+
+func _on_arcade_level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary) -> void:
+	if not is_instance_valid(_modal_arcade_level_up):
+		return
+	_lvup_is_endless_chain = false
+	var mode_key := str(info.get("mode", _active_arcade_mode))
+	if mode_key == "":
+		mode_key = _active_arcade_mode
+
+	var rec := SaveManager.record_arcade_level_clear(mode_key, cleared_level, current_score)
+	var coins_won := int(rec.get("coins_earned", 18))
+	var med_tier_now := SaveManager.get_arcade_medal_tier(mode_key)
+	if med_tier_now >= 1:
+		SaveManager.unlock_achievement("ACH_ARCADE_MEDAL_1")
+	if med_tier_now >= 3:
+		SaveManager.unlock_achievement("ACH_ARCADE_GOLD_1")
+	_check_all_modes_achievement()
+
+	if has_node("/root/SubscriptionManager"):
+		SubscriptionManager.on_stage_ended()
+
+	_lbl_arc_lvup_title.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_TITLE", {"level": cleared_level})
+	_lbl_arc_lvup_sub.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_SUB")
+	_lbl_arc_lvup_score.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_SCORE", {"score": current_score})
+	_lbl_arc_lvup_coins.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_COINS", {"coins": coins_won})
+	_lbl_arc_lvup_coins.visible = (coins_won > 0)
+	_lbl_arc_lvup_next_desc.text = _format_arcade_next_challenge_desc(mode_key, next_level, info)
+	_btn_arc_lvup_next.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_NEXT_BTN", {"next": next_level})
+	_btn_arc_lvup_menu.text = LocalizationManager.tr_key("BTN_MENU")
+
+	var fact_to_show: Dictionary = {}
+	if typeof(info.get("fact", null)) == TYPE_DICTIONARY and not (info["fact"] as Dictionary).is_empty():
+		fact_to_show = info["fact"]
+	elif bool(SaveManager.get_setting("show_stage_facts", true)):
+		fact_to_show = MedicalFactDeck.draw_next_fact(SaveManager, rng)
+	_populate_level_up_fact_card(fact_to_show)
+
+	_refresh_arcade_host_static_ui()
+	_refresh_mode_hub_cards()
+	AudioManager.play_sfx("victory")
+	AudioManager.play_music("victory")
+	GameManager.trigger_haptic(35)
+	_open_modal(_modal_arcade_level_up)
+
+
+func _confirm_arcade_next_level() -> void:
+	AudioManager.play_sfx("level_transition")
+	if has_node("/root/SubscriptionManager") and not SubscriptionManager.can_start_new_game():
+		_lvup_is_endless_chain = false
+		_open_pass_modal()
+		return
+
+	if _lvup_is_endless_chain:
+		_lvup_is_endless_chain = false
+		_close_modals()
+		AudioManager.play_music("boss" if bool(level_def.get("is_boss", false)) else "gameplay")
+		if is_instance_valid(_board_renderer):
+			_board_renderer.show_banner(LocalizationManager.tr_key("BANNER_WAVE_CLEAR", {"wave": maxi(1, _endless_wave - 1)}), Color(0.24, 0.96, 0.62))
+		GameManager.play_state = GameManager.PlayState.READY
+		if is_instance_valid(_touch_ctrl):
+			_touch_ctrl.set_input_enabled(true)
+		_refresh_hud()
+		return
+
+	if is_instance_valid(_active_arcade_node) and "awaiting_next_level" in _active_arcade_node:
+		_active_arcade_node.set("awaiting_next_level", false)
+	_close_modals()
+	AudioManager.play_music("gameplay")
+	if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("advance_to_next_level"):
+		_active_arcade_node.call("advance_to_next_level")
+	_refresh_arcade_host_static_ui()
+	_refresh_mode_hub_cards()
 
 
 func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog_ratio: float) -> void:
@@ -3589,10 +3834,14 @@ func _refresh_mode_hub_cards() -> void:
 				lbl_s.text = LocalizationManager.tr_key("MODE_CHAIN_SUB", {"level": unlocked})
 			else:
 				var best_sc := SaveManager.get_arcade_best_score(mkey)
+				var best_lv := SaveManager.get_arcade_best_level(mkey)
 				var med_tier := SaveManager.get_arcade_medal_tier(mkey)
 				var med_ic := SaveManager.get_arcade_medal_icon(med_tier)
 				var prefix_ic := (med_ic + " ") if med_ic != "" else ""
-				lbl_s.text = prefix_ic + LocalizationManager.tr_key(str(meta["sub_key"]), {"best": best_sc})
+				if best_lv >= 2:
+					lbl_s.text = prefix_ic + LocalizationManager.tr_key("MODE_ARCADE_SUB_LVL", {"level": best_lv, "best": best_sc})
+				else:
+					lbl_s.text = prefix_ic + LocalizationManager.tr_key(str(meta["sub_key"]), {"best": best_sc})
 
 
 func request_start_game_mode(mode_key: String) -> void:
@@ -4282,11 +4531,35 @@ func _advance_endless_wave() -> void:
 	GameManager.play_state = GameManager.PlayState.READY
 	_touch_ctrl.set_input_enabled(true)
 	_refresh_hud()
-	AudioManager.play_sfx("victory")
-	AudioManager.play_music("boss" if bool(level_def.get("is_boss", false)) else "gameplay")
-	_board_renderer.show_banner(LocalizationManager.tr_key("BANNER_WAVE_CLEAR", {"wave": cleared_wave}), Color(0.24, 0.96, 0.62))
 	_lbl_preview.text = LocalizationManager.tr_key("EVENT_WAVE_CLEAR", {"wave": cleared_wave, "moves": move_reward})
 	_lbl_preview.add_theme_color_override("font_color", Color(0.06, 0.56, 0.32))
+
+	var zen_coins := 18 + mini(20, cleared_wave * 2)
+	SaveManager.add_wellness_coins(zen_coins)
+	if has_node("/root/SubscriptionManager"):
+		SubscriptionManager.on_stage_ended()
+
+	if is_instance_valid(_modal_arcade_level_up):
+		_lvup_is_endless_chain = true
+		_lbl_arc_lvup_title.text = LocalizationManager.tr_key("ENDLESS_WAVE_UP_TITLE", {"level": cleared_wave})
+		_lbl_arc_lvup_sub.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_SUB")
+		_lbl_arc_lvup_score.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_SCORE", {"score": prev_score})
+		_lbl_arc_lvup_coins.text = LocalizationManager.tr_key("ARCADE_LEVEL_UP_COINS", {"coins": zen_coins})
+		_lbl_arc_lvup_coins.visible = true
+		_lbl_arc_lvup_next_desc.text = _format_arcade_next_challenge_desc("endless", _endless_wave, {"move_reward": move_reward})
+		_btn_arc_lvup_next.text = LocalizationManager.tr_key("ENDLESS_WAVE_UP_NEXT_BTN", {"next": _endless_wave})
+		_btn_arc_lvup_menu.text = LocalizationManager.tr_key("BTN_MENU")
+		var zen_fact: Dictionary = {}
+		if bool(SaveManager.get_setting("show_stage_facts", true)):
+			zen_fact = MedicalFactDeck.draw_next_fact(SaveManager, rng)
+		_populate_level_up_fact_card(zen_fact)
+		AudioManager.play_sfx("victory")
+		AudioManager.play_music("victory")
+		_open_modal(_modal_arcade_level_up)
+	else:
+		AudioManager.play_sfx("victory")
+		AudioManager.play_music("boss" if bool(level_def.get("is_boss", false)) else "gameplay")
+		_board_renderer.show_banner(LocalizationManager.tr_key("BANNER_WAVE_CLEAR", {"wave": cleared_wave}), Color(0.24, 0.96, 0.62))
 
 
 func _process(delta: float) -> void:
@@ -5485,7 +5758,7 @@ func _handle_back_request() -> void:
 			_open_modal(_modal_settings)
 		elif _settings_return_to_pause and is_instance_valid(_modal_settings) and _modal_settings.visible:
 			_open_modal(_modal_pause)
-		elif not _modal_win.visible and not _modal_lose.visible and not (is_instance_valid(_modal_arcade_over) and _modal_arcade_over.visible):
+		elif not _modal_win.visible and not _modal_lose.visible and not (is_instance_valid(_modal_arcade_over) and _modal_arcade_over.visible) and not (is_instance_valid(_modal_arcade_level_up) and _modal_arcade_level_up.visible):
 			_close_modals()
 	elif _current_screen == "game" or _current_screen == "arcade":
 		pause_game()

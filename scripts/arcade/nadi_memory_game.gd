@@ -6,9 +6,10 @@ extends Control
 ## 8s Zona Harmoni (x2 Damage & Score), and dr. Erta XL Health Insight card rewards after each Boss!
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
-const PEEK_DURATION_SEC: float = 2.0
+const PEEK_DURATION_SEC: float = 2.2
 const MISMATCH_HOLD_SEC: float = 0.68
 const MISMATCH_HP_COST: int = 8
 const HEAL_BONUS_HP: int = 20
@@ -52,8 +53,9 @@ var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var score: int = 0
 var wave: int = 1
 var pulse_hp: int = 100
-var boss_hp: int = 100
-var boss_max_hp: int = 100
+var boss_hp: int = 600
+var boss_max_hp: int = 600
+var _hp_per_pair: int = 100
 var pairs_matched_total: int = 0
 var bosses_defeated: int = 0
 var healthy_heals: int = 0
@@ -69,6 +71,8 @@ var flipped_indices: Array[int] = []
 var last_drawn_fact: Dictionary = {}
 var is_game_over: bool = false
 var is_paused: bool = false
+var pause_on_level_complete: bool = false
+var awaiting_next_level: bool = false
 var second_wind_used: bool = false
 var difficulty: String = "medium"
 var _perks: Dictionary = {}
@@ -256,15 +260,17 @@ func _build_internal_ui() -> void:
 	_board_canvas.add_child(_vfx)
 	_vfx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	# XL dr. Erta Health Fact Reward Card Overlay (centered inside _board_canvas)
+	# XL dr. Erta Health Fact Reward Card Overlay (always 100% centered via CenterContainer)
+	var fact_center := CenterContainer.new()
+	fact_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fact_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_board_canvas.add_child(fact_center)
+
 	_fact_overlay = PanelContainer.new()
 	_fact_overlay.visible = false
-	_fact_overlay.set_anchors_preset(Control.PRESET_CENTER)
-	_fact_overlay.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_fact_overlay.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_fact_overlay.custom_minimum_size = Vector2(880, 420)
+	_fact_overlay.custom_minimum_size = Vector2(820, 380)
 	_fact_overlay.add_theme_stylebox_override("panel", _make_panel_box(Color(0.995, 0.99, 0.96, 0.98), 30, Color(0.96, 0.78, 0.30, 0.96), 5, 28, 24))
-	_board_canvas.add_child(_fact_overlay)
+	fact_center.add_child(_fact_overlay)
 
 	var f_vb := VBoxContainer.new()
 	f_vb.add_theme_constant_override("separation", 16)
@@ -379,6 +385,7 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	second_wind_used = false
 	_projectiles.clear()
 	_set_fever_audio(false)
@@ -389,25 +396,33 @@ func setup_game(seed_val: int = 0) -> void:
 	_emit_hud()
 
 
+func _get_wave_dimensions(wave_num: int) -> Vector2i:
+	var w := maxi(1, wave_num)
+	if w <= 2:
+		return Vector2i(4, 3) # 12 cards = 6 pairs
+	if w <= 4:
+		return Vector2i(4, 4) # 16 cards = 8 pairs
+	if w <= 7:
+		return Vector2i(4, 5) # 20 cards = 10 pairs
+	return Vector2i(4, 6)     # 24 cards = 12 pairs
+
+
 func _start_boss_wave(wave_num: int) -> void:
 	wave = maxi(1, wave_num)
-	var base_hp := 120
-	if wave == 1:
-		cols = 4
-		rows = 3
-		base_hp = 120
-	elif wave <= 3:
-		cols = 4
-		rows = 4
-		base_hp = 160 + (wave - 2) * 35
-	else:
-		cols = 4
-		rows = 5
-		base_hp = 220 + (wave - 4) * 40
-	var hp_mult := 0.85 if difficulty == "easy" else (1.18 if difficulty == "hard" else 1.0)
-	boss_max_hp = maxi(60, int(round(float(base_hp) * hp_mult)))
+	awaiting_next_level = false
+	var dims := _get_wave_dimensions(wave)
+	cols = dims.x
+	rows = dims.y
+	var total_pairs := maxi(1, (cols * rows) / 2)
+	_hp_per_pair = 85 if difficulty == "easy" else (120 if difficulty == "hard" else 100)
+	boss_max_hp = total_pairs * _hp_per_pair
 	boss_hp = boss_max_hp
-	_deal_new_card_deck(PEEK_DURATION_SEC + float(_perks.get("brain_peek_bonus_sec", 0.0)))
+	var base_peek := maxf(1.65, PEEK_DURATION_SEC - float(wave - 1) * 0.08)
+	if difficulty == "easy":
+		base_peek += 0.25
+	elif difficulty == "hard":
+		base_peek = maxf(1.50, base_peek - 0.15)
+	_deal_new_card_deck(base_peek + float(_perks.get("brain_peek_bonus_sec", 0.0)))
 
 
 func _deal_new_card_deck(peek_sec: float) -> void:
@@ -486,7 +501,7 @@ func set_card_for_test(idx: int, kind: String, sprite: String) -> void:
 
 func flip_card(idx: int) -> Dictionary:
 	# Anti-Bug Invariant #5: Strictly ignore taps during "peek", "resolving_mismatch", or "fact_reward"!
-	if is_game_over or is_paused or phase != "ready":
+	if is_game_over or is_paused or awaiting_next_level or phase != "ready":
 		return {"flipped": false, "busy": true}
 	if idx < 0 or idx >= cards.size():
 		return {"flipped": false}
@@ -549,7 +564,7 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 
 	var fever_mult := 2.0 if is_fever_active() else 1.0
 	var healed := 0
-	var dmg := 0
+	var bonus_power := 28
 
 	if kind == "heal":
 		healthy_heals += 1
@@ -557,15 +572,20 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 		var bonus_hp := HEAL_BONUS_HP + int(_perks.get("stomach_care_energy_bonus", 0))
 		pulse_hp = mini(100, pulse_hp + bonus_hp)
 		healed = pulse_hp - before_hp
-		dmg = int(round(28.0 * fever_mult))
+		bonus_power = int(round(28.0 * fever_mult))
 		_play_sfx("shield_activate", 1.12)
 	else:
 		var olv := _organ_level(sprite)
-		dmg = int(round(float(35 + olv * 7) * float(_perks.get("muscle_boss_dmg_mult", 1.0)) * fever_mult))
-		_play_sfx("match_large" if dmg >= 60 else "match_small", 1.10)
+		bonus_power = int(round(float(35 + olv * 7) * float(_perks.get("muscle_boss_dmg_mult", 1.0)) * fever_mult))
+		_play_sfx("match_large" if bonus_power >= 60 else "match_small", 1.10)
 
-	boss_hp = maxi(0, boss_hp - dmg)
-	if kind != "heal" and boss_hp > 0:
+	# Boss HP is strictly synchronized 1-to-1 with remaining unmatched pairs so ALL cards MUST be cleared!
+	var rem_pairs := count_unmatched_pairs()
+	var next_boss_hp := rem_pairs * _hp_per_pair
+	var dmg := maxi(_hp_per_pair, boss_hp - next_boss_hp)
+	boss_hp = next_boss_hp
+
+	if kind != "heal" and rem_pairs > 0:
 		var heart_heal := int(_perks.get("heart_memory_hp_heal", 0))
 		if heart_heal > 0:
 			var prev_hp := pulse_hp
@@ -574,7 +594,7 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 	_boss_hit_flash = 0.26
 	_haptic(24)
 
-	var pts := int(round(float(140 + dmg * 2 + match_streak * 25) * fever_mult * _organ_mult()))
+	var pts := int(round(float(140 + bonus_power * 2 + match_streak * 25) * fever_mult * _organ_mult()))
 	score += pts
 
 	if i0 < _card_rects.size() and i1 < _card_rects.size():
@@ -592,12 +612,9 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 			_vfx.spawn_floating_text(p_mid, "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(38))
 
 	var boss_defeated_now := false
-	if boss_hp <= 0:
+	if rem_pairs == 0:
 		boss_defeated_now = true
 		_on_boss_defeated()
-	elif count_unmatched_pairs() == 0:
-		# All cards cleared while Boss still has HP -> deal a fresh deck cleanly!
-		_deal_new_card_deck(1.6 + float(_perks.get("brain_peek_bonus_sec", 0.0)))
 
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
@@ -617,7 +634,8 @@ func _complete_mismatch_step() -> void:
 			cards[idx]["face_up"] = false
 	flipped_indices.clear()
 	match_streak = 0
-	var hp_cost := 6 if difficulty == "easy" else (10 if difficulty == "hard" else MISMATCH_HP_COST)
+	var base_cost := 6 if difficulty == "easy" else (10 if difficulty == "hard" else MISMATCH_HP_COST)
+	var hp_cost := base_cost + mini(3, (wave - 1) / 3)
 	pulse_hp = maxi(0, pulse_hp - hp_cost)
 	_play_sfx("invalid_path", 1.0, -2.5)
 	_haptic(16)
@@ -640,6 +658,11 @@ func _on_boss_defeated() -> void:
 	_haptic(38)
 
 	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null:
+		if bosses_defeated >= 3 and sm.has_method("unlock_achievement"):
+			sm.call("unlock_achievement", "ACH_BOSS_MEM_3")
+		if sm.has_method("record_arcade_activity"):
+			sm.call("record_arcade_activity", 3, 1, 1, 1)
 	last_drawn_fact = MedicalFactDeck.draw_next_fact(sm, rng)
 	if last_drawn_fact.is_empty():
 		last_drawn_fact = {
@@ -651,16 +674,31 @@ func _on_boss_defeated() -> void:
 	_refresh_fact_card_texts()
 
 	phase = "fact_reward"
+	awaiting_next_level = true
 	if is_instance_valid(_fact_overlay):
-		_fact_overlay.visible = true
+		_fact_overlay.visible = not pause_on_level_complete
 	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
 		_vfx.spawn_combo_banner(Vector2(_board_canvas.size.x * 0.5, _boss_box_rect.end.y + 36.0), _loc_tr("MEMORY_BANNER_BOSS_DOWN", {"pts": kill_bonus}), Color(1.0, 0.90, 0.28))
 		_vfx.spawn_confetti_burst(Rect2(Vector2.ZERO, _board_canvas.size))
 
+	var next_dims := _get_wave_dimensions(wave + 1)
+	var next_pairs := (next_dims.x * next_dims.y) / 2
+	level_completed.emit(wave, score, wave + 1, {
+		"mode": "memory",
+		"fact": last_drawn_fact,
+		"next_pairs": next_pairs,
+		"next_grid": "%d×%d" % [next_dims.x, next_dims.y]
+	})
+
+
+func advance_to_next_level() -> void:
+	advance_to_next_boss()
+
 
 func advance_to_next_boss() -> void:
-	if is_game_over or phase != "fact_reward":
+	if is_game_over or (phase != "fact_reward" and not awaiting_next_level):
 		return
+	awaiting_next_level = false
 	if is_instance_valid(_fact_overlay):
 		_fact_overlay.visible = false
 	_play_sfx("level_transition")
@@ -686,6 +724,7 @@ func apply_second_wind() -> bool:
 	second_wind_used = true
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	pulse_hp = mini(100, maxi(60, pulse_hp + 60))
 	flipped_indices.clear()
 	for c in cards:
@@ -706,6 +745,7 @@ func _trigger_game_over(reason_key: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	awaiting_next_level = false
 	fever_timer = 0.0
 	_set_fever_audio(false)
 	if is_instance_valid(_fact_overlay):
@@ -721,12 +761,15 @@ func _trigger_game_over(reason_key: String) -> void:
 
 
 func _emit_hud() -> void:
-	var sub := _loc_tr("MEMORY_SUB_STATUS", {
+	var total_pairs := maxi(1, cards.size() / 2)
+	var done_pairs := clampi(total_pairs - count_unmatched_pairs(), 0, total_pairs)
+	var sub := _loc_tr("MEMORY_LEVEL_STATUS", {
 		"wave": wave,
-		"hp": pulse_hp,
-		"left": count_unmatched_pairs()
+		"done": done_pairs,
+		"total": total_pairs,
+		"hp": pulse_hp
 	})
-	var prog := clampf(1.0 - (float(boss_hp) / float(maxi(1, boss_max_hp))), 0.0, 1.0)
+	var prog := clampf(float(done_pairs) / float(total_pairs), 0.0, 1.0)
 	hud_updated.emit(score, wave, sub, prog)
 
 

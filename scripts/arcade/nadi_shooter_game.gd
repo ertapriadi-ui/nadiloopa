@@ -6,6 +6,7 @@ extends Control
 ## gravity-tumbling avalanche drops, 3D glossy glass spheres, and presbyopia-friendly XL controls.
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
 const COLS: int = 8
@@ -58,6 +59,7 @@ var aim_angle: float = -PI * 0.5
 var _vis_aim_angle: float = -PI * 0.5
 var shots_fired: int = 0
 var shots_until_push: int = SHOTS_PER_PUSH
+var ceiling_pushes_left: int = 1
 var total_popped: int = 0
 var total_avalanche: int = 0
 var pop_streak: int = 0
@@ -67,6 +69,8 @@ var fever_triggers: int = 0
 var wave_initial_bubbles: int = 32
 var is_game_over: bool = false
 var is_paused: bool = false
+var pause_on_level_complete: bool = false
+var awaiting_next_level: bool = false
 var second_wind_used: bool = false
 var difficulty: String = "medium"
 var _shots_per_push: int = SHOTS_PER_PUSH
@@ -313,6 +317,22 @@ func set_paused(paused: bool) -> void:
 		_set_fever_audio(true)
 
 
+func _stage_init_rows(w: int) -> int:
+	var base_r := 3 if difficulty == "easy" else (3 if difficulty == "medium" else 4)
+	return clampi(base_r + (w - 1) / 2, 3, 6)
+
+
+func _stage_ceiling_pushes(w: int) -> int:
+	if w <= 1:
+		return 1
+	return clampi(1 + w / 2, 2, 4)
+
+
+func _stage_shots_per_push(w: int) -> int:
+	var base_s := 9 if difficulty == "easy" else (7 if difficulty == "medium" else 5)
+	return maxi(4, base_s - (w - 1) / 3)
+
+
 func setup_game(seed_val: int = 0) -> void:
 	if seed_val != 0:
 		rng.seed = seed_val
@@ -322,7 +342,7 @@ func setup_game(seed_val: int = 0) -> void:
 	var sm := get_node_or_null("/root/SaveManager")
 	_perks = OrganPerks.from_save_manager(sm)
 	difficulty = str(_perks.get("difficulty", "medium"))
-	_shots_per_push = 9 if difficulty == "easy" else (7 if difficulty == "medium" else 5)
+	_shots_per_push = _stage_shots_per_push(1)
 	_fever_max_dur = FEVER_DURATION_SEC + float(_perks.get("lungs_fever_bonus_sec", 0.0))
 
 	score = 0
@@ -330,6 +350,7 @@ func setup_game(seed_val: int = 0) -> void:
 	row_parity = 0
 	shots_fired = 0
 	shots_until_push = _shots_per_push
+	ceiling_pushes_left = _stage_ceiling_pushes(1)
 	total_popped = 0
 	total_avalanche = 0
 	pop_streak = 0
@@ -338,6 +359,7 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	second_wind_used = false
 	_flying_active = false
 	_aiming = false
@@ -353,8 +375,7 @@ func setup_game(seed_val: int = 0) -> void:
 	_set_fever_audio(false)
 
 	clear_grid()
-	var init_rows := 3 if difficulty == "easy" else (4 if difficulty == "medium" else 5)
-	_populate_wave_rows(init_rows)
+	_populate_wave_rows(_stage_init_rows(1))
 	current_organ = _pick_shooter_organ()
 	next_organ = _pick_shooter_organ(current_organ)
 	_recompute_geometry()
@@ -401,12 +422,13 @@ func count_occupied() -> int:
 	return n
 
 
-func _active_organ_count() -> int:
-	if wave >= 5:
+func _active_organ_count(for_wave: int = -1) -> int:
+	var w := wave if for_wave < 0 else for_wave
+	if w >= 5:
 		return 7
-	if wave >= 3:
+	if w >= 3:
 		return 6
-	return 4 if wave == 1 else 5
+	return 4 if w == 1 else 5
 
 
 func _populate_wave_rows(num_rows: int) -> void:
@@ -419,7 +441,7 @@ func _populate_wave_rows(num_rows: int) -> void:
 				grid[r][c] = grid[r][c - 1]
 			else:
 				grid[r][c] = ORGANS[rng.randi_range(0, pool_n - 1)]
-	wave_initial_bubbles = maxi(1, count_occupied())
+	wave_initial_bubbles = maxi(1, count_occupied() + ceiling_pushes_left * COLS)
 
 
 func _get_present_organs() -> Array[String]:
@@ -451,7 +473,7 @@ func _pick_shooter_organ(prefer_diff_from: String = "") -> String:
 
 
 func swap_bubbles() -> bool:
-	if is_game_over or is_paused or _flying_active:
+	if is_game_over or is_paused or awaiting_next_level or _flying_active:
 		return false
 	var tmp := current_organ
 	current_organ = next_organ
@@ -684,7 +706,7 @@ func _snap_impact_to_hex(impact_pos: Vector2, hit_occupied: Vector2i) -> Vector2
 
 
 func shoot_at_angle(angle_rad: float, instant: bool = false) -> Dictionary:
-	if is_game_over or is_paused or _flying_active:
+	if is_game_over or is_paused or awaiting_next_level or _flying_active:
 		return {"shot": false}
 	var traj := compute_aim_trajectory(angle_rad)
 	var landing: Vector2i = traj.get("landing_cell", Vector2i(-1, -1))
@@ -886,21 +908,35 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 	if count_occupied() == 0:
 		wave_cleared = true
 		var cleared_w := wave
-		wave += 1
-		var wave_bonus := int(round(500.0 * (2.0 if is_fever_active() else 1.0) * mult_lab))
+		var next_w := cleared_w + 1
+		var wave_bonus := int(round(float(500 + cleared_w * 90) * (2.0 if is_fever_active() else 1.0) * mult_lab))
 		score += wave_bonus
 		score_gained += wave_bonus
-		shots_until_push = _shots_per_push
-		_populate_wave_rows(mini(6, 3 + wave / 2))
 		_play_sfx("victory")
+		if has_node("/root/SaveManager"):
+			get_node("/root/SaveManager").call("record_arcade_activity", 3, 1 if avalanche_count > 0 else 0, 0, 0)
 		if is_instance_valid(_vfx):
 			_vfx.spawn_combo_banner(_arena_center(), _loc_tr("SHOOTER_BANNER_WAVE", {"wave": cleared_w}), Color(1.0, 0.88, 0.28))
 			_vfx.spawn_confetti_burst(Rect2(arena_origin, arena_size))
+		cancel_active_gesture()
+		var info := {
+			"mode": "shooter",
+			"next_rows": _stage_init_rows(next_w),
+			"next_colors": _active_organ_count(next_w)
+		}
+		if pause_on_level_complete:
+			awaiting_next_level = true
+			level_completed.emit(cleared_w, score, next_w, info)
+		else:
+			level_completed.emit(cleared_w, score, next_w, info)
+			advance_to_next_level()
 	else:
-		shots_until_push -= 1
-		if shots_until_push <= 0:
-			shots_until_push = _shots_per_push
-			push_ceiling_row()
+		if ceiling_pushes_left > 0:
+			shots_until_push -= 1
+			if shots_until_push <= 0:
+				shots_until_push = _shots_per_push
+				ceiling_pushes_left -= 1
+				push_ceiling_row()
 
 	var present := _get_present_organs()
 	if not present.is_empty():
@@ -910,7 +946,7 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 			next_organ = _pick_shooter_organ(current_organ)
 		_update_swap_button_label()
 
-	if _has_bubble_in_danger_row():
+	if not awaiting_next_level and _has_bubble_in_danger_row():
 		_trigger_game_over("SHOOTER_REASON_DANGER")
 
 	_cached_traj = compute_aim_trajectory(aim_angle)
@@ -927,6 +963,25 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		"score_gained": score_gained,
 		"game_over": is_game_over
 	}
+
+
+func advance_to_next_level() -> void:
+	if is_game_over:
+		return
+	awaiting_next_level = false
+	wave += 1
+	_shots_per_push = _stage_shots_per_push(wave)
+	shots_until_push = _shots_per_push
+	ceiling_pushes_left = _stage_ceiling_pushes(wave)
+	_populate_wave_rows(_stage_init_rows(wave))
+	current_organ = _pick_shooter_organ()
+	next_organ = _pick_shooter_organ(current_organ)
+	_cached_traj = compute_aim_trajectory(aim_angle)
+	_update_swap_button_label()
+	_play_sfx("level_transition")
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 
 
 func _ignite_fever_mode() -> void:
@@ -972,6 +1027,7 @@ func apply_second_wind() -> bool:
 	second_wind_used = true
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	_flying_active = false
 	for r in range(maxi(1, ROWS - 5), ROWS):
 		for c in range(COLS):
@@ -994,6 +1050,7 @@ func _trigger_game_over(reason_key: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	awaiting_next_level = false
 	_flying_active = false
 	fever_timer = 0.0
 	_set_fever_audio(false)
@@ -1009,12 +1066,20 @@ func _trigger_game_over(reason_key: String) -> void:
 
 func _emit_hud() -> void:
 	var rem := count_occupied()
-	var sub := _loc_tr("SHOOTER_SUB_STATUS", {
-		"wave": wave,
-		"left": rem,
-		"push": shots_until_push
-	})
-	var prog := clampf(1.0 - (float(rem) / float(maxi(1, wave_initial_bubbles))), 0.0, 1.0)
+	var sub := ""
+	if ceiling_pushes_left > 0:
+		sub = _loc_tr("SHOOTER_LEVEL_STATUS", {
+			"wave": wave,
+			"left": rem,
+			"rows": ceiling_pushes_left
+		})
+	else:
+		sub = _loc_tr("SHOOTER_LEVEL_STATUS_FINAL", {
+			"wave": wave,
+			"left": rem
+		})
+	var rem_total := rem + ceiling_pushes_left * COLS
+	var prog := clampf(1.0 - (float(rem_total) / float(maxi(1, wave_initial_bubbles))), 0.0, 1.0)
 	hud_updated.emit(score, wave, sub, prog)
 
 
@@ -1211,7 +1276,7 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_finish_aim_release(mb_rel.position, true)
 			return
 
-	if is_game_over or is_paused or _flying_active:
+	if is_game_over or is_paused or awaiting_next_level or _flying_active:
 		return
 
 	var next_pos := launcher_pos + Vector2(bubble_d * 1.34, bubble_d * 0.12)

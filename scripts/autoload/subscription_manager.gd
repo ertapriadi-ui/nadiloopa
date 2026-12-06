@@ -69,7 +69,8 @@ func clear_test_state_path() -> void:
 
 func set_test_clock_unix(unix_sec: int) -> void:
 	_test_clock_unix = unix_sec
-	_refresh_daily_window()
+	if _state_path_override != "":
+		_refresh_daily_window()
 
 
 func get_now_unix() -> int:

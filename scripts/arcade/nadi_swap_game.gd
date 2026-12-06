@@ -7,6 +7,7 @@ extends Control
 ## 3D frosted glass cells, and presbyopia-friendly XL controls.
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
 const COLS: int = 7
@@ -63,7 +64,7 @@ var score: int = 0
 var wave: int = 1
 var moves_left: int = 20
 var wave_start_score: int = 0
-var wave_target_score: int = 1600
+var wave_target_score: int = 1400
 var total_swaps: int = 0
 var specials_triggered: int = 0
 var reshuffle_count: int = 0
@@ -71,6 +72,8 @@ var fever_triggers: int = 0
 var max_combo_chain: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var pause_on_level_complete: bool = false
+var awaiting_next_level: bool = false
 var second_wind_used: bool = false
 var difficulty: String = "medium"
 var _perks: Dictionary = {}
@@ -409,6 +412,20 @@ func set_paused(paused: bool) -> void:
 		_set_fever_audio(true)
 
 
+func _stage_moves_for_wave(w: int) -> int:
+	if difficulty == "easy":
+		return maxi(16, 25 - (w - 1) / 2)
+	if difficulty == "hard":
+		return maxi(12, 18 - (w - 1) / 2)
+	return maxi(14, 21 - (w - 1) / 2)
+
+
+func _stage_delta_for_wave(w: int) -> int:
+	var base := 1350 if w <= 1 else (1450 + (w - 1) * 420)
+	var mult := 0.85 if difficulty == "easy" else (1.16 if difficulty == "hard" else 1.0)
+	return maxi(900, int(round(float(base) * mult)))
+
+
 func setup_game(seed_val: int = 0) -> void:
 	if seed_val != 0:
 		rng.seed = seed_val
@@ -422,9 +439,9 @@ func setup_game(seed_val: int = 0) -> void:
 
 	score = 0
 	wave = 1
-	moves_left = 26 if difficulty == "easy" else (22 if difficulty == "medium" else 18)
+	moves_left = _stage_moves_for_wave(1)
 	wave_start_score = 0
-	wave_target_score = 1400 if difficulty == "easy" else (1600 if difficulty == "medium" else 1850)
+	wave_target_score = _stage_delta_for_wave(1)
 	total_swaps = 0
 	specials_triggered = 0
 	reshuffle_count = 0
@@ -436,6 +453,7 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_timer = 0.0
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	second_wind_used = false
 	selected_cell = Vector2i(-1, -1)
 	hint_pair.clear()
@@ -505,10 +523,11 @@ func set_cell(pos: Vector2i, organ: String, special: String = "") -> void:
 	grid[pos.y][pos.x] = _make_cell(organ, special, pos.y)
 
 
-func _active_organ_count() -> int:
-	if wave >= 4:
+func _active_organ_count(for_wave: int = -1) -> int:
+	var w := wave if for_wave < 0 else for_wave
+	if w >= 4:
 		return 7
-	if wave >= 2:
+	if w >= 2:
 		return 6
 	return 5
 
@@ -704,7 +723,7 @@ func _dur(base_sec: float) -> float:
 
 
 func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictionary:
-	if is_game_over or is_paused or moves_left <= 0:
+	if is_game_over or is_paused or awaiting_next_level or moves_left <= 0:
 		return {"valid": false, "bounced_back": false, "total_cleared": 0}
 	if not is_in_bounds(pos_a) or not is_in_bounds(pos_b):
 		return {"valid": false, "bounced_back": false, "total_cleared": 0}
@@ -1322,13 +1341,43 @@ func _step_column_gravity(force_instant_idle: bool = false) -> bool:
 
 
 func _check_wave_advance() -> int:
+	if score < wave_target_score or awaiting_next_level:
+		return 0
+
+	if pause_on_level_complete:
+		var cleared_w := wave
+		var next_w := cleared_w + 1
+		var rem_bonus := maxi(0, moves_left) * 20
+		score += rem_bonus
+		awaiting_next_level = true
+		selected_cell = Vector2i(-1, -1)
+		hint_pair.clear()
+		_reset_drag_state()
+		if not _sync_turn_acc.is_empty():
+			_sync_turn_acc["waves_gained"] = int(_sync_turn_acc.get("waves_gained", 0)) + 1
+		_play_sfx("victory")
+		_play_sfx("star_pop", 1.15)
+		if is_instance_valid(_vfx) and not _suppress_live_fx:
+			_vfx.spawn_combo_banner(_board_center(), _loc_tr("SWAP_BANNER_WAVE", {"wave": next_w}), Color(0.32, 0.98, 0.62))
+			_vfx.spawn_confetti_burst(Rect2(board_origin, board_pixel_size))
+		var next_moves := _stage_moves_for_wave(next_w)
+		var next_target := score + _stage_delta_for_wave(next_w)
+		level_completed.emit(cleared_w, score, next_w, {
+			"mode": "swap",
+			"next_moves": next_moves,
+			"next_colors": _active_organ_count(next_w),
+			"next_target": next_target
+		})
+		return 1
+
 	var waves_gained := 0
+	var first_cleared := wave
 	while score >= wave_target_score:
 		wave += 1
 		waves_gained += 1
 		moves_left += 10
 		wave_start_score = wave_target_score
-		wave_target_score += 1600 + (wave - 1) * 450
+		wave_target_score += _stage_delta_for_wave(wave)
 
 	if waves_gained > 0:
 		if not _sync_turn_acc.is_empty():
@@ -1338,7 +1387,36 @@ func _check_wave_advance() -> int:
 		if is_instance_valid(_vfx) and not _suppress_live_fx:
 			_vfx.spawn_combo_banner(_board_center(), _loc_tr("SWAP_BANNER_WAVE", {"wave": wave}), Color(0.32, 0.98, 0.62))
 			_vfx.spawn_confetti_burst(Rect2(board_origin, board_pixel_size))
+		level_completed.emit(first_cleared, score, wave, {
+			"mode": "swap",
+			"next_moves": moves_left,
+			"next_colors": _active_organ_count(wave),
+			"next_target": wave_target_score
+		})
 	return waves_gained
+
+
+func advance_to_next_level() -> void:
+	if is_game_over:
+		return
+	awaiting_next_level = false
+	wave += 1
+	moves_left = _stage_moves_for_wave(wave)
+	wave_start_score = score
+	wave_target_score = score + _stage_delta_for_wave(wave)
+	selected_cell = Vector2i(-1, -1)
+	hint_pair.clear()
+	_active_swaps.clear()
+	_active_beams.clear()
+	_shatter_groups.clear()
+	_reset_drag_state()
+	_init_empty_grid()
+	populate_board_no_initial_matches()
+	ensure_playable_or_reshuffle()
+	_play_sfx("level_transition")
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 
 
 func _on_board_settled_checks() -> void:
@@ -1349,6 +1427,10 @@ func _on_board_settled_checks() -> void:
 		return
 
 	_check_wave_advance()
+	if awaiting_next_level:
+		_emit_hud()
+		return
+
 	var did_reshuf := ensure_playable_or_reshuffle()
 	if did_reshuf and not _sync_turn_acc.is_empty():
 		_sync_turn_acc["reshuffled"] = true
@@ -1365,6 +1447,7 @@ func apply_second_wind() -> bool:
 	second_wind_used = true
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	moves_left = maxi(moves_left, 0) + 6
 	var plain_idle: Array[Vector2i] = []
 	for r in range(ROWS):
@@ -1389,6 +1472,7 @@ func _trigger_game_over(reason_key: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	awaiting_next_level = false
 	fever_timer = 0.0
 	_set_fever_audio(false)
 	_play_sfx("defeat")
@@ -1403,9 +1487,10 @@ func _trigger_game_over(reason_key: String) -> void:
 
 
 func _emit_hud() -> void:
-	var sub := _loc_tr("SWAP_SUB_STATUS", {
+	var sub := _loc_tr("SWAP_LEVEL_STATUS", {
 		"wave": wave,
 		"moves": moves_left,
+		"score": score,
 		"target": wave_target_score
 	})
 	var span := maxi(1, wave_target_score - wave_start_score)
@@ -1768,7 +1853,7 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_end_pointer_up(mb_rel.position)
 			return
 
-	if is_game_over or is_paused or moves_left <= 0:
+	if is_game_over or is_paused or awaiting_next_level or moves_left <= 0:
 		return
 
 	if event is InputEventScreenTouch:

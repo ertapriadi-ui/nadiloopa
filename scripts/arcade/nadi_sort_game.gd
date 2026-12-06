@@ -7,6 +7,7 @@ extends Control
 ## and 8-second Zona Harmoni (Fever x2 Score + Do-Re-Mi scale).
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
 const TUBE_CAP: int = 4
@@ -55,6 +56,8 @@ var fever_timer: float = 0.0
 var fever_triggers: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var pause_on_level_complete: bool = false
+var awaiting_next_level: bool = false
 var difficulty: String = "medium"
 var _perks: Dictionary = {}
 var _fever_max_dur: float = FEVER_DURATION_SEC
@@ -312,6 +315,14 @@ func set_paused(paused: bool) -> void:
 		_set_fever_audio(true)
 
 
+func _goal_tubes_for_wave(w: int) -> int:
+	if difficulty == "easy":
+		return clampi(3 + w / 2, 3, 6)
+	if difficulty == "hard":
+		return clampi(4 + (w + 1) / 2, 5, 7)
+	return clampi(3 + (w + 1) / 2, 4, 7)
+
+
 func setup_game(seed_val: int = 0) -> void:
 	if seed_val != 0:
 		rng.seed = seed_val
@@ -334,6 +345,7 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	_flying_pours.clear()
 	_set_fever_audio(false)
 
@@ -377,17 +389,13 @@ func _clone_tubes(src: Array) -> Array:
 
 func generate_wave(wave_num: int) -> void:
 	wave = maxi(1, wave_num)
+	awaiting_next_level = false
 	selected_tube = -1
 	extra_tube_used = false
 	_undo_stack.clear()
 	_flying_pours.clear()
 
-	if difficulty == "easy":
-		goal_pure_tubes = clampi(3 + wave / 2, 3, 6)
-	elif difficulty == "hard":
-		goal_pure_tubes = clampi(4 + (wave + 1) / 2, 5, 7)
-	else:
-		goal_pure_tubes = clampi(3 + (wave + 1) / 2, 4, 7)
+	goal_pure_tubes = _goal_tubes_for_wave(wave)
 	var use_seal := (wave >= 4) if difficulty == "easy" else ((wave >= 2) if difficulty == "hard" else (wave >= 3))
 	sealed_toxin_sprite = TOXIN_SPRITES[(wave - 1) % TOXIN_SPRITES.size()]
 
@@ -618,6 +626,7 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 	if is_wave_solved():
 		wave_cleared = true
 		var cleared_w := wave
+		var next_w := cleared_w + 1
 		var wave_pts := int(round(float(450 + cleared_w * 80) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
 		score += wave_pts
 		pts_gained += wave_pts
@@ -627,7 +636,17 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 			_vfx.spawn_confetti_burst(Rect2(Vector2.ZERO, _board_canvas.size))
 		if has_node("/root/SaveManager"):
 			get_node("/root/SaveManager").call("record_arcade_activity", 4, 1, 1 if is_fever_active() else 0, 1 if cleared_w >= 3 else 0)
-		generate_wave(cleared_w + 1)
+		cancel_active_gesture()
+		var info := {
+			"mode": "sort",
+			"next_tubes": _goal_tubes_for_wave(next_w)
+		}
+		if pause_on_level_complete:
+			awaiting_next_level = true
+			level_completed.emit(cleared_w, score, next_w, info)
+		else:
+			level_completed.emit(cleared_w, score, next_w, info)
+			advance_to_next_level()
 
 	_sync_helper_buttons()
 	_emit_hud()
@@ -644,8 +663,18 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 	}
 
 
+func advance_to_next_level() -> void:
+	if is_game_over:
+		return
+	awaiting_next_level = false
+	_play_sfx("level_transition")
+	generate_wave(wave + 1)
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
 func tap_tube(idx: int) -> Dictionary:
-	if is_game_over or is_paused or idx < 0 or idx >= tubes.size():
+	if is_game_over or is_paused or awaiting_next_level or idx < 0 or idx >= tubes.size():
 		return {"action": "none"}
 	if idx == sealed_tube_idx:
 		_play_sfx("invalid_path", 1.0, -2.5)
@@ -691,7 +720,7 @@ func tap_tube(idx: int) -> Dictionary:
 
 
 func undo_last_move() -> bool:
-	if is_game_over or is_paused or _undo_stack.is_empty():
+	if is_game_over or is_paused or awaiting_next_level or _undo_stack.is_empty():
 		return false
 	var snap: Dictionary = _undo_stack.pop_back()
 	tubes = _clone_tubes(snap["tubes"])
@@ -709,7 +738,7 @@ func undo_last_move() -> bool:
 
 
 func add_extra_tube() -> bool:
-	if is_game_over or is_paused or extra_tube_used:
+	if is_game_over or is_paused or awaiting_next_level or extra_tube_used:
 		return false
 	extra_tube_used = true
 	tubes.append([])
@@ -738,7 +767,7 @@ func _ignite_fever_mode() -> void:
 
 func _emit_hud() -> void:
 	var done := count_pure_tubes()
-	var sub := _loc_tr("SORT_SUB_STATUS", {
+	var sub := _loc_tr("SORT_LEVEL_STATUS", {
 		"wave": wave,
 		"done": done,
 		"goal": goal_pure_tubes,
@@ -1089,7 +1118,7 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_on_pointer_up(mb_rel.position)
 			return
 
-	if is_game_over or is_paused:
+	if is_game_over or is_paused or awaiting_next_level:
 		return
 
 	if event is InputEventScreenTouch:

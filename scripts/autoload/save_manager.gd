@@ -115,6 +115,15 @@ func create_default_data() -> Dictionary:
 			"sort": 0,
 			"memory": 0
 		},
+		"arcade_best_levels": {
+			"block": 1,
+			"swap": 1,
+			"shooter": 1,
+			"fit": 1,
+			"merge": 1,
+			"sort": 1,
+			"memory": 1
+		},
 		"stats": {
 			"total_chains": 0,
 			"total_loops": 0,
@@ -246,6 +255,17 @@ func _compute_checksum(payload: Dictionary) -> String:
 			clampi(int(med_d.get("sort", 0)), 0, 3),
 			clampi(int(med_d.get("memory", 0)), 0, 3)
 		])
+	if payload.has("arcade_best_levels") and typeof(payload["arcade_best_levels"]) == TYPE_DICTIONARY:
+		var alv_d: Dictionary = payload["arcade_best_levels"]
+		parts.append("alvl=%d:%d:%d:%d:%d:%d:%d" % [
+			maxi(1, int(alv_d.get("block", 1))),
+			maxi(1, int(alv_d.get("swap", 1))),
+			maxi(1, int(alv_d.get("shooter", 1))),
+			maxi(1, int(alv_d.get("fit", 1))),
+			maxi(1, int(alv_d.get("merge", 1))),
+			maxi(1, int(alv_d.get("sort", 1))),
+			maxi(1, int(alv_d.get("memory", 1)))
+		])
 	return "|".join(parts).sha256_text()
 
 
@@ -321,6 +341,10 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 	for mk in ARCADE_MODES:
 		var implied := compute_medal_tier_for_score(mk, int(clean["arcade_best_scores"][mk]))
 		clean["arcade_medals"][mk] = maxi(implied, clampi(int(med_in.get(mk, 0)), 0, 3))
+	if d.has("arcade_best_levels") and typeof(d["arcade_best_levels"]) == TYPE_DICTIONARY:
+		var alv_in: Dictionary = d["arcade_best_levels"]
+		for mk in ARCADE_MODES:
+			clean["arcade_best_levels"][mk] = maxi(1, int(alv_in.get(mk, 1)))
 
 	var dq_in: Variant = d.get("daily_quests", {})
 	if typeof(dq_in) == TYPE_DICTIONARY:
@@ -957,6 +981,69 @@ func get_arcade_best_score(mode_key: String) -> int:
 	if not data.has("arcade_best_scores") or typeof(data["arcade_best_scores"]) != TYPE_DICTIONARY:
 		return 0
 	return maxi(0, int(data["arcade_best_scores"].get(mode_key, 0)))
+
+
+func get_arcade_best_level(mode_key: String) -> int:
+	if not data.has("arcade_best_levels") or typeof(data["arcade_best_levels"]) != TYPE_DICTIONARY:
+		return 1
+	return maxi(1, int(data["arcade_best_levels"].get(mode_key, 1)))
+
+
+func record_arcade_level_clear(mode_key: String, cleared_level: int, current_score: int) -> Dictionary:
+	if mode_key not in ARCADE_MODES:
+		return {"best_level": 1, "coins_earned": 0, "coins_awarded": 0, "new_medal_tier": 0}
+	if not data.has("arcade_best_levels") or typeof(data["arcade_best_levels"]) != TYPE_DICTIONARY:
+		data["arcade_best_levels"] = create_default_data()["arcade_best_levels"]
+	if not data.has("arcade_best_scores") or typeof(data["arcade_best_scores"]) != TYPE_DICTIONARY:
+		data["arcade_best_scores"] = create_default_data()["arcade_best_scores"]
+	if not data.has("arcade_medals") or typeof(data["arcade_medals"]) != TYPE_DICTIONARY:
+		data["arcade_medals"] = create_default_data()["arcade_medals"]
+	for mk in ARCADE_MODES:
+		if not data["arcade_best_levels"].has(mk):
+			data["arcade_best_levels"][mk] = 1
+		if not data["arcade_best_scores"].has(mk):
+			data["arcade_best_scores"][mk] = 0
+		if not data["arcade_medals"].has(mk):
+			data["arcade_medals"][mk] = 0
+
+	var lv_reached := maxi(1, cleared_level + 1)
+	var prev_lv := maxi(1, int(data["arcade_best_levels"].get(mode_key, 1)))
+	var new_best_lv := maxi(prev_lv, lv_reached)
+	data["arcade_best_levels"][mode_key] = new_best_lv
+
+	var clean_sc := maxi(0, current_score)
+	var prev_sc := maxi(0, int(data["arcade_best_scores"].get(mode_key, 0)))
+	var prev_medal := maxi(
+		clampi(int(data["arcade_medals"].get(mode_key, 0)), 0, 3),
+		compute_medal_tier_for_score(mode_key, prev_sc)
+	)
+	var new_best_sc := maxi(prev_sc, clean_sc)
+	data["arcade_best_scores"][mode_key] = new_best_sc
+	var new_medal := maxi(prev_medal, compute_medal_tier_for_score(mode_key, new_best_sc))
+	data["arcade_medals"][mode_key] = new_medal
+
+	var medal_coins := 0
+	var medal_charms := 0
+	if new_medal > prev_medal:
+		for t_idx in range(prev_medal + 1, new_medal + 1):
+			medal_coins += int(ARCADE_MEDAL_COIN_REWARDS[clampi(t_idx - 1, 0, 2)])
+			medal_charms += 1
+
+	var base_lv_coins := 20 + mini(30, maxi(1, cleared_level) * 5)
+	var stage_coins := maxi(10, int(round(float(base_lv_coins) * get_coin_bonus_multiplier(mode_key)))) + medal_coins
+	data["wellness_coins"] = get_wellness_coins() + stage_coins
+	if medal_charms > 0:
+		data["sanctuary_charms"] = clampi(get_sanctuary_charms() + medal_charms, 0, 99)
+	record_daily_mode_played(mode_key, "", false)
+	save_to_disk()
+	progress_changed.emit()
+	return {
+		"best_level": new_best_lv,
+		"best_score": new_best_sc,
+		"coins_earned": stage_coins,
+		"coins_awarded": stage_coins,
+		"new_medal_tier": new_medal if new_medal > prev_medal else 0
+	}
 
 
 func get_arcade_medal_targets(mode_key: String) -> Array:

@@ -50,6 +50,7 @@ func _process(_delta: float) -> bool:
 	_test_v36_intro_cinematic_icons_and_polished_menu()
 	_test_v361_anti_freeze_touch_release_and_modal_state_audit()
 	_test_v37_organ_perks_difficulty_revive_archive_and_circuit()
+	_test_v38_zero_board_shift_full_memory_and_arcade_level_up()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1202,7 +1203,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.7.0", "App version is 3.7.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.8.0", "App version is 3.8.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -2003,12 +2004,28 @@ func _test_v34_eight_mode_sanctuary_hub() -> void:
 	_assert_true(bool(heal_res.get("matched", false)), "Flipping 2 Salad cards matches cleanly")
 	_assert_eq(int(mem_game.get("pulse_hp")), 90, "Matching Salad/Fruit pair heals +20 Pulse HP (70 -> 90)")
 
-	# Defeating Villain Boss opens dr. Erta Medical Fact reward card (+25 HP)
-	mem_game.set("boss_hp", 20)
+	# Boss NEVER dies prematurely while unmatched pairs remain — requires 100% card completion!
 	mem_game.set("pulse_hp", 70)
 	mem_game.call("flip_card", 0)
-	var kill_res: Dictionary = mem_game.call("flip_card", 1)
-	_assert_true(bool(kill_res.get("boss_defeated", false)), "Matching organ pair defeats low-HP Villain Boss")
+	var mid_res: Dictionary = mem_game.call("flip_card", 1)
+	_assert_true(bool(mid_res.get("matched", false)) and not bool(mid_res.get("boss_defeated", true)), "Matching 2nd pair does NOT prematurely defeat Boss while 8 cards remain")
+	mem_game.call("set_card_for_test", 4, "organ", "brain")
+	mem_game.call("set_card_for_test", 5, "organ", "brain")
+	mem_game.call("set_card_for_test", 6, "organ", "lungs")
+	mem_game.call("set_card_for_test", 7, "organ", "lungs")
+	mem_game.call("set_card_for_test", 8, "organ", "kidneys")
+	mem_game.call("set_card_for_test", 9, "organ", "kidneys")
+	mem_game.call("set_card_for_test", 10, "organ", "stomach")
+	mem_game.call("set_card_for_test", 11, "organ", "stomach")
+	for pair_idx in [[4, 5], [6, 7], [8, 9]]:
+		mem_game.call("flip_card", pair_idx[0])
+		var step_res: Dictionary = mem_game.call("flip_card", pair_idx[1])
+		_assert_true(bool(step_res.get("matched", false)) and not bool(step_res.get("boss_defeated", true)), "Boss remains alive until the very last card pair is matched")
+	mem_game.set("pulse_hp", 70)
+	mem_game.call("flip_card", 10)
+	var kill_res: Dictionary = mem_game.call("flip_card", 11)
+	_assert_eq(int(mem_game.call("count_unmatched_pairs")), 0, "All 12 cards (6 pairs) opened and matched on Boss defeat")
+	_assert_true(bool(kill_res.get("boss_defeated", false)), "Matching final pair (100% cards cleared) defeats Villain Boss")
 	_assert_eq(str(mem_game.get("phase")), "fact_reward", "Defeating Boss opens dr. Erta Health Insight reward phase")
 	_assert_eq(int(mem_game.get("pulse_hp")), 95, "Defeating Boss grants +25 Pulse HP recovery (70 -> 95)")
 	var drawn_fact: Dictionary = mem_game.get("last_drawn_fact")
@@ -2747,6 +2764,242 @@ func _test_v37_organ_perks_difficulty_revive_archive_and_circuit() -> void:
 	for p in [tmp_save, tmp_bak]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _test_v38_zero_board_shift_full_memory_and_arcade_level_up() -> void:
+	var tmp_save := "user://nadiloopa_test_v38.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+	_save_mgr.set_test_save_path(tmp_save)
+
+	# 1. Backward-compatible SaveManager v3.7.0 -> v3.8.0 checksum & arcade_best_levels persistence
+	var legacy_v37: Dictionary = _save_mgr.create_default_data()
+	legacy_v37.erase("arcade_best_levels")
+	legacy_v37["wellness_coins"] = 777
+	legacy_v37["checksum"] = _save_mgr._compute_checksum(legacy_v37)
+	var f_leg := FileAccess.open(tmp_save, FileAccess.WRITE)
+	f_leg.store_string(JSON.stringify(legacy_v37))
+	f_leg.close()
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "v3.7.0 save without arcade_best_levels loads cleanly with valid checksum")
+	_assert_eq(_save_mgr.get_wellness_coins(), 777, "v3.7.0 wellness_coins preserved across v3.8.0 migration")
+	_assert_eq(_save_mgr.get_arcade_best_level("block"), 1, "Default arcade_best_level starts at 1")
+	var lv_rec: Dictionary = _save_mgr.record_arcade_level_clear("block", 1, 950)
+	_assert_eq(int(lv_rec.get("best_level", 0)), 2, "Clearing Level 1 unlocks Level 2 in arcade_best_levels")
+	_assert_true(int(lv_rec.get("coins_earned", 0)) >= 18, "Stage clear awards Wellness Coin bonus")
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "v3.8.0 save with arcade_best_levels reloads with valid SHA-256 checksum")
+	_assert_eq(_save_mgr.get_arcade_best_level("block"), 2, "arcade_best_levels persists across disk reload")
+
+	_save_mgr.data = _save_mgr.create_default_data()
+	_save_mgr.set_setting("difficulty", "hard")
+	_save_mgr.set_setting("show_stage_facts", true)
+	for mk in _save_mgr.ALL_GAME_MODES:
+		_save_mgr.set_setting("skip_guide_" + str(mk), true)
+
+	# 2. Zero Horizontal HUD Overflow + Drift-Proof Shake Lock Across All 8 Games (ID & EN, 1080x2400 & 1080x1920)
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	main_inst.show_screen("menu")
+
+	var vfx_inst: Control = (load("res://scripts/ui/vfx_controller.gd") as GDScript).new()
+	root.add_child(vfx_inst)
+
+	for vp_sz_raw in [Vector2(1080, 2400), Vector2(1080, 1920)]:
+		var vp_sz: Vector2 = vp_sz_raw
+		main_inst.size = vp_sz
+		main_inst.call("_update_safe_area")
+		var inner_w: float = vp_sz.x - 40.0
+		for loc in ["id", "en"]:
+			_loc_mgr.set_language(loc, false)
+			main_inst.call("_refresh_texts")
+			main_inst.call("start_level", 50)
+			var prog: Dictionary = main_inst.get("progress")
+			prog["score"] = 999999
+			prog["moves_left"] = 99
+			prog["combo_streak"] = 5
+			prog["fever_turns"] = 3
+			main_inst.call("_refresh_hud")
+
+			var game_screen: Control = main_inst.get("_screen_game")
+			var game_vb: Control = game_screen.get_child(0) as Control
+			_assert_true(game_vb.size.x <= vp_sz.x + 1.0 and game_vb.get_combined_minimum_size().x <= inner_w + 1.0, "Nadi Chain root_vb never overflows horizontally (%s @ %dx%d: size=%.1f, min=%.1f)" % [loc, int(vp_sz.x), int(vp_sz.y), game_vb.size.x, game_vb.get_combined_minimum_size().x])
+
+			var br: Control = main_inst.get("_board_renderer")
+			var tc: Control = main_inst.get("_touch_ctrl")
+			var bh: Control = main_inst.get("_board_host")
+			bh.size = Vector2(inner_w, vp_sz.y - 620.0)
+			br.call("refresh_layout_after_show")
+			for _s in range(25):
+				vfx_inst.call("trigger_shake", br, 12.0)
+				br.call("apply_visual_shake", 12.0)
+			_assert_eq(br.position, Vector2.ZERO, "BoardRenderer.position stays locked at (0,0) after 25 overlapping shakes")
+			_assert_eq(tc.position, Vector2.ZERO, "TouchInputController.position stays locked at (0,0)")
+			var b_orig: Vector2 = br.get("board_origin")
+			var b_sz: Vector2 = br.get("board_pixel_size")
+			_assert_true(b_orig.x >= 0.0 and (b_orig.x + b_sz.x) <= bh.size.x + 1.0, "Nadi Chain grid stays centered inside _board_host (%s @ %dx%d)" % [loc, int(vp_sz.x), int(vp_sz.y)])
+
+			for mkey in ["block", "swap", "shooter", "fit", "merge", "sort", "memory"]:
+				var gnode: Control = main_inst.call("start_arcade_mode", mkey, 38000)
+				var arc_screen: Control = main_inst.get("_screen_arcade")
+				var arc_vb: Control = arc_screen.get_child(0) as Control
+				_assert_true(arc_vb.size.x <= vp_sz.x + 1.0 and arc_vb.get_combined_minimum_size().x <= inner_w + 1.0, "Arcade %s HUD never overflows horizontally (%s @ %dx%d: size=%.1f, min=%.1f)" % [mkey, loc, int(vp_sz.x), int(vp_sz.y), arc_vb.size.x, arc_vb.get_combined_minimum_size().x])
+				for _s2 in range(15):
+					vfx_inst.call("trigger_shake", gnode, 9.0)
+				_assert_eq(gnode.position, Vector2.ZERO, "Arcade %s root position never drifts from (0,0) under rapid shakes" % mkey)
+				if mkey == "block":
+					var b_canvas: Control = gnode.get("_board_canvas")
+					_assert_eq(b_canvas.position, Vector2.ZERO, "NadiBlock _board_canvas position never drifts from (0,0)")
+				elif mkey == "memory":
+					var f_ov: Control = gnode.get("_fact_overlay")
+					_assert_true(f_ov != null and f_ov.get_parent() is CenterContainer, "NadiMemory _fact_overlay is wrapped in full-rect CenterContainer")
+
+	vfx_inst.queue_free()
+
+	main_inst.size = Vector2(1080, 2400)
+	main_inst.call("_update_safe_area")
+	_loc_mgr.set_language("id", false)
+	main_inst.call("_refresh_texts")
+
+	# 3. Nadi Memory 100% Card-Completion Invariant Across Waves 1 (4x3), 3 (4x4), 5 (4x5), 8 (4x6) even in Fever Mode!
+	var mem_standalone: Control = (load("res://scripts/arcade/nadi_memory_game.gd") as GDScript).new()
+	mem_standalone.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	mem_standalone.size = Vector2(980, 1500)
+	root.add_child(mem_standalone)
+	mem_standalone.call("setup_game", 38101)
+	var expected_cards := {1: 12, 3: 16, 5: 20, 8: 24}
+	for w_test in [1, 3, 5, 8]:
+		mem_standalone.call("_start_boss_wave", w_test)
+		mem_standalone.call("finish_opening_peek")
+		var cards_arr: Array = mem_standalone.get("cards")
+		_assert_eq(cards_arr.size(), int(expected_cards[w_test]), "Nadi Memory Wave %d deals %d cards" % [w_test, int(expected_cards[w_test])])
+		var num_pairs := cards_arr.size() / 2
+		for p_i in range(num_pairs):
+			var org_id: String = str(BoardState.ORGANS[p_i % BoardState.ORGANS.size()])
+			mem_standalone.call("set_card_for_test", p_i * 2, "organ", org_id)
+			mem_standalone.call("set_card_for_test", p_i * 2 + 1, "organ", org_id)
+		# Activate Fever Mode (2x score) — Boss must STILL require 100% card completion!
+		mem_standalone.set("fever_timer", 8.0)
+		for p_i in range(num_pairs - 1):
+			mem_standalone.call("flip_card", p_i * 2)
+			var r_mid: Dictionary = mem_standalone.call("flip_card", p_i * 2 + 1)
+			_assert_true(not bool(r_mid.get("boss_defeated", true)), "Wave %d: matching pair %d/%d with Fever active never kills Boss prematurely" % [w_test, p_i + 1, num_pairs])
+			_assert_true(int(mem_standalone.get("boss_hp")) > 0, "Wave %d: Boss HP stays > 0 while cards remain unmatched" % w_test)
+		mem_standalone.call("flip_card", (num_pairs - 1) * 2)
+		var r_last: Dictionary = mem_standalone.call("flip_card", (num_pairs - 1) * 2 + 1)
+		_assert_eq(int(mem_standalone.call("count_unmatched_pairs")), 0, "Wave %d: 0 unmatched pairs left on final flip" % w_test)
+		_assert_true(bool(r_last.get("boss_defeated", false)), "Wave %d: matching final pair defeats Boss cleanly" % w_test)
+	mem_standalone.queue_free()
+
+	# 4. End-to-End Stage-by-Stage Level-Up Modal + Progressive Escalation Across ALL 7 Arcade Modes + Endless Zen
+	var lv_modal: PanelContainer = main_inst.get("_modal_arcade_level_up")
+	_assert_true(lv_modal != null, "_modal_arcade_level_up constructed in MainController")
+
+	# 4a. Block
+	var g_block: Control = main_inst.call("start_arcade_mode", "block", 38201)
+	_assert_true(bool(g_block.get("pause_on_level_complete")), "Block sets pause_on_level_complete = true in MainController")
+	var block_t1 := int(g_block.get("level_target_score"))
+	g_block.set("score", block_t1)
+	g_block.call("_trigger_level_complete")
+	_assert_true(lv_modal.visible and bool(g_block.get("awaiting_next_level")), "Block Level 1 clear pauses board & opens Celebration Modal")
+	_assert_eq(_save_mgr.get_arcade_best_level("block"), 2, "Block Level 1 clear saves best level 2")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and int(g_block.get("speed_level")) == 2, "Block advances to Level 2 on Confirm")
+	_assert_true(int(g_block.get("level_target_score")) > block_t1, "Block Level 2 escalates target score")
+
+	# 4b. Swap
+	var g_swap: Control = main_inst.call("start_arcade_mode", "swap", 38202)
+	var swap_t1 := int(g_swap.get("wave_target_score"))
+	g_swap.set("score", swap_t1)
+	g_swap.call("_check_wave_advance")
+	_assert_true(lv_modal.visible and bool(g_swap.get("awaiting_next_level")), "Swap Level 1 clear opens Celebration Modal")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and int(g_swap.get("wave")) == 2, "Swap advances to Level 2 with fresh board")
+	_assert_true(int(g_swap.get("wave_target_score")) > swap_t1, "Swap Level 2 escalates target score")
+
+	# 4c. Shooter
+	var g_shoot: Control = main_inst.call("start_arcade_mode", "shooter", 38203)
+	_assert_true(int(g_shoot.get("ceiling_pushes_left")) >= 1, "Shooter Wave 1 has finite ceiling_pushes_left so stage is completable")
+	g_shoot.call("clear_grid")
+	g_shoot.call("set_bubble", Vector2i(3, 0), "heart")
+	g_shoot.call("set_bubble", Vector2i(4, 0), "heart")
+	g_shoot.call("resolve_shot_at_cell", Vector2i(2, 0), "heart", 1)
+	_assert_true(lv_modal.visible and bool(g_shoot.get("awaiting_next_level")), "Shooter clearing all bubbles opens Celebration Modal")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and int(g_shoot.get("wave")) == 2 and int(g_shoot.call("count_occupied")) > 0, "Shooter advances to Wave 2 with new bubble rows")
+
+	# 4d. Fit
+	var g_fit: Control = main_inst.call("start_arcade_mode", "fit", 38204)
+	var fit_t1 := int(g_fit.get("level_target_score"))
+	g_fit.set("score", fit_t1)
+	g_fit.call("_trigger_level_complete")
+	_assert_true(lv_modal.visible and bool(g_fit.get("awaiting_next_level")), "Fit Level 1 clear opens Celebration Modal")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and int(g_fit.get("wave")) == 2 and int(g_fit.get("level_target_score")) > fit_t1, "Fit advances to Level 2 with higher target & new obstacles")
+
+	# 4e. Merge
+	var g_merge: Control = main_inst.call("start_arcade_mode", "merge", 38205)
+	var merge_t1 := int(g_merge.get("level_target_score"))
+	g_merge.set("score", merge_t1)
+	g_merge.call("_trigger_level_complete")
+	_assert_true(lv_modal.visible and bool(g_merge.get("awaiting_next_level")), "Merge Level 1 clear opens Celebration Modal")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and int(g_merge.get("level")) == 2 and int(g_merge.get("level_target_score")) > merge_t1, "Merge advances to Level 2 with escalated target")
+
+	# 4f. Sort
+	var g_sort: Control = main_inst.call("start_arcade_mode", "sort", 38206)
+	g_sort.set("tubes", [["heart", "heart", "heart"], ["heart"], []])
+	g_sort.set("goal_pure_tubes", 1)
+	g_sort.set("sealed_tube_idx", -1)
+	g_sort.call("pour_tube", 1, 0)
+	_assert_true(lv_modal.visible and bool(g_sort.get("awaiting_next_level")) and int(g_sort.get("wave")) == 1, "Sort solving tubes pauses on Wave 1 & opens Celebration Modal")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and int(g_sort.get("wave")) == 2, "Sort advances to Wave 2 on Confirm")
+
+	# 4g. Memory
+	var g_mem: Control = main_inst.call("start_arcade_mode", "memory", 38207)
+	g_mem.call("finish_opening_peek")
+	var mem_cards: Array = g_mem.get("cards")
+	for p_i in range(mem_cards.size() / 2):
+		var org_k: String = str(BoardState.ORGANS[p_i % BoardState.ORGANS.size()])
+		g_mem.call("set_card_for_test", p_i * 2, "organ", org_k)
+		g_mem.call("set_card_for_test", p_i * 2 + 1, "organ", org_k)
+	for p_i in range(mem_cards.size() / 2):
+		g_mem.call("flip_card", p_i * 2)
+		g_mem.call("flip_card", p_i * 2 + 1)
+	var mem_fact_ov: Control = g_mem.get("_fact_overlay")
+	_assert_true(lv_modal.visible and not mem_fact_ov.visible, "Memory Boss clear opens unified Celebration Modal with dr. Erta fact card")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and int(g_mem.get("wave")) == 2, "Memory advances to Boss Level 2 on Confirm")
+
+	# 4h. Endless Zen Wave Clear Modal
+	main_inst.call("start_endless_mode")
+	main_inst.call("_advance_endless_wave")
+	_assert_true(lv_modal.visible and bool(main_inst.get("_lvup_is_endless_chain")), "Endless Zen wave clear opens Celebration Modal")
+	main_inst.call("_confirm_arcade_next_level")
+	_assert_true(not lv_modal.visible and _game_mgr.play_state == _game_mgr.PlayState.READY, "Endless Zen resumes Wave 2 cleanly on Confirm")
+
+	# Verify Menu Hub displays unlocked Arcade levels (Lv.2)
+	main_inst.show_screen("menu")
+	var card_map: Dictionary = main_inst.get("_mode_card_labels")
+	var block_sub_lbl: Label = card_map["block"]["sub"]
+	_assert_true(block_sub_lbl.text.find("Lv.2") != -1, "Menu Hub displays unlocked Arcade level ('Lv.2') on game card")
+
+	main_inst.queue_free()
+	_save_mgr.set_setting("difficulty", "hard")
+	BoardState.set_difficulty_grid("hard")
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
 
 
 
