@@ -6,6 +6,7 @@ extends Control
 ## Antioxidant Fruit evolution catalyst, adjacent Toxin purification, and 8s Zona Harmoni.
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
 const TIERS: Array[String] = ["muscle", "stomach", "kidneys", "lungs", "liver", "brain", "heart"]
@@ -53,6 +54,9 @@ var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _next_ball_id: int = 1
 
 var score: int = 0
+var level: int = 1
+var level_start_score: int = 0
+var level_target_score: int = 1150
 var highest_tier_reached: int = 1
 var total_merges: int = 0
 var toxins_cleared: int = 0
@@ -65,6 +69,8 @@ var fever_timer: float = 0.0
 var fever_triggers: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var pause_on_level_complete: bool = false
+var awaiting_next_level: bool = false
 var second_wind_used: bool = false
 var difficulty: String = "medium"
 var _perks: Dictionary = {}
@@ -297,6 +303,12 @@ func set_paused(paused: bool) -> void:
 		_set_fever_audio(true)
 
 
+func _compute_level_delta(lv: int) -> int:
+	var base := 1150 if lv <= 1 else (1300 + (lv - 1) * 450)
+	var mult := 0.84 if difficulty == "easy" else (1.16 if difficulty == "hard" else 1.0)
+	return maxi(750, int(round(float(base) * mult)))
+
+
 func setup_game(seed_val: int = 0) -> void:
 	if seed_val != 0:
 		rng.seed = seed_val
@@ -312,6 +324,9 @@ func setup_game(seed_val: int = 0) -> void:
 	_shockwaves.clear()
 	_next_ball_id = 1
 	score = 0
+	level = 1
+	level_start_score = 0
+	level_target_score = _compute_level_delta(1)
 	highest_tier_reached = 1
 	total_merges = 0
 	toxins_cleared = 0
@@ -327,6 +342,7 @@ func setup_game(seed_val: int = 0) -> void:
 	_overflow_warn_ratio = 0.0
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	second_wind_used = false
 	_aim_active = false
 	_aim_touch_id = -1
@@ -394,7 +410,7 @@ func _roll_next_drop() -> Dictionary:
 
 
 func swap_drop_items() -> bool:
-	if is_game_over or is_paused:
+	if is_game_over or is_paused or awaiting_next_level:
 		return false
 	var tmp := current_drop.duplicate()
 	current_drop = next_drop.duplicate()
@@ -408,7 +424,7 @@ func swap_drop_items() -> bool:
 
 
 func drop_current_at_ratio(x_ratio: float = -1.0) -> int:
-	if is_game_over or is_paused or _drop_cooldown > 0.0:
+	if is_game_over or is_paused or awaiting_next_level or _drop_cooldown > 0.0:
 		return -1
 	if jar_rect.size.x <= 10.0:
 		_recompute_geometry()
@@ -424,8 +440,10 @@ func drop_current_at_ratio(x_ratio: float = -1.0) -> int:
 	drops_count += 1
 	_drop_cooldown = DROP_COOLDOWN_SEC
 
-	var tox_every := 11 if difficulty == "easy" else (8 if difficulty == "medium" else 6)
-	var max_tox := 2 if difficulty == "easy" else (3 if difficulty == "medium" else 4)
+	var base_tox_every := 11 if difficulty == "easy" else (8 if difficulty == "medium" else 6)
+	var tox_every := maxi(4, base_tox_every - (level - 1))
+	var base_max_tox := 2 if difficulty == "easy" else (3 if difficulty == "medium" else 4)
+	var max_tox := mini(6, base_max_tox + (level - 1) / 2)
 	if drops_count % tox_every == 0 and count_toxins() < max_tox:
 		var tox_x := jar_rect.position.x + jar_rect.size.x * (0.24 if drop_x_ratio > 0.5 else 0.76)
 		var ts := str(TOXIN_SPRITES[rng.randi_range(0, TOXIN_SPRITES.size() - 1)])
@@ -443,7 +461,7 @@ func drop_current_at_ratio(x_ratio: float = -1.0) -> int:
 
 
 func step_physics(delta: float) -> void:
-	if delta <= 0.0 or is_game_over:
+	if delta <= 0.0 or is_game_over or awaiting_next_level:
 		return
 	if jar_rect.size.x <= 10.0:
 		_recompute_geometry()
@@ -469,6 +487,10 @@ func step_physics(delta: float) -> void:
 	var sub_dt := minf(delta, 0.08) / float(sub_steps)
 	for _s in range(sub_steps):
 		_physics_substep(sub_dt)
+
+	if score >= level_target_score and not is_game_over and not awaiting_next_level:
+		_trigger_level_complete()
+		return
 
 	# Fair Overflow Check (2.2s grace timer only on settled balls age > 0.85s)
 	var max_warn := 0.0
@@ -637,6 +659,8 @@ func _execute_merge_event(ev: Dictionary) -> void:
 		var spawned_id := spawn_ball_direct("organ", new_tier, mpos)
 		balls[balls.size() - 1]["vel"] = Vector2(0.0, -90.0)
 		var tier_display := new_tier + 1
+		if tier_display >= 7 and has_node("/root/SaveManager"):
+			get_node("/root/SaveManager").call("unlock_achievement", "ACH_MERGE_GOLD")
 		if tier_display > highest_tier_reached:
 			highest_tier_reached = tier_display
 			if DisplayServer.get_name() != "headless" and is_instance_valid(_vfx) and new_tier >= 3:
@@ -700,12 +724,58 @@ func _ignite_fever_mode() -> void:
 		)
 
 
+func _trigger_level_complete() -> void:
+	var cleared_lv := level
+	var next_lv := cleared_lv + 1
+	var next_target := score + _compute_level_delta(next_lv)
+	_play_sfx("victory", 1.06)
+	_haptic(34)
+	if has_node("/root/SaveManager"):
+		get_node("/root/SaveManager").call("record_arcade_activity", 3, 1 if highest_tier_reached >= 4 else 0, catalysts_used, toxins_cleared)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_confetti_burst(jar_rect)
+	cancel_active_gesture()
+	var info := {
+		"mode": "merge",
+		"next_target": next_target
+	}
+	if pause_on_level_complete:
+		awaiting_next_level = true
+		_emit_hud()
+		level_completed.emit(cleared_lv, score, next_lv, info)
+	else:
+		level_completed.emit(cleared_lv, score, next_lv, info)
+		advance_to_next_level()
+
+
+func advance_to_next_level() -> void:
+	if is_game_over:
+		return
+	awaiting_next_level = false
+	level += 1
+	level_start_score = score
+	level_target_score = score + _compute_level_delta(level)
+	_overflow_warn_ratio = 0.0
+	# Refresh jar clutter (remove tiny tier 0-1 balls & excess toxins) while keeping evolved organs!
+	for i in range(balls.size() - 1, -1, -1):
+		var b: Dictionary = balls[i]
+		if str(b.get("kind", "")) == "toxin" or int(b.get("tier", 0)) <= 1:
+			balls.remove_at(i)
+		else:
+			b["above_rim_sec"] = 0.0
+	_play_sfx("level_transition")
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
 func apply_second_wind() -> bool:
 	if not is_game_over or second_wind_used:
 		return false
 	second_wind_used = true
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	_overflow_warn_ratio = 0.0
 	var mid_y := jar_rect.position.y + jar_rect.size.y * 0.52
 	for i in range(balls.size() - 1, -1, -1):
@@ -729,11 +799,12 @@ func _trigger_game_over(reason_key: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	awaiting_next_level = false
 	fever_timer = 0.0
 	_set_fever_audio(false)
 	_play_sfx("defeat")
 	_haptic(45)
-	game_over.emit(score, highest_tier_reached, reason_key, {
+	game_over.emit(score, level, reason_key, {
 		"total_merges": total_merges,
 		"highest_tier": highest_tier_reached,
 		"toxins_cleared": toxins_cleared,
@@ -743,13 +814,15 @@ func _trigger_game_over(reason_key: String) -> void:
 
 
 func _emit_hud() -> void:
-	var sub := _loc_tr("MERGE_SUB_STATUS", {
-		"tier": highest_tier_reached,
-		"merges": total_merges,
-		"toxins": count_toxins()
+	var sub := _loc_tr("MERGE_LEVEL_STATUS", {
+		"level": level,
+		"score": score,
+		"target": level_target_score,
+		"tier": highest_tier_reached
 	})
-	var prog := clampf(float(highest_tier_reached) / 7.0, 0.0, 1.0)
-	hud_updated.emit(score, highest_tier_reached, sub, prog)
+	var span := maxi(1, level_target_score - level_start_score)
+	var prog := clampf(float(score - level_start_score) / float(span), 0.0, 1.0)
+	hud_updated.emit(score, level, sub, prog)
 
 
 func advance_animations(delta: float) -> void:
@@ -761,7 +834,7 @@ func advance_animations(delta: float) -> void:
 func _process(delta: float) -> void:
 	if DisplayServer.get_name() == "headless" and not force_animate_in_tests:
 		return
-	if is_paused:
+	if is_paused or awaiting_next_level:
 		return
 	advance_animations(minf(delta, 0.05))
 
@@ -805,7 +878,7 @@ func _finish_drop_release(local_pt: Vector2, allow_drop: bool) -> void:
 	var was_aiming := _aim_active
 	_aim_active = false
 	_aim_touch_id = -1
-	if was_aiming and allow_drop and not is_game_over and not is_paused:
+	if was_aiming and allow_drop and not is_game_over and not is_paused and not awaiting_next_level:
 		_set_aim_x(local_pt.x)
 		drop_current_at_ratio(drop_x_ratio)
 	elif is_instance_valid(_board_canvas):
@@ -847,7 +920,7 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_finish_drop_release(mb_rel.position, true)
 			return
 
-	if is_game_over or is_paused:
+	if is_game_over or is_paused or awaiting_next_level:
 		return
 
 	if event is InputEventScreenTouch:

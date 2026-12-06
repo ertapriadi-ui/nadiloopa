@@ -6,6 +6,7 @@ extends Control
 ## smooth gravity cascade drops with jelly landing, 3D frosted glass cells, and XL controls.
 
 signal hud_updated(score: int, level: int, sub_label: String, progress_ratio: float)
+signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, level_reached: int, reason_key: String, stats: Dictionary)
 
 const COLS: int = 6
@@ -67,6 +68,8 @@ var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var score: int = 0
 var speed_level: int = 1
+var level_start_score: int = 0
+var level_target_score: int = 1100
 var organs_cleared: int = 0
 var toxins_cleared: int = 0
 var max_cascade: int = 0
@@ -78,6 +81,9 @@ var fever_triggers: int = 0
 var active_piece: bool = false
 var is_game_over: bool = false
 var is_paused: bool = false
+var pause_on_level_complete: bool = false
+var awaiting_next_level: bool = false
+var _pending_level_clear: bool = false
 var second_wind_used: bool = false
 var difficulty: String = "medium"
 var _perks: Dictionary = {}
@@ -98,6 +104,8 @@ var _cycle_anim_t: float = 0.0
 var _land_squash_t: float = 0.0
 var _anim_queue: Array[Dictionary] = []
 var _recording_anim: bool = false
+var _shake_offset: Vector2 = Vector2.ZERO
+var _shake_tween: Tween = null
 
 var _fall_accum: float = 0.0
 var _anim_time: float = 0.0
@@ -388,6 +396,36 @@ func set_paused(paused: bool) -> void:
 		_set_fever_audio(true)
 
 
+func _compute_level_delta(lv: int) -> int:
+	var base := 1100 if lv <= 1 else (1150 + (lv - 1) * 380)
+	var mult := 0.82 if difficulty == "easy" else (1.18 if difficulty == "hard" else 1.0)
+	return maxi(600, int(round(float(base) * mult)))
+
+
+func _set_shake_offset(off: Vector2) -> void:
+	_shake_offset = off
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+
+
+func apply_visual_shake(strength: float = 5.5) -> void:
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	if DisplayServer.get_name() == "headless":
+		_set_shake_offset(Vector2.ZERO)
+		return
+	var gm := get_node_or_null("/root/GameManager")
+	if gm != null and gm.has_method("is_screen_shake_enabled") and not bool(gm.call("is_screen_shake_enabled")):
+		_set_shake_offset(Vector2.ZERO)
+		return
+	_set_shake_offset(Vector2.ZERO)
+	_shake_tween = create_tween()
+	_shake_tween.tween_method(_set_shake_offset, Vector2.ZERO, Vector2(strength, -strength * 0.5), 0.04)
+	_shake_tween.tween_method(_set_shake_offset, Vector2(strength, -strength * 0.5), Vector2(-strength * 0.8, strength * 0.6), 0.04)
+	_shake_tween.tween_method(_set_shake_offset, Vector2(-strength * 0.8, strength * 0.6), Vector2(strength * 0.4, strength * 0.3), 0.04)
+	_shake_tween.tween_method(_set_shake_offset, Vector2(strength * 0.4, strength * 0.3), Vector2.ZERO, 0.04)
+
+
 func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	if seed_val != 0:
 		rng.seed = seed_val
@@ -401,6 +439,8 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 
 	score = 0
 	speed_level = 1
+	level_start_score = 0
+	level_target_score = _compute_level_delta(1)
 	organs_cleared = 0
 	toxins_cleared = 0
 	max_cascade = 0
@@ -411,21 +451,22 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
+	_pending_level_clear = false
 	second_wind_used = false
 	_fall_accum = 0.0
 	_cycle_anim_t = 0.0
 	_land_squash_t = 0.0
 	_anim_queue.clear()
 	_recording_anim = false
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	_shake_offset = Vector2.ZERO
 	_set_fever_audio(false)
 
 	clear_grid()
 	if spawn_initial_toxins:
-		set_toxin_cell(Vector2i(1, ROWS - 1), "overload")
-		if difficulty != "easy":
-			set_toxin_cell(Vector2i(4, ROWS - 1), "overload_soda")
-		if difficulty == "hard":
-			set_toxin_cell(Vector2i(2, ROWS - 1), "overload_snack")
+		_seed_stage_toxins(1)
 
 	next_organs = _roll_triplet()
 	_spawn_next_piece()
@@ -433,6 +474,15 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
 		_board_canvas.queue_redraw()
+
+
+func _seed_stage_toxins(lv: int) -> void:
+	var tox_count := mini(5, (1 if difficulty == "easy" else (2 if difficulty == "medium" else 3)) + (lv - 1))
+	var cols_order := [1, 4, 2, 5, 0, 3]
+	for i in range(tox_count):
+		var c := int(cols_order[(i + lv - 1) % cols_order.size()])
+		var r := ROWS - 1 - (i / COLS)
+		set_toxin_cell(Vector2i(c, r), TOXIN_SPRITES[(i + lv) % TOXIN_SPRITES.size()])
 
 
 func clear_grid() -> void:
@@ -503,10 +553,11 @@ func count_toxins() -> int:
 	return n
 
 
-func _active_organ_pool_count() -> int:
-	if speed_level >= 5:
+func _active_organ_pool_count(for_lv: int = -1) -> int:
+	var lv := speed_level if for_lv < 0 else for_lv
+	if lv >= 4:
 		return 7
-	if speed_level >= 3:
+	if lv >= 2:
 		return 6
 	return 5
 
@@ -567,7 +618,7 @@ func get_ghost_row(col: int = -1) -> int:
 
 
 func move_horizontal(dx: int) -> bool:
-	if is_game_over or is_paused or not active_piece or dx == 0:
+	if is_game_over or is_paused or awaiting_next_level or not active_piece or dx == 0:
 		return false
 	var step := 1 if dx > 0 else -1
 	var nc := piece_col + step
@@ -586,7 +637,7 @@ func move_horizontal(dx: int) -> bool:
 
 
 func cycle_piece() -> bool:
-	if is_game_over or is_paused or not active_piece or piece_organs.size() < 3:
+	if is_game_over or is_paused or awaiting_next_level or not active_piece or piece_organs.size() < 3:
 		return false
 	var bot := piece_organs[2]
 	piece_organs[2] = piece_organs[1]
@@ -602,7 +653,7 @@ func cycle_piece() -> bool:
 
 
 func step_down() -> Dictionary:
-	if is_game_over or is_paused or not active_piece:
+	if is_game_over or is_paused or awaiting_next_level or not active_piece:
 		return {"locked": false}
 	if piece_row + 1 < ROWS and is_cell_empty(Vector2i(piece_col, piece_row + 1)):
 		piece_row += 1
@@ -613,7 +664,7 @@ func step_down() -> Dictionary:
 
 
 func hard_drop(instant: bool = false) -> Dictionary:
-	if is_game_over or is_paused or not active_piece:
+	if is_game_over or is_paused or awaiting_next_level or not active_piece:
 		return {"locked": false, "dropped_rows": 0, "total_cleared": 0, "cascades": 0, "toxins_cleared": 0, "score_gained": 0}
 	var start_r := piece_row
 	var ghost_r := get_ghost_row(piece_col)
@@ -666,22 +717,24 @@ func _lock_and_resolve(dropped_rows: int, start_r: int = -1, instant: bool = fal
 	var cascade_res := resolve_board_cascades()
 	_recording_anim = false
 	var total_gained := drop_pts + int(cascade_res.get("score_gained", 0))
+	var cleared_cnt := int(cascade_res.get("total_cleared", 0))
+	if cleared_cnt > 0 and has_node("/root/SaveManager"):
+		get_node("/root/SaveManager").call("record_arcade_activity", 1, 1 if int(cascade_res.get("cascades", 0)) >= 2 else 0, 0, int(cascade_res.get("toxins_cleared", 0)))
 
-	if not is_game_over and pieces_locked % 5 == 0 and count_toxins() < 6:
-		_spawn_random_toxin()
-		apply_gravity()
-
-	var new_lv := 1 + organs_cleared / 12
-	if new_lv > speed_level:
-		speed_level = new_lv
-		_play_sfx("star_pop", 1.12)
-		if is_instance_valid(_vfx):
-			_vfx.spawn_combo_banner(_board_center(), _loc_tr("BLOCK_BANNER_LEVEL", {"level": speed_level}), Color(1.0, 0.88, 0.28))
-
-	if overflow_above and not is_cell_empty(Vector2i(piece_col, 0)):
-		_trigger_game_over("BLOCK_REASON_TOPOUT")
+	if score >= level_target_score and not is_game_over:
+		if _anim_queue.is_empty():
+			_trigger_level_complete()
+		else:
+			_pending_level_clear = true
 	else:
-		_spawn_next_piece()
+		var tox_cadence := maxi(3, 6 - speed_level / 2)
+		if not is_game_over and pieces_locked % tox_cadence == 0 and count_toxins() < 6:
+			_spawn_random_toxin()
+			apply_gravity()
+		if overflow_above and not is_cell_empty(Vector2i(piece_col, 0)):
+			_trigger_game_over("BLOCK_REASON_TOPOUT")
+		else:
+			_spawn_next_piece()
 
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
@@ -690,12 +743,63 @@ func _lock_and_resolve(dropped_rows: int, start_r: int = -1, instant: bool = fal
 	return {
 		"locked": true,
 		"dropped_rows": dropped_rows,
-		"total_cleared": int(cascade_res.get("total_cleared", 0)),
+		"total_cleared": cleared_cnt,
 		"cascades": int(cascade_res.get("cascades", 0)),
 		"toxins_cleared": int(cascade_res.get("toxins_cleared", 0)),
 		"score_gained": total_gained,
+		"level_cleared": awaiting_next_level or _pending_level_clear,
 		"game_over": is_game_over
 	}
+
+
+func _trigger_level_complete() -> void:
+	_pending_level_clear = false
+	var cleared_lv := speed_level
+	var next_lv := cleared_lv + 1
+	var next_target := score + _compute_level_delta(next_lv)
+	var next_tox := mini(5, (1 if difficulty == "easy" else (2 if difficulty == "medium" else 3)) + (next_lv - 1))
+	_play_sfx("victory", 1.06)
+	_haptic(34)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(_board_center(), _loc_tr("BLOCK_BANNER_LEVEL", {"level": next_lv}), Color(1.0, 0.88, 0.28))
+		_vfx.spawn_confetti_burst(Rect2(board_origin, board_pixel_size))
+	cancel_active_gesture()
+	if pause_on_level_complete:
+		awaiting_next_level = true
+		active_piece = false
+		level_completed.emit(cleared_lv, score, next_lv, {
+			"mode": "block",
+			"next_colors": _active_organ_pool_count(next_lv),
+			"next_toxins": next_tox,
+			"next_target": next_target
+		})
+	else:
+		level_completed.emit(cleared_lv, score, next_lv, {
+			"mode": "block",
+			"next_colors": _active_organ_pool_count(next_lv),
+			"next_toxins": next_tox,
+			"next_target": next_target
+		})
+		advance_to_next_level()
+
+
+func advance_to_next_level() -> void:
+	if is_game_over:
+		return
+	awaiting_next_level = false
+	_pending_level_clear = false
+	_anim_queue.clear()
+	speed_level += 1
+	level_start_score = score
+	level_target_score = score + _compute_level_delta(speed_level)
+	clear_grid()
+	_seed_stage_toxins(speed_level)
+	next_organs = _roll_triplet()
+	_spawn_next_piece()
+	_play_sfx("level_transition")
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 
 
 func find_matches() -> Array[Vector2i]:
@@ -945,7 +1049,7 @@ func _fire_block_shatter_effects(step: Dictionary) -> void:
 	if bstr != "":
 		_vfx.spawn_combo_banner(_board_center(), bstr, step.get("banner_col", Color(0.32, 0.98, 0.72)))
 	if casc >= 2:
-		_vfx.trigger_shake(_board_canvas, 5.5)
+		apply_visual_shake(5.5)
 
 
 func _spawn_random_toxin() -> bool:
@@ -962,11 +1066,11 @@ func _spawn_random_toxin() -> bool:
 
 
 func _get_fall_interval() -> float:
-	var base := maxf(0.24, 0.88 - float(speed_level - 1) * 0.065)
+	var base := maxf(0.22, 0.88 - float(speed_level - 1) * 0.075)
 	if difficulty == "easy":
 		return base * 1.22
 	if difficulty == "hard":
-		return maxf(0.20, base * 0.85)
+		return maxf(0.18, base * 0.85)
 	return base
 
 
@@ -991,6 +1095,8 @@ func advance_animations(delta: float) -> void:
 			_fire_block_shatter_effects(step)
 		if float(step["elapsed"]) >= dur:
 			_anim_queue.pop_front()
+			if _anim_queue.is_empty() and _pending_level_clear and not is_game_over:
+				_trigger_level_complete()
 		if is_instance_valid(_board_canvas):
 			_board_canvas.queue_redraw()
 		return
@@ -998,7 +1104,7 @@ func advance_animations(delta: float) -> void:
 	# Smooth continuous horizontal & vertical sub-pixel interpolation for active piece!
 	_vis_col_f = lerpf(_vis_col_f, float(piece_col), clampf(1.0 - exp(-22.0 * delta), 0.0, 1.0))
 
-	if is_game_over or is_paused or not active_piece:
+	if is_game_over or is_paused or awaiting_next_level or not active_piece:
 		if is_instance_valid(_board_canvas):
 			_board_canvas.queue_redraw()
 		return
@@ -1033,6 +1139,8 @@ func apply_second_wind() -> bool:
 	second_wind_used = true
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
+	_pending_level_clear = false
 	_anim_queue.clear()
 	_fall_accum = 0.0
 	# Clear top 4 rows and bottom 4 rows, then compact gravity so player gets spacious breathing room!
@@ -1054,6 +1162,8 @@ func _trigger_game_over(reason_key: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	awaiting_next_level = false
+	_pending_level_clear = false
 	active_piece = false
 	fever_timer = 0.0
 	_set_fever_audio(false)
@@ -1068,12 +1178,14 @@ func _trigger_game_over(reason_key: String) -> void:
 
 
 func _emit_hud() -> void:
-	var sub := _loc_tr("BLOCK_SUB_STATUS", {
+	var sub := _loc_tr("BLOCK_LEVEL_STATUS", {
 		"level": speed_level,
-		"cleared": organs_cleared,
+		"score": score,
+		"target": level_target_score,
 		"toxins": count_toxins()
 	})
-	var prog := float(organs_cleared % 12) / 12.0
+	var span := maxi(1, level_target_score - level_start_score)
+	var prog := clampf(float(score - level_start_score) / float(span), 0.0, 1.0)
 	hud_updated.emit(score, speed_level, sub, prog)
 
 
@@ -1330,6 +1442,7 @@ func _draw_grid_snapshot_cell(center: Vector2, cell: Dictionary, scale_v: Vector
 func _draw_board_canvas() -> void:
 	if board_pixel_size.x <= 0.0:
 		_recompute_geometry()
+	_board_canvas.draw_set_transform(_shake_offset, 0.0, Vector2.ONE)
 
 	_draw_fever_strip()
 

@@ -6,6 +6,7 @@ extends Control
 ## and ignite 8-second Zona Harmoni (Fever x2 Score + Do-Re-Mi scale).
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
+signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
 const COLS: int = 8
@@ -38,7 +39,7 @@ const ORGAN_TINTS := {
 	"liver": Color(1.0, 0.86, 0.24),
 	"muscle": Color(0.96, 0.34, 0.68),
 	"care": Color(0.30, 0.96, 0.54),
-	"bloom": Color(1.0, 0.84, 0.28)
+	"bloom": Color(0.98, 0.84, 0.28)
 }
 
 const TILE_TEXTURE_PATHS := {
@@ -71,6 +72,10 @@ var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var score: int = 0
 var wave: int = 1
 var lines_cleared: int = 0
+var stage_lines_cleared: int = 0
+var stage_target_lines: int = 4
+var level_start_score: int = 0
+var level_target_score: int = 1150
 var pieces_placed: int = 0
 var toxins_cleared: int = 0
 var healthy_triggered: int = 0
@@ -80,6 +85,8 @@ var fever_timer: float = 0.0
 var fever_triggers: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
+var pause_on_level_complete: bool = false
+var awaiting_next_level: bool = false
 var second_wind_used: bool = false
 var difficulty: String = "medium"
 var _perks: Dictionary = {}
@@ -329,6 +336,37 @@ func set_paused(paused: bool) -> void:
 		_set_fever_audio(true)
 
 
+func _stage_lines_goal(w: int) -> int:
+	var base_l := 3 if difficulty == "easy" else 4
+	return clampi(base_l + (w - 1), 3, 8)
+
+
+func _stage_score_delta(w: int) -> int:
+	var base := 1100 if w <= 1 else (1200 + (w - 1) * 400)
+	var mult := 0.84 if difficulty == "easy" else (1.16 if difficulty == "hard" else 1.0)
+	return maxi(750, int(round(float(base) * mult)))
+
+
+func _stage_toxin_count(w: int) -> int:
+	var init_t := 1 if difficulty == "easy" else (2 if difficulty == "medium" else 3)
+	return clampi(init_t + (w - 1), 1, 6)
+
+
+func _seed_stage_obstacles(w: int) -> void:
+	var tox_n := _stage_toxin_count(w)
+	var anchors: Array[Vector2i] = [
+		Vector2i(2, 5), Vector2i(5, 2), Vector2i(1, 2),
+		Vector2i(6, 5), Vector2i(3, 1), Vector2i(4, 6)
+	]
+	for i in range(tox_n):
+		var p: Vector2i = anchors[(i + w - 1) % anchors.size()]
+		set_toxin_cell(p, TOXIN_SPRITES[(i + w) % TOXIN_SPRITES.size()])
+	if w >= 2:
+		var heal_p := Vector2i((w * 3) % COLS, (w * 5 + 1) % ROWS)
+		if str(get_cell(heal_p).get("kind", "empty")) == "empty":
+			set_bonus_cell(heal_p, "care" if (w % 2 == 0) else "bloom")
+
+
 func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	if seed_val != 0:
 		rng.seed = seed_val
@@ -343,6 +381,10 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	score = 0
 	wave = 1
 	lines_cleared = 0
+	stage_lines_cleared = 0
+	stage_target_lines = _stage_lines_goal(1)
+	level_start_score = 0
+	level_target_score = _stage_score_delta(1)
 	pieces_placed = 0
 	toxins_cleared = 0
 	healthy_triggered = 0
@@ -352,6 +394,7 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	fever_triggers = 0
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	second_wind_used = false
 	_shattering_cells.clear()
 	_cancel_drag()
@@ -359,11 +402,7 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 
 	clear_grid()
 	if spawn_initial_toxins:
-		set_toxin_cell(Vector2i(2, 5), "overload")
-		if difficulty != "easy":
-			set_toxin_cell(Vector2i(5, 2), "overload_soda")
-		if difficulty == "hard":
-			set_toxin_cell(Vector2i(1, 1), "overload_snack")
+		_seed_stage_obstacles(1)
 
 	_refill_tray()
 	_recompute_geometry()
@@ -504,6 +543,7 @@ func set_custom_tray_piece(slot_idx: int, cells: Array, organ: String = "heart",
 
 
 func _refill_tray() -> void:
+	var max_shape_idx := 6 if wave == 1 else (8 if wave == 2 else (SHAPES.size() - 1))
 	for i in range(3):
 		if is_fever_active() and i == 0:
 			tray_pieces[i] = {
@@ -514,7 +554,7 @@ func _refill_tray() -> void:
 				"rot_anim_t": 0.0
 			}
 			continue
-		var tmpl: Array = SHAPES[rng.randi_range(0, SHAPES.size() - 1)]
+		var tmpl: Array = SHAPES[rng.randi_range(0, max_shape_idx)]
 		if difficulty == "easy" and i == 0 and tmpl.size() > 3:
 			tmpl = [Vector2i(0, 0), Vector2i(1, 0)]
 		var cells := normalize_shape(tmpl)
@@ -568,7 +608,7 @@ func can_place_any_remaining_piece() -> bool:
 
 
 func place_tray_piece(slot_idx: int, anchor: Vector2i) -> Dictionary:
-	if is_game_over or is_paused or slot_idx < 0 or slot_idx >= 3:
+	if is_game_over or is_paused or awaiting_next_level or slot_idx < 0 or slot_idx >= 3:
 		return {"placed": false}
 	var piece: Dictionary = tray_pieces[slot_idx]
 	if piece.is_empty():
@@ -599,17 +639,20 @@ func place_tray_piece(slot_idx: int, anchor: Vector2i) -> Dictionary:
 	var clear_res := _resolve_completed_lines()
 	var total_pts := place_pts + int(clear_res.get("score_gained", 0))
 
-	# Refill tray when all 3 slots are consumed
-	var all_used := true
-	for i in range(3):
-		if not (tray_pieces[i] as Dictionary).is_empty():
-			all_used = false
-			break
-	if all_used:
-		_refill_tray()
+	if (stage_lines_cleared >= stage_target_lines or score >= level_target_score) and not is_game_over:
+		_trigger_level_complete()
+	else:
+		# Refill tray when all 3 slots are consumed
+		var all_used := true
+		for i in range(3):
+			if not (tray_pieces[i] as Dictionary).is_empty():
+				all_used = false
+				break
+		if all_used:
+			_refill_tray()
 
-	if not can_place_any_remaining_piece():
-		_trigger_game_over("FIT_REASON_FULL")
+		if not can_place_any_remaining_piece():
+			_trigger_game_over("FIT_REASON_FULL")
 
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
@@ -620,6 +663,7 @@ func place_tray_piece(slot_idx: int, anchor: Vector2i) -> Dictionary:
 		"lines_cleared": int(clear_res.get("lines_cleared", 0)),
 		"toxins_cleared": int(clear_res.get("toxins_cleared", 0)),
 		"score_gained": total_pts,
+		"level_cleared": awaiting_next_level,
 		"game_over": is_game_over
 	}
 
@@ -693,10 +737,13 @@ func _resolve_completed_lines() -> Dictionary:
 		grid[cp.y][cp.x] = _empty_cell()
 
 	lines_cleared += num_lines
+	stage_lines_cleared += num_lines
 	toxins_cleared += step_toxins
 	healthy_triggered += step_healthy
 	combo_streak += 1
 	_play_combo_scale(combo_streak + num_lines - 1)
+	if has_node("/root/SaveManager"):
+		get_node("/root/SaveManager").call("record_arcade_activity", num_lines, 1 if num_lines >= 2 else 0, step_healthy, step_toxins)
 
 	if not is_fever_active():
 		var gain := (0.24 * float(num_lines) + float(step_toxins) * 0.10 + float(step_healthy) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
@@ -726,19 +773,60 @@ func _resolve_completed_lines() -> Dictionary:
 		if num_lines >= 2:
 			_vfx.spawn_combo_banner(_board_center(), _loc_tr("FIT_BANNER_CROSS", {"lines": num_lines}), Color(0.36, 0.98, 0.84))
 
-	# Advance wave every 5 lines cleared & spawn 1 safe Villain toxin if board stays playable!
-	var target_wave := 1 + lines_cleared / 5
-	if target_wave > wave:
-		wave = target_wave
-		_spawn_safe_wave_toxin()
-		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
-			_vfx.spawn_combo_banner(Vector2(_board_center().x, board_origin.y + float(cell_px) * 1.4), _loc_tr("FIT_BANNER_WAVE", {"wave": wave}), Color(1.0, 0.88, 0.28))
-
 	return {
 		"lines_cleared": num_lines,
 		"toxins_cleared": step_toxins,
 		"score_gained": pts
 	}
+
+
+func _trigger_level_complete() -> void:
+	var cleared_w := wave
+	var next_w := cleared_w + 1
+	var clear_bonus := int(round(float(320 + cleared_w * 70) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += clear_bonus
+	_play_sfx("victory", 1.06)
+	_haptic(34)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(Vector2(_board_center().x, board_origin.y + float(cell_px) * 1.4), _loc_tr("FIT_BANNER_WAVE", {"wave": next_w}), Color(1.0, 0.88, 0.28))
+		_vfx.spawn_confetti_burst(Rect2(board_origin, board_pixel_size))
+	cancel_active_gesture()
+	var next_lines := _stage_lines_goal(next_w)
+	var next_target := score + _stage_score_delta(next_w)
+	var next_tox := _stage_toxin_count(next_w)
+	var info := {
+		"mode": "fit",
+		"next_lines": next_lines,
+		"next_target": next_target,
+		"next_toxins": next_tox
+	}
+	if pause_on_level_complete:
+		awaiting_next_level = true
+		level_completed.emit(cleared_w, score, next_w, info)
+	else:
+		level_completed.emit(cleared_w, score, next_w, info)
+		advance_to_next_level()
+
+
+func advance_to_next_level() -> void:
+	if is_game_over:
+		return
+	awaiting_next_level = false
+	wave += 1
+	stage_lines_cleared = 0
+	stage_target_lines = _stage_lines_goal(wave)
+	level_start_score = score
+	level_target_score = score + _stage_score_delta(wave)
+	_cancel_drag()
+	clear_grid()
+	_seed_stage_obstacles(wave)
+	_refill_tray()
+	if not can_place_any_remaining_piece():
+		set_custom_tray_piece(0, [Vector2i(0, 0)], "heart", "bloom")
+	_play_sfx("level_transition")
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
 
 
 func _spawn_safe_wave_toxin() -> void:
@@ -780,6 +868,7 @@ func apply_second_wind() -> bool:
 	second_wind_used = true
 	is_game_over = false
 	is_paused = false
+	awaiting_next_level = false
 	for r in range(ROWS):
 		for c in range(COLS):
 			if (r >= 2 and r <= 5) or (c >= 2 and c <= 5):
@@ -799,6 +888,7 @@ func _trigger_game_over(reason_key: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	awaiting_next_level = false
 	fever_timer = 0.0
 	_set_fever_audio(false)
 	_play_sfx("defeat")
@@ -813,13 +903,16 @@ func _trigger_game_over(reason_key: String) -> void:
 
 
 func _emit_hud() -> void:
-	var sub := _loc_tr("FIT_SUB_STATUS", {
+	var sub := _loc_tr("FIT_LEVEL_STATUS", {
 		"wave": wave,
-		"lines": lines_cleared,
-		"toxins": count_toxins()
+		"lines": mini(stage_lines_cleared, stage_target_lines),
+		"goal": stage_target_lines,
+		"target": level_target_score
 	})
-	var prog := float(lines_cleared % 5) / 5.0
-	hud_updated.emit(score, wave, sub, prog)
+	var line_prog := clampf(float(stage_lines_cleared) / float(maxi(1, stage_target_lines)), 0.0, 1.0)
+	var span := maxi(1, level_target_score - level_start_score)
+	var sc_prog := clampf(float(score - level_start_score) / float(span), 0.0, 1.0)
+	hud_updated.emit(score, wave, sub, maxf(line_prog, sc_prog))
 
 
 func advance_animations(delta: float) -> void:
@@ -909,7 +1002,7 @@ func _update_drag_hover(pos: Vector2) -> void:
 
 
 func _on_pointer_down(pos: Vector2, tid: int) -> void:
-	if is_game_over or is_paused:
+	if is_game_over or is_paused or awaiting_next_level:
 		return
 	if _drag_slot != -1 or _drag_touch_id != -1:
 		_cancel_drag()
@@ -946,7 +1039,7 @@ func _on_pointer_up(pos: Vector2) -> void:
 	if _drag_slot < 0:
 		_cancel_drag()
 		return
-	if is_game_over or is_paused:
+	if is_game_over or is_paused or awaiting_next_level:
 		_cancel_drag()
 		if is_instance_valid(_board_canvas):
 			_board_canvas.queue_redraw()
@@ -1052,7 +1145,7 @@ func _on_canvas_gui_input(event: InputEvent) -> void:
 				_on_pointer_up(mb_rel.position)
 			return
 
-	if is_game_over or is_paused:
+	if is_game_over or is_paused or awaiting_next_level:
 		return
 
 	if event is InputEventScreenTouch:

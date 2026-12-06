@@ -67,6 +67,8 @@ var _ftue_spotlight: bool = false
 var _last_layout_size: Vector2 = Vector2.ZERO
 var _live_drag_pos: Vector2 = Vector2.ZERO
 var _live_drag_active: bool = false
+var _shake_offset: Vector2 = Vector2.ZERO
+var _shake_tween: Tween = null
 
 var _sb_tray_outer: StyleBoxFlat
 var _sb_tray_inner: StyleBoxFlat
@@ -84,7 +86,7 @@ func _ready() -> void:
 	_tile_layer.name = "TileLayer"
 	_tile_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_tile_layer)
-	_tile_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tile_layer.set_anchors_preset(Control.PRESET_TOP_LEFT)
 
 	_pulse_overlay = Control.new()
 	_pulse_overlay.name = "PulseOverlay"
@@ -220,15 +222,36 @@ func _on_resized() -> void:
 		_pulse_overlay.queue_redraw()
 
 
+func _set_shake_offset(off: Vector2) -> void:
+	_shake_offset = off
+	if is_instance_valid(_tile_layer):
+		_tile_layer.position = off
+	queue_redraw()
+
+
+func apply_visual_shake(strength: float = 8.0) -> void:
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	if DisplayServer.get_name() == "headless" or not GameManager.is_screen_shake_enabled():
+		_set_shake_offset(Vector2.ZERO)
+		return
+	_set_shake_offset(Vector2.ZERO)
+	_shake_tween = create_tween()
+	_shake_tween.tween_method(_set_shake_offset, Vector2.ZERO, Vector2(strength, -strength * 0.5), 0.04)
+	_shake_tween.tween_method(_set_shake_offset, Vector2(strength, -strength * 0.5), Vector2(-strength * 0.8, strength * 0.6), 0.04)
+	_shake_tween.tween_method(_set_shake_offset, Vector2(-strength * 0.8, strength * 0.6), Vector2(strength * 0.4, strength * 0.3), 0.04)
+	_shake_tween.tween_method(_set_shake_offset, Vector2(strength * 0.4, strength * 0.3), Vector2.ZERO, 0.04)
+
+
 func _recompute_geometry() -> void:
+	if position != Vector2.ZERO:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var avail := size
 	var par := get_parent()
 	if par is Control:
 		var psz := (par as Control).size
 		if psz.x > 50.0 and psz.y > 50.0:
 			avail = psz
-			if size.distance_to(psz) > 0.5:
-				size = psz
 	_last_layout_size = avail
 	var usable_w := maxf(210.0, avail.x - 32.0)
 	var usable_h := maxf(360.0, avail.y - 32.0)
@@ -236,7 +259,7 @@ func _recompute_geometry() -> void:
 	cell_px = maxi(24, cell_px)
 	board_pixel_size = Vector2(float(cell_px * BoardState.COLS), float(cell_px * BoardState.ROWS))
 	board_origin = Vector2(
-		floor((avail.x - board_pixel_size.x) * 0.5),
+		maxf(8.0, floor((avail.x - board_pixel_size.x) * 0.5)),
 		maxf(16.0, floor((avail.y - board_pixel_size.y) * 0.5))
 	)
 
@@ -283,6 +306,10 @@ func set_board_state(state: BoardState, is_tutorial_stage: bool = false) -> void
 	_board_state = state
 	_victory_dance = false
 	_victory_dance_time = 0.0
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	_set_shake_offset(Vector2.ZERO)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_active_chain.clear()
 	_endpoint_preview.clear()
 	_hint_chain.clear()
@@ -906,6 +933,7 @@ func _preview_tag_style(tag: String, is_loop: bool) -> Array:
 func _draw() -> void:
 	if board_pixel_size.x <= 0.0:
 		return
+	draw_set_transform(_shake_offset, 0.0, Vector2.ONE)
 
 	var board_rect := get_board_rect()
 	var outer_rect := board_rect.grow(14.0)
