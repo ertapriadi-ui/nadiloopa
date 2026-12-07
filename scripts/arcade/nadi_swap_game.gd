@@ -9,6 +9,7 @@ extends Control
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+signal bonus_coins_spawned(coins: int, board_pos: Vector2)
 
 const COLS: int = 7
 const ROWS: int = 9
@@ -46,7 +47,8 @@ const TILE_TEXTURE_PATHS := {
 	"muscle": "res://assets/sprites/tiles/organ_muscle.png",
 	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
 	"bloom": "res://assets/sprites/tiles/special_bloom.png",
-	"care": "res://assets/sprites/tiles/special_care.png"
+	"care": "res://assets/sprites/tiles/special_care.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png"
 }
 
 const SWAP_DURATION: float = 0.16
@@ -85,6 +87,8 @@ var combo_chain: int = 0
 var combo_window_timer: float = 0.0
 var fever_gauge: float = 0.0
 var fever_timer: float = 0.0
+var captain_charge: float = 0.0
+var bonus_coins_collected: int = 0
 
 # Selection, hint, live drag & concurrent per-cell choreography
 var selected_cell: Vector2i = Vector2i(-1, -1)
@@ -451,6 +455,8 @@ func setup_game(seed_val: int = 0) -> void:
 	combo_window_timer = 0.0
 	fever_gauge = 0.0
 	fever_timer = 0.0
+	captain_charge = 0.0
+	bonus_coins_collected = 0
 	is_game_over = false
 	is_paused = false
 	awaiting_next_level = false
@@ -929,6 +935,13 @@ func _register_combo_and_fever(cleared_count: int, specials_forged: int, special
 	combo_window_timer = COMBO_WINDOW_SEC
 
 	_play_combo_scale(combo_chain)
+	captain_charge = clampf(captain_charge + 0.22 + float(specials_forged + special_blasts) * 0.14 + float(maxi(0, combo_chain - 1)) * 0.06, 0.0, 1.0)
+
+	if combo_chain >= 3 or special_blasts > 0:
+		bonus_coins_collected += 14
+		bonus_coins_spawned.emit(14, _board_center())
+	if is_instance_valid(_vfx) and not _suppress_live_fx and DisplayServer.get_name() != "headless" and (combo_chain >= 2 or special_blasts > 0):
+		_vfx.spawn_hype_callout(_board_center() - Vector2(0, 70), clampi(combo_chain + special_blasts, 1, 5), "×%d" % combo_chain)
 
 	if not is_fever_active():
 		var gain := (0.20 + float(maxi(0, cleared_count - 3)) * 0.04 + float(specials_forged + special_blasts) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
@@ -943,6 +956,68 @@ func _register_combo_and_fever(cleared_count: int, specials_forged: int, special
 	var chain_mult := 1.0 + float(maxi(0, combo_chain - 1)) * 0.35
 	var fever_mult := 2.0 if is_fever_active() else 1.0
 	return chain_mult * fever_mult * _organ_mult()
+
+
+func can_cast_captain_ultimate() -> bool:
+	return not is_game_over and not is_paused and not awaiting_next_level and is_board_completely_idle() and captain_charge >= 0.999
+
+
+func cast_captain_ultimate() -> Dictionary:
+	if not can_cast_captain_ultimate():
+		return {"cast": false}
+	captain_charge = 0.0
+	selected_cell = Vector2i(-1, -1)
+	hint_pair.clear()
+	_reset_drag_state()
+
+	# Rainbow Storm: detonate central cross + all tiles matching Captain Organ, then gift 2 Rainbow Blooms!
+	var cap_org := str(_perks.get("captain_organ", "heart"))
+	var mid_r := ROWS / 2
+	var mid_c := COLS / 2
+	var cleared := 0
+	for r in range(ROWS):
+		for c in range(COLS):
+			var p := Vector2i(c, r)
+			var org := str(grid[r][c].get("organ", ""))
+			if r == mid_r or c == mid_c or org == cap_org:
+				grid[r][c] = _make_cell("", "", r)
+				cleared += 1
+
+	# Settle and refill cleanly, then eliminate any accidental 3-matches and place 2 Rainbow Blooms!
+	_step_column_gravity(true)
+	var guard := 0
+	while not find_match_runs().is_empty() and guard < 12:
+		populate_board_no_initial_matches()
+		guard += 1
+
+	var bloom_spots := [Vector2i(1, 2), Vector2i(COLS - 2, ROWS - 3)]
+	for bp in bloom_spots:
+		if is_in_bounds(bp):
+			grid[bp.y][bp.x]["special"] = "rainbow"
+			if str(grid[bp.y][bp.x].get("organ", "")) == "":
+				grid[bp.y][bp.x]["organ"] = cap_org
+
+	ensure_playable_or_reshuffle()
+	specials_triggered += 2
+	var ult_pts := int(round(float(360 + cleared * 36) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += ult_pts
+	bonus_coins_collected += 16
+	bonus_coins_spawned.emit(16, _board_center())
+
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_cross_beam(_board_center(), Rect2(board_origin, board_pixel_size), Color(1.0, 0.90, 0.28))
+		_vfx.spawn_hype_callout(_board_center(), 5)
+
+	_check_wave_advance()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {
+		"cast": true,
+		"cells_cleared": cleared,
+		"rainbows_spawned": 2,
+		"score_gained": ult_pts
+	}
 
 
 func _ignite_fever_mode() -> void:

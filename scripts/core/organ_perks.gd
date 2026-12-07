@@ -103,3 +103,38 @@ static func get_perk_summary_key(organ_key: String) -> String:
 		"muscle":
 			return "LAB_PERK_MUSCLE"
 	return "LAB_PERK_HEART"
+
+
+static func get_organ_accent_color(organ_key: String) -> Color:
+	match organ_key:
+		"heart":
+			return Color(1.0, 0.26, 0.42)
+		"brain":
+			return Color(0.76, 0.46, 1.0)
+		"lungs":
+			return Color(0.24, 0.88, 1.0)
+		"kidneys":
+			return Color(1.0, 0.68, 0.24)
+		"stomach":
+			return Color(1.0, 0.52, 0.22)
+		"liver":
+			return Color(1.0, 0.86, 0.20)
+		"muscle":
+			return Color(0.98, 0.24, 0.62)
+	return Color(1.0, 0.84, 0.28)
+
+
+static func get_captain_ultimate_spec(organ_key: String, mode_key: String) -> Dictionary:
+	var clean_org := organ_key if organ_key in ORGANS else "heart"
+	var m := mode_key.to_upper()
+	var desc_key := "CAPTAIN_ULT_DESC_" + m
+	if not m in ["CHAIN", "BLOCK", "SWAP", "SHOOTER", "FIT", "MERGE", "SORT", "MEMORY"]:
+		desc_key = "CAPTAIN_ULT_DESC_CHAIN"
+	return {
+		"organ": clean_org,
+		"mode": mode_key,
+		"title_key": "CAPTAIN_CUTIN_TITLE",
+		"desc_key": desc_key,
+		"accent": get_organ_accent_color(clean_org)
+	}
+

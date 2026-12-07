@@ -8,6 +8,7 @@ extends Control
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+signal bonus_coins_spawned(coins: int, board_pos: Vector2)
 
 const PEEK_DURATION_SEC: float = 2.0
 const MISMATCH_HOLD_SEC: float = 0.52
@@ -42,6 +43,8 @@ const TILE_TEXTURE_PATHS := {
 	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
 	"care": "res://assets/sprites/tiles/special_care.png",
 	"bloom": "res://assets/sprites/tiles/special_bloom.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png",
+	"card_back": "res://assets/sprites/tiles/card_back_sanctuary.png",
 	"icon_back": "res://assets/icons/launcher_192.png"
 }
 
@@ -63,10 +66,13 @@ var match_streak: int = 0
 var fever_gauge: float = 0.0
 var fever_timer: float = 0.0
 var fever_triggers: int = 0
+var captain_charge: float = 0.0
+var bonus_coins_collected: int = 0
 
 # State machine: "peek" | "ready" | "resolving_mismatch" | "fact_reward"
 var phase: String = "peek"
 var phase_timer: float = PEEK_DURATION_SEC
+var _xray_peek_timer: float = 0.0
 var flipped_indices: Array[int] = []
 var last_drawn_fact: Dictionary = {}
 var is_game_over: bool = false
@@ -383,6 +389,9 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_gauge = 0.0
 	fever_timer = 0.0
 	fever_triggers = 0
+	captain_charge = 0.0
+	bonus_coins_collected = 0
+	_xray_peek_timer = 0.0
 	is_game_over = false
 	is_paused = false
 	awaiting_next_level = false
@@ -428,13 +437,16 @@ func _start_boss_wave(wave_num: int) -> void:
 func _deal_new_card_deck(peek_sec: float) -> void:
 	cards.clear()
 	flipped_indices.clear()
+	_xray_peek_timer = 0.0
 	var total_cards := cols * rows
 	var num_pairs := total_cards / 2
 	var pair_defs: Array[Dictionary] = []
 
 	# Always include at least 1 healing Salad/Fruit pair so player can recover Pulse HP!
 	pair_defs.append({"kind": "heal", "sprite": "care" if (wave % 2 == 1) else "bloom"})
-	if num_pairs >= 8:
+	if wave >= 2 and num_pairs >= 6:
+		pair_defs.append({"kind": "capsule", "sprite": "capsule"})
+	elif num_pairs >= 8:
 		pair_defs.append({"kind": "heal", "sprite": "bloom"})
 
 	var org_idx := 0
@@ -499,6 +511,60 @@ func set_card_for_test(idx: int, kind: String, sprite: String) -> void:
 	cards[idx]["flip_vis"] = 0.0
 
 
+func can_cast_captain_ultimate() -> bool:
+	return not is_game_over and not is_paused and not awaiting_next_level and phase == "ready" and captain_charge >= 0.999
+
+
+func cast_captain_ultimate() -> Dictionary:
+	if not can_cast_captain_ultimate():
+		return {"cast": false}
+	captain_charge = 0.0
+	# Clear any single half-flipped card so auto-match is 100% clean
+	for idx_f in flipped_indices:
+		if idx_f >= 0 and idx_f < cards.size() and not bool(cards[idx_f]["matched"]):
+			cards[idx_f]["face_up"] = false
+	flipped_indices.clear()
+
+	var before_hp := pulse_hp
+	pulse_hp = mini(100, pulse_hp + 25)
+	var healed := pulse_hp - before_hp
+	_xray_peek_timer = 1.65
+
+	# Find an unmatched pair and auto-match it with a 2.5x Critical Synapse Beam!
+	var by_sprite: Dictionary = {}
+	var pair_a := -1
+	var pair_b := -1
+	for i in range(cards.size()):
+		if bool(cards[i]["matched"]):
+			continue
+		var sp := str(cards[i]["sprite"])
+		if by_sprite.has(sp):
+			pair_a = int(by_sprite[sp])
+			pair_b = i
+			break
+		by_sprite[sp] = i
+
+	var res_match := {}
+	if pair_a >= 0 and pair_b >= 0:
+		cards[pair_a]["face_up"] = true
+		cards[pair_b]["face_up"] = true
+		cards[pair_a]["matched"] = true
+		cards[pair_b]["matched"] = true
+		cards[pair_a]["flip_vis"] = 1.0
+		cards[pair_b]["flip_vis"] = 1.0
+		res_match = _resolve_matched_pair(pair_a, pair_b, str(cards[pair_a]["kind"]), str(cards[pair_a]["sprite"]), 2.5)
+	else:
+		_emit_hud()
+		if is_instance_valid(_board_canvas):
+			_board_canvas.queue_redraw()
+	return {
+		"cast": true,
+		"healed_hp": healed + int(res_match.get("healed_hp", 0)),
+		"auto_matched": (pair_a >= 0 and pair_b >= 0),
+		"boss_defeated": bool(res_match.get("boss_defeated", false))
+	}
+
+
 func flip_card(idx: int) -> Dictionary:
 	# Anti-Bug Invariant #5: Strictly ignore taps during "peek", "resolving_mismatch", or "fact_reward"!
 	if is_game_over or is_paused or awaiting_next_level or phase != "ready":
@@ -537,7 +603,7 @@ func flip_card(idx: int) -> Dictionary:
 		res["matched"] = true
 		return res
 
-	# Mismatch: hold both cards face-up for 0.68s so player can comfortably memorize them!
+	# Mismatch: hold both cards face-up for 0.52s so player can comfortably memorize them!
 	phase = "resolving_mismatch"
 	phase_timer = MISMATCH_HOLD_SEC
 	if is_instance_valid(_board_canvas):
@@ -549,15 +615,20 @@ func flip_card(idx: int) -> Dictionary:
 	}
 
 
-func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Dictionary:
+func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String, crit_mult: float = 1.0) -> Dictionary:
 	pairs_matched_total += 1
 	match_streak += 1
 	_play_combo_scale(match_streak)
 
+	var cap_org := str(_perks.get("captain_organ", "heart"))
+	var ult_gain := 0.50 if (sprite == cap_org or kind == "capsule") else 0.34
+	if crit_mult <= 1.05:
+		captain_charge = clampf(captain_charge + ult_gain, 0.0, 1.0)
+
 	if not is_fever_active():
 		var gain := 0.34 * float(_perks.get("lungs_fever_gain_mult", 1.0))
-		if kind == "heal":
-			gain += float(_perks.get("liver_bloom_fever_bonus", 0.0))
+		if kind == "heal" or kind == "capsule":
+			gain += 0.14 + float(_perks.get("liver_bloom_fever_bonus", 0.0))
 		fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
 		if fever_gauge >= 1.0 or match_streak >= 3:
 			_ignite_fever_mode()
@@ -565,8 +636,17 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 	var fever_mult := 2.0 if is_fever_active() else 1.0
 	var healed := 0
 	var bonus_power := 28
+	var capsule_coins := 0
 
-	if kind == "heal":
+	if kind == "capsule":
+		capsule_coins = 18
+		bonus_coins_collected += capsule_coins
+		var prev_hp_c := pulse_hp
+		pulse_hp = mini(100, pulse_hp + 20)
+		healed = pulse_hp - prev_hp_c
+		bonus_power = int(round(65.0 * fever_mult))
+		_play_sfx("star_pop", 1.16)
+	elif kind == "heal":
 		healthy_heals += 1
 		var before_hp := pulse_hp
 		var bonus_hp := HEAL_BONUS_HP + int(_perks.get("stomach_care_energy_bonus", 0))
@@ -585,31 +665,43 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 	var dmg := maxi(_hp_per_pair, boss_hp - next_boss_hp)
 	boss_hp = next_boss_hp
 
-	if kind != "heal" and rem_pairs > 0:
+	if kind == "organ" and rem_pairs > 0:
 		var heart_heal := int(_perks.get("heart_memory_hp_heal", 0))
 		if heart_heal > 0:
 			var prev_hp := pulse_hp
 			pulse_hp = mini(100, pulse_hp + heart_heal)
 			healed += pulse_hp - prev_hp
-	_boss_hit_flash = 0.26
-	_haptic(24)
+	_boss_hit_flash = 0.30
+	_haptic(28 if crit_mult > 1.2 else 24)
 
-	var pts := int(round(float(140 + bonus_power * 2 + match_streak * 25) * fever_mult * _organ_mult()))
+	var pts := int(round(float(140 + bonus_power * 2 + match_streak * 25) * fever_mult * crit_mult * _organ_mult()))
 	score += pts
 
+	var p_mid := _boss_box_rect.get_center()
 	if i0 < _card_rects.size() and i1 < _card_rects.size():
-		var p_mid := (_card_rects[i0].get_center() + _card_rects[i1].get_center()) * 0.5
+		p_mid = (_card_rects[i0].get_center() + _card_rects[i1].get_center()) * 0.5
 		_projectiles.append({
 			"from": p_mid,
 			"to": _boss_portrait_rect.get_center(),
 			"elapsed": 0.0,
-			"duration": 0.17,
+			"duration": 0.16,
 			"sprite": sprite
 		})
 		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
-			_vfx.spawn_tile_burst(_card_rects[i0].get_center(), sprite, 84, true)
-			_vfx.spawn_tile_burst(_card_rects[i1].get_center(), sprite, 84, true)
-			_vfx.spawn_floating_text(p_mid, "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(38))
+			_vfx.spawn_tile_burst(_card_rects[i0].get_center(), sprite if kind != "capsule" else "bloom", 96, true)
+			_vfx.spawn_tile_burst(_card_rects[i1].get_center(), sprite if kind != "capsule" else "bloom", 96, true)
+			_vfx.spawn_electric_arc(p_mid, _boss_portrait_rect.get_center(), Color(1.0, 0.92, 0.34) if crit_mult > 1.2 else Color(0.42, 0.98, 0.86))
+			_vfx.spawn_floating_text(p_mid, "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(40))
+			if match_streak >= 2:
+				_vfx.spawn_hype_callout(Vector2(_board_canvas.size.x * 0.5, maxf(330.0, p_mid.y - 70.0)), mini(5, match_streak), "×%d" % match_streak)
+			if capsule_coins > 0:
+				_vfx.spawn_combo_banner(p_mid, _loc_tr("GOLDEN_CAPSULE_BURST", {"coins": capsule_coins}), Color(1.0, 0.90, 0.28))
+
+	if capsule_coins > 0:
+		bonus_coins_spawned.emit(capsule_coins, p_mid)
+	elif match_streak >= 3 and (match_streak % 2 == 1):
+		bonus_coins_collected += 12
+		bonus_coins_spawned.emit(12, p_mid)
 
 	var boss_defeated_now := false
 	if rem_pairs == 0:
@@ -624,6 +716,7 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 		"damage_dealt": dmg,
 		"healed_hp": healed,
 		"score_gained": pts,
+		"coins_gained": capsule_coins,
 		"boss_defeated": boss_defeated_now
 	}
 
@@ -787,6 +880,10 @@ func advance_animations(delta: float) -> void:
 		_boss_hit_flash = maxf(0.0, _boss_hit_flash - delta)
 		needs_draw = true
 
+	if _xray_peek_timer > 0.0:
+		_xray_peek_timer = maxf(0.0, _xray_peek_timer - delta)
+		needs_draw = true
+
 	if phase == "peek":
 		phase_timer -= delta
 		needs_draw = true
@@ -800,7 +897,7 @@ func advance_animations(delta: float) -> void:
 
 	# Snappy 3D horizontal flip interpolation (0 = face down, 1 = face up, ~80ms!)
 	for c in cards:
-		var target_f := 1.0 if (bool(c["face_up"]) or bool(c["matched"])) else 0.0
+		var target_f := 1.0 if (bool(c["face_up"]) or bool(c["matched"]) or _xray_peek_timer > 0.0) else 0.0
 		var cur_f := float(c["flip_vis"])
 		if absf(cur_f - target_f) > 0.005:
 			c["flip_vis"] = move_toward(cur_f, target_f, delta * 12.5)
@@ -933,12 +1030,14 @@ func _draw_canvas() -> void:
 	var boss_sb := _make_panel_box(Color(0.10, 0.14, 0.24, 0.92), 26, Color(1.0, 0.90, 0.32, 0.98) if fever_on else b_tint, 4, 0, 0)
 	_board_canvas.draw_style_box(boss_sb, _boss_box_rect)
 
-	var boss_bob_y := 0.0 if reduce else sin(_anim_time * 4.6) * 5.0
-	var shake_x := sin(_anim_time * 54.0) * 11.0 * (_boss_hit_flash / 0.26) if _boss_hit_flash > 0.0 else (0.0 if reduce else cos(_anim_time * 2.8) * 2.5)
+	var boss_low := (boss_hp > 0 and float(boss_hp) <= float(maxi(1, boss_max_hp)) * 0.34)
+	var boss_bob_y := 0.0 if reduce else sin(_anim_time * (7.8 if boss_low else 4.6)) * (7.0 if boss_low else 5.0)
+	var shake_x := sin(_anim_time * 54.0) * 12.0 * (_boss_hit_flash / 0.30) if _boss_hit_flash > 0.0 else (0.0 if reduce else cos(_anim_time * (11.0 if boss_low else 2.8)) * (4.5 if boss_low else 2.5))
 	var port_r := Rect2(_boss_portrait_rect.position + Vector2(shake_x, boss_bob_y), _boss_portrait_rect.size)
-	_board_canvas.draw_style_box(_make_panel_box(Color(0.18, 0.08, 0.14, 0.94), 22, b_tint, 3, 0, 0), port_r)
+	var port_bd := Color(1.0, 0.24, 0.24, 0.98) if boss_low else b_tint
+	_board_canvas.draw_style_box(_make_panel_box(Color(0.18, 0.08, 0.14, 0.94), 22, port_bd, 4 if boss_low else 3, 0, 0), port_r)
 	if b_idx < _boss_textures.size() and _boss_textures[b_idx] != null:
-		var mod_b := Color(1.65, 1.2, 1.2, 1.0) if _boss_hit_flash > 0.0 else Color.WHITE
+		var mod_b := Color(1.75, 1.25, 1.25, 1.0) if _boss_hit_flash > 0.0 else (Color(1.22, 0.86, 0.86, 1.0) if boss_low else Color.WHITE)
 		_board_canvas.draw_texture_rect(_boss_textures[b_idx], port_r.grow(-5.0), false, mod_b)
 
 	var bars_x := _boss_portrait_rect.end.x + 18.0
@@ -954,7 +1053,8 @@ func _draw_canvas() -> void:
 		_board_canvas.draw_string_outline(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(25), 5, Color(0.02, 0.08, 0.10, 0.95))
 		_board_canvas.draw_string(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(25), Color(1.0, 0.94, 0.44))
 
-	# 3. XL 3D Synapse Cards (Snappy Pop-Flip + Lively Idle Bounce!)
+	# 3. XL 3D Royal Sanctuary Cards (3D Medallion Art + Gold Foil Shimmer + Snappy Pop-Flip!)
+	var back_tex: Texture2D = _textures.get("card_back", null)
 	for i in range(cards.size()):
 		if i >= _card_rects.size():
 			break
@@ -962,8 +1062,9 @@ func _draw_canvas() -> void:
 		var cd: Dictionary = cards[i]
 		var fv := float(cd["flip_vis"])
 		var is_matched := bool(cd["matched"])
-		var flip_pop := 1.0 + (0.12 * sin(fv * PI) if not reduce else 0.0)
-		var idle_y := 0.0 if reduce else (sin(_anim_time * 5.2 + float(i) * 0.65) * (4.0 if is_matched else 2.2))
+		var is_capsule := (str(cd["kind"]) == "capsule")
+		var flip_pop := 1.0 + (0.13 * sin(fv * PI) if not reduce else 0.0)
+		var idle_y := 0.0 if reduce else (sin(_anim_time * 5.2 + float(i) * 0.65) * (4.2 if is_matched else 2.4))
 		# Horizontal 3D flip width compression around card center
 		var fold_w := maxf(0.06, absf(fv * 2.0 - 1.0))
 		var draw_w := cr.size.x * fold_w * flip_pop
@@ -972,22 +1073,30 @@ func _draw_canvas() -> void:
 		var draw_r := Rect2(cc_base - Vector2(draw_w * 0.5, draw_h * 0.5), Vector2(draw_w, draw_h))
 
 		if fv < 0.5:
-			var back_sb := _make_panel_box(Color(0.06, 0.28, 0.36, 0.97), 24, Color(0.96, 0.84, 0.44, 0.96), 4, 0, 0)
+			var back_sb := _make_panel_box(Color(0.04, 0.22, 0.28, 0.98), 24, Color(1.0, 0.88, 0.38, 0.98), 4, 0, 0)
 			back_sb.border_width_bottom = 10
+			back_sb.shadow_size = 12
+			back_sb.shadow_color = Color(0.01, 0.06, 0.09, 0.42)
+			back_sb.shadow_offset = Vector2(0, 5)
 			_board_canvas.draw_style_box(back_sb, draw_r)
-			if fold_w > 0.32:
+			if back_tex != null and fold_w > 0.14:
+				_board_canvas.draw_texture_rect(back_tex, draw_r.grow(-5.0), false)
+			elif fold_w > 0.32:
 				var med_r := minf(draw_w, draw_h) * 0.27
 				var cc := draw_r.get_center()
 				_board_canvas.draw_circle(cc, med_r, Color(0.10, 0.42, 0.50, 0.95))
 				_board_canvas.draw_arc(cc, med_r, 0.0, TAU, 28, Color(0.98, 0.86, 0.42, 0.92), 3.8)
-				if _font_bold != null:
-					var q_fs := maxi(26, int(round(med_r * 1.28)))
-					_board_canvas.draw_string_outline(_font_bold, Vector2(draw_r.position.x, cc.y + float(q_fs) * 0.36), "?", HORIZONTAL_ALIGNMENT_CENTER, draw_r.size.x, q_fs, 6, Color(0.03, 0.14, 0.18, 0.95))
-					_board_canvas.draw_string(_font_bold, Vector2(draw_r.position.x, cc.y + float(q_fs) * 0.36), "?", HORIZONTAL_ALIGNMENT_CENTER, draw_r.size.x, q_fs, Color(1.0, 0.94, 0.58))
+			# Animated 3D diagonal gold foil shimmer sweeping across Sanctuary medallion!
+			if not reduce and fold_w > 0.45:
+				var sw_prog := fmod(_anim_time * 0.55 + float(i) * 0.13, 1.8)
+				if sw_prog < 1.0:
+					var sy_sh := lerpf(draw_r.position.y + 14.0, draw_r.end.y - 26.0, sw_prog)
+					var sheen_r := Rect2(Vector2(draw_r.position.x + 10.0, sy_sh), Vector2(draw_r.size.x - 20.0, 16.0))
+					_board_canvas.draw_rect(sheen_r, Color(1.0, 0.98, 0.78, 0.22 * sin(sw_prog * PI)), true)
 		else:
-			var face_bg := Color(0.88, 1.0, 0.92, 0.95) if is_matched else Color(0.995, 0.99, 0.96, 0.98)
-			var face_bd := Color(0.18, 0.82, 0.54, 0.98) if is_matched else Color(0.96, 0.78, 0.32, 0.96)
-			var face_sb := _make_panel_box(face_bg, 24, face_bd, 4, 0, 0)
+			var face_bg := Color(1.0, 0.97, 0.82, 0.98) if is_capsule else (Color(0.88, 1.0, 0.92, 0.96) if is_matched else Color(0.995, 0.99, 0.96, 0.98))
+			var face_bd := Color(1.0, 0.82, 0.16, 0.99) if is_capsule else (Color(0.18, 0.84, 0.54, 0.98) if is_matched else Color(0.96, 0.78, 0.32, 0.96))
+			var face_sb := _make_panel_box(face_bg, 24, face_bd, 5 if is_capsule else 4, 0, 0)
 			face_sb.border_width_bottom = 10
 			_board_canvas.draw_style_box(face_sb, draw_r)
 
@@ -995,7 +1104,7 @@ func _draw_canvas() -> void:
 			var lookup := (sp_k + "_happy") if _textures.has(sp_k + "_happy") else sp_k
 			var f_tex: Texture2D = _textures.get(lookup, _textures.get(sp_k, null))
 			if f_tex != null:
-				var icon_pulse := 1.0 if reduce else (1.0 + 0.045 * sin(_anim_time * 6.0 + float(i) * 0.8))
+				var icon_pulse := 1.0 if reduce else (1.0 + 0.055 * sin(_anim_time * 6.2 + float(i) * 0.8))
 				var icon_h := minf(cr.size.x, cr.size.y) * 0.88 * flip_pop * icon_pulse
 				var isz := Vector2(icon_h * fold_w, icon_h)
 				_board_canvas.draw_texture_rect(f_tex, Rect2(draw_r.get_center() - isz * 0.5, isz), false)
@@ -1004,5 +1113,5 @@ func _draw_canvas() -> void:
 	for pr in _projectiles:
 		var t_p := clampf(float(pr["elapsed"]) / maxf(0.01, float(pr["duration"])), 0.0, 1.0)
 		var pos_p := (pr["from"] as Vector2).lerp(pr["to"] as Vector2, t_p * t_p)
-		_board_canvas.draw_circle(pos_p, 30.0, Color(1.0, 0.92, 0.32, 0.88))
-		_board_canvas.draw_circle(pos_p, 17.0, Color.WHITE)
+		_board_canvas.draw_circle(pos_p, 34.0, Color(1.0, 0.92, 0.32, 0.90))
+		_board_canvas.draw_circle(pos_p, 19.0, Color.WHITE)

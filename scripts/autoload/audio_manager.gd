@@ -116,6 +116,83 @@ func _register_procedural_event_sfx() -> void:
 	_sfx_streams["intro_villain_storm"] = _synth_intro_cinematic_wav("villain_storm", 1.34)
 	_sfx_streams["intro_nadi_blast"] = _synth_intro_cinematic_wav("nadi_blast", 1.44)
 	_sfx_streams["intro_logo_fanfare"] = _synth_intro_cinematic_wav("logo_fanfare", 1.52)
+	_sfx_streams["captain_ultimate"] = _synth_hype_sfx_wav("captain_ultimate", 0.88)
+	_sfx_streams["coin_magnet"] = _synth_hype_sfx_wav("coin_magnet", 0.34)
+	_sfx_streams["firework_burst"] = _synth_hype_sfx_wav("firework_burst", 0.68)
+	_sfx_streams["hype_ultra"] = _synth_hype_sfx_wav("hype_ultra", 0.76)
+
+
+func _synth_hype_sfx_wav(kind: String, duration_sec: float) -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(float(rate) * duration_sec)
+	var pcm := PackedByteArray()
+	pcm.resize(count * 2)
+	var noise_state: int = 987654321
+	for i in range(count):
+		var t := float(i) / float(rate)
+		noise_state = (noise_state * 1664525 + 1013904223) & 0x7FFFFFFF
+		var white := (float(noise_state % 2000) / 1000.0) - 1.0
+		var sample := 0.0
+		if kind == "captain_ultimate":
+			# 0..0.26s heroic rising anime power-charge -> 0.26s golden emerald detonation chord!
+			if t < 0.26:
+				var p := t / 0.26
+				var hz := 280.0 + 960.0 * p * p
+				sample = (sin(TAU * hz * t) * 0.56 + sin(TAU * hz * 1.5 * t) * 0.28) * minf(1.0, t / 0.015)
+			else:
+				var bt := t - 0.26
+				var env := minf(1.0, bt / 0.008) * exp(-bt * 3.8) * maxf(0.0, 1.0 - t / duration_sec)
+				var chord := (
+					sin(TAU * 523.25 * t) * 0.28
+					+ sin(TAU * 659.25 * t) * 0.24
+					+ sin(TAU * 783.99 * t) * 0.24
+					+ sin(TAU * 1046.50 * t) * 0.28
+					+ sin(TAU * 1567.98 * t) * 0.16
+				)
+				var boom := (sin(TAU * (88.0 * exp(-bt * 5.0) + 46.0) * bt) * 0.52 + white * 0.24 * exp(-bt * 18.0)) * exp(-bt * 7.0)
+				sample = chord * env + boom
+		elif kind == "coin_magnet":
+			# Crisp double-note arcade gold coin cha-ching (B5 -> E6 crystalline bell!)
+			var hz_c := 987.77 if t < 0.085 else 1318.51
+			var lt := t if t < 0.085 else (t - 0.085)
+			var env_c := minf(1.0, lt / 0.004) * exp(-lt * 13.5) * maxf(0.0, 1.0 - t / duration_sec)
+			sample = (sin(TAU * hz_c * t) * 0.62 + sin(TAU * hz_c * 2.0 * t) * 0.26 + sin(TAU * hz_c * 3.0 * t) * 0.12) * env_c
+		elif kind == "firework_burst":
+			# Short 0.14s ascending launch whistle -> sparkling firework pop & celesta shimmer!
+			if t < 0.14:
+				var pw := t / 0.14
+				var whz := 620.0 + 1150.0 * pw
+				sample = sin(TAU * whz * t) * 0.34 * sin(pw * PI)
+			else:
+				var ft := t - 0.14
+				var pop := (white * 0.56 * exp(-ft * 22.0) + sin(TAU * 112.0 * ft) * 0.44 * exp(-ft * 14.0))
+				var sp_notes: Array[float] = [1046.50, 1318.51, 1567.98, 2093.00]
+				var s_idx := clampi(int(floorf((ft / maxf(0.05, duration_sec - 0.14)) * 4.0)), 0, 3)
+				var shz: float = sp_notes[s_idx]
+				var senv := exp(-ft * 5.2) * maxf(0.0, 1.0 - t / duration_sec)
+				sample = pop + (sin(TAU * shz * t) * 0.34 + sin(TAU * shz * 1.5 * t) * 0.16) * senv
+		else:
+			# hype_ultra: Stadium synth-brass power fanfare (C5-G5-C6-E6-G6) + sub punch!
+			var h_notes: Array[float] = [523.25, 783.99, 1046.50, 1318.51, 1567.98]
+			var hi := clampi(int(floorf((t / (duration_sec * 0.55)) * 5.0)), 0, 4)
+			var hhz: float = h_notes[hi]
+			var henv := minf(1.0, t / 0.01) * exp(-t * 2.6) * maxf(0.0, 1.0 - t / duration_sec)
+			var brass := (
+				sin(TAU * hhz * t + 0.35 * sin(TAU * hhz * t)) * 0.44
+				+ sin(TAU * 523.25 * t) * 0.22
+				+ sin(TAU * 1046.50 * t) * 0.24
+			)
+			var sub := sin(TAU * 64.0 * t) * exp(-t * 9.0) * 0.36
+			sample = brass * henv + sub
+		var s16 := clampi(int(round(clampf(sample * 0.88, -1.0, 1.0) * 32767.0)), -32767, 32767)
+		pcm[i * 2] = s16 & 0xFF
+		pcm[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = pcm
+	return wav
 
 
 func _synth_intro_cinematic_wav(kind: String, duration_sec: float) -> AudioStreamWAV:

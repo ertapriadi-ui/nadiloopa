@@ -231,6 +231,17 @@ var _lbl_storyworks_title: Label
 var _lbl_storyworks_sub: Label
 var _lbl_storyworks_play: Label
 var _storyworks_overlay: Control
+var _ambient_biome: AmbientBiomeCanvas
+var _global_vfx: VFXController
+var _chain_captain_icon: TextureRect
+var _btn_chain_captain_ult: Button
+var _arc_captain_icon: TextureRect
+var _btn_arc_captain_ult: Button
+var _captain_cheer_timer: float = 0.0
+var _chain_disp_score: float = 0.0
+var _chain_target_score: int = 0
+var _arc_disp_score: float = 0.0
+var _arc_target_score: int = 0
 
 # 1-Page Illustrated Pre-Game Tutorial Modal widgets
 var _modal_mode_guide: PanelContainer
@@ -658,6 +669,11 @@ func _build_ui() -> void:
 	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_bg_rect)
 
+	_ambient_biome = AmbientBiomeCanvas.new()
+	_ambient_biome.name = "AmbientBiomeCanvas"
+	_ambient_biome.visible = false
+	add_child(_ambient_biome)
+
 	_safe_margin = MarginContainer.new()
 	_safe_margin.name = "SafeArea"
 	_safe_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -688,6 +704,13 @@ func _build_ui() -> void:
 				AudioManager.play_music("menu")
 		)
 		add_child(_storyworks_overlay)
+
+	_global_vfx = VFXController.new()
+	_global_vfx.name = "GlobalVFXOverlay"
+	_global_vfx.z_index = 105
+	_global_vfx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_global_vfx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_global_vfx)
 
 
 func _build_splash_screen(parent: Control) -> void:
@@ -1698,12 +1721,12 @@ func _build_game_screen(parent: Control) -> void:
 	)
 	bot_top.add_child(_btn_game_help)
 
-	# Full-Width Energy Row (38px bold label + thick golden energy bar)
+	# Full-Width Energy Row (bold label + thick golden energy bar + Captain Mascot & Ultimate button)
 	var en_hb := HBoxContainer.new()
-	en_hb.add_theme_constant_override("separation", 14)
+	en_hb.add_theme_constant_override("separation", 10)
 	bot_vb.add_child(en_hb)
 
-	_lbl_energy_val = _make_label("Energy 0/100", 38, Color(0.06, 0.36, 0.26), true)
+	_lbl_energy_val = _make_label("Energy 0/100", 34, Color(0.06, 0.36, 0.26), true)
 	en_hb.add_child(_lbl_energy_val)
 
 	_energy_bar = ProgressBar.new()
@@ -1717,6 +1740,25 @@ func _build_game_screen(parent: Control) -> void:
 	_energy_bar.add_theme_stylebox_override("background", _make_box(Color(0.84, 0.90, 0.88), 11, Color(0.12, 0.38, 0.36, 0.30), 2, 0, 0))
 	_energy_bar.add_theme_stylebox_override("fill", _make_box(Color(0.95, 0.72, 0.14), 9, Color(0, 0, 0, 0), 0, 0, 0))
 	en_hb.add_child(_energy_bar)
+
+	_chain_captain_icon = TextureRect.new()
+	_chain_captain_icon.custom_minimum_size = Vector2(46, 46)
+	_chain_captain_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_chain_captain_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_chain_captain_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_chain_captain_icon.pivot_offset = Vector2(23, 23)
+	_chain_captain_icon.texture = _tile_icons.get(SaveManager.get_captain_organ() + "_happy", _tex_icon)
+	en_hb.add_child(_chain_captain_icon)
+
+	_btn_chain_captain_ult = Button.new()
+	_btn_chain_captain_ult.custom_minimum_size = Vector2(160, 54)
+	_btn_chain_captain_ult.clip_text = true
+	_btn_chain_captain_ult.disabled = true
+	_style_button(_btn_chain_captain_ult, Color(0.94, 0.56, 0.06), Color(1.0, 0.68, 0.14), Color.WHITE, 23, 16, 10, 4)
+	_btn_chain_captain_ult.pressed.connect(func():
+		cast_active_captain_ultimate()
+	)
+	en_hb.add_child(_btn_chain_captain_ult)
 
 	# 2x2 Tactical Weapon & Care Dock (92px tall buttons, 38px bold text for effortless phone reading!)
 	var dock_grid := GridContainer.new()
@@ -1983,12 +2025,12 @@ func _build_arcade_screen(parent: Control) -> void:
 	)
 	row2.add_child(_btn_arc_coins_lab)
 
-	# Row 3: Mode Sub-Status + Wave/Level Progress Bar
+	# Row 3: Mode Sub-Status + Wave/Level Progress Bar + Captain Mascot & Ultimate Button
 	var row3 := HBoxContainer.new()
-	row3.add_theme_constant_override("separation", 10)
+	row3.add_theme_constant_override("separation", 8)
 	hud_vb.add_child(row3)
 
-	_lbl_arc_sub_status = _make_label("", 27, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_arc_sub_status = _make_label("", 26, Color(0.05, 0.26, 0.25), true, HORIZONTAL_ALIGNMENT_LEFT)
 	_lbl_arc_sub_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_arc_sub_status.clip_text = true
 	_lbl_arc_sub_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1999,11 +2041,30 @@ func _build_arcade_screen(parent: Control) -> void:
 	_arc_progress_bar.max_value = 1.0
 	_arc_progress_bar.value = 0.0
 	_arc_progress_bar.show_percentage = false
-	_arc_progress_bar.custom_minimum_size = Vector2(176, 22)
+	_arc_progress_bar.custom_minimum_size = Vector2(124, 22)
 	_arc_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_arc_progress_bar.add_theme_stylebox_override("background", _make_box(Color(0.84, 0.89, 0.87), 10, Color(0.16, 0.42, 0.38, 0.36), 2, 0, 0))
 	_arc_progress_bar.add_theme_stylebox_override("fill", _make_box(Color(0.95, 0.70, 0.14), 8, Color(0, 0, 0, 0), 0, 0, 0))
 	row3.add_child(_arc_progress_bar)
+
+	_arc_captain_icon = TextureRect.new()
+	_arc_captain_icon.custom_minimum_size = Vector2(44, 44)
+	_arc_captain_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_arc_captain_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_arc_captain_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_arc_captain_icon.pivot_offset = Vector2(22, 22)
+	_arc_captain_icon.texture = _tile_icons.get(SaveManager.get_captain_organ() + "_happy", _tex_icon)
+	row3.add_child(_arc_captain_icon)
+
+	_btn_arc_captain_ult = Button.new()
+	_btn_arc_captain_ult.custom_minimum_size = Vector2(158, 50)
+	_btn_arc_captain_ult.clip_text = true
+	_btn_arc_captain_ult.disabled = true
+	_style_button(_btn_arc_captain_ult, Color(0.94, 0.56, 0.06), Color(1.0, 0.68, 0.14), Color.WHITE, 22, 15, 8, 4)
+	_btn_arc_captain_ult.pressed.connect(func():
+		cast_active_captain_ultimate()
+	)
+	row3.add_child(_btn_arc_captain_ult)
 
 	# Adaptive Center Host for Active Arcade Mini-Game
 	_arcade_host = Control.new()
@@ -3348,6 +3409,11 @@ func show_screen(screen_name: String) -> void:
 	_screen_game.visible = (screen_name == "game")
 	if is_instance_valid(_screen_arcade):
 		_screen_arcade.visible = (screen_name == "arcade")
+	if is_instance_valid(_ambient_biome):
+		_ambient_biome.visible = (screen_name == "game" or screen_name == "arcade")
+		if not _ambient_biome.visible:
+			_ambient_biome.fever_active = false
+			_ambient_biome.danger_active = false
 
 	if is_instance_valid(_event_banner):
 		_event_banner.visible = false
@@ -3386,11 +3452,15 @@ func show_screen(screen_name: String) -> void:
 				else:
 					bg_ch = (int(level_def.get("seed", 1)) % 10) + 1
 			_bg_rect.texture = _get_chapter_bg(bg_ch)
+			if is_instance_valid(_ambient_biome):
+				_ambient_biome.set_biome_chapter(bg_ch)
 			var is_boss := bool(level_def.get("is_boss", false))
 			AudioManager.play_music("boss" if is_boss else "gameplay")
 		"arcade":
 			active_node = _screen_arcade
 			_bg_rect.texture = _get_chapter_bg(_arcade_biome_idx)
+			if is_instance_valid(_ambient_biome):
+				_ambient_biome.set_biome_chapter(_arcade_biome_idx)
 			AudioManager.play_music("gameplay")
 			_refresh_arcade_host_static_ui()
 
@@ -3451,6 +3521,8 @@ func _cycle_arcade_biome() -> void:
 	_arcade_manual_biome = true
 	if _current_screen == "arcade" and is_instance_valid(_bg_rect):
 		_bg_rect.texture = _get_chapter_bg(_arcade_biome_idx)
+	if is_instance_valid(_ambient_biome):
+		_ambient_biome.set_biome_chapter(_arcade_biome_idx)
 	_refresh_arcade_biome_pill()
 
 
@@ -3479,8 +3551,202 @@ func _refresh_arcade_host_static_ui() -> void:
 	_lbl_arc_best_val.text = ((med_ic + " ") if med_ic != "" else "") + LocalizationManager.tr_key("ARCADE_BEST", {"best": cur_best})
 	_refresh_arcade_biome_pill()
 	_refresh_pass_ui()
+	_refresh_captain_ult_widgets()
 	if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("refresh_localized_texts"):
 		_active_arcade_node.call("refresh_localized_texts")
+
+
+func _trigger_captain_cheer(dur_sec: float = 0.9) -> void:
+	_captain_cheer_timer = maxf(_captain_cheer_timer, dur_sec)
+
+
+func _trigger_coin_fountain_to_hud(coins: int, origin_local: Vector2, target_local: Vector2, pulse_btn: Control = null) -> void:
+	if not is_instance_valid(_global_vfx):
+		return
+	var n_coins := clampi(4 + coins / 3, 5, 14)
+	_global_vfx.spawn_coin_fountain(origin_local, target_local, n_coins, func():
+		if is_instance_valid(pulse_btn) and DisplayServer.get_name() != "headless" and not GameManager.is_reduce_motion():
+			pulse_btn.modulate = Color(1.26, 1.18, 0.72)
+			var tw_c := pulse_btn.create_tween()
+			tw_c.tween_property(pulse_btn, "modulate", Color.WHITE, 0.16)
+	)
+
+
+func _style_captain_ult_button(btn: Button, charge: float, is_ready: bool, font_px: int) -> void:
+	if not is_instance_valid(btn):
+		return
+	btn.disabled = not is_ready
+	if is_ready:
+		btn.text = LocalizationManager.tr_key("CAPTAIN_ULT_READY")
+	else:
+		var pct := clampi(int(round(charge * 100.0)), 0, 99)
+		btn.text = LocalizationManager.tr_key("CAPTAIN_ULT_CHARGE", {"pct": pct})
+	if not btn.has_meta("ult_ready_styled") or bool(btn.get_meta("ult_ready_styled")) != is_ready:
+		btn.set_meta("ult_ready_styled", is_ready)
+		if is_ready:
+			_style_button(btn, Color(0.94, 0.56, 0.06), Color(1.0, 0.68, 0.14), Color.WHITE, font_px, 16, 10, 4)
+		else:
+			_style_button(btn, Color(0.18, 0.44, 0.48), Color(0.24, 0.52, 0.56), Color.WHITE, font_px, 16, 10, 4)
+			btn.add_theme_stylebox_override("disabled", _make_box(Color(0.86, 0.94, 0.92, 0.96), 16, Color(0.14, 0.52, 0.46, 0.52), 2, 10, 4, 0))
+			btn.add_theme_color_override("font_disabled_color", Color(0.06, 0.28, 0.26))
+
+
+func _refresh_captain_ult_widgets() -> void:
+	var cap_org := SaveManager.get_captain_organ()
+	var cap_tex: Texture2D = _tile_icons.get(cap_org + "_happy", _tile_icons.get(cap_org, _tex_icon))
+	if is_instance_valid(_chain_captain_icon):
+		_chain_captain_icon.texture = cap_tex
+	if is_instance_valid(_arc_captain_icon):
+		_arc_captain_icon.texture = cap_tex
+
+	if is_instance_valid(_btn_chain_captain_ult):
+		var chg_c := clampf(float(progress.get("captain_charge", 0.0)), 0.0, 1.0)
+		var ready_c := can_cast_chain_captain_ultimate()
+		_style_captain_ult_button(_btn_chain_captain_ult, chg_c, ready_c, 23)
+
+	if is_instance_valid(_btn_arc_captain_ult):
+		var chg_a := 0.0
+		var ready_a := false
+		if is_instance_valid(_active_arcade_node):
+			if "captain_charge" in _active_arcade_node:
+				chg_a = clampf(float(_active_arcade_node.get("captain_charge")), 0.0, 1.0)
+			if _active_arcade_node.has_method("can_cast_captain_ultimate"):
+				ready_a = bool(_active_arcade_node.call("can_cast_captain_ultimate"))
+		_style_captain_ult_button(_btn_arc_captain_ult, chg_a, ready_a, 22)
+
+
+func can_cast_chain_captain_ultimate() -> bool:
+	return (
+		_current_screen == "game"
+		and board_state != null
+		and GameManager.play_state == GameManager.PlayState.READY
+		and not _modal_dim.visible
+		and float(progress.get("captain_charge", 0.0)) >= 0.999
+	)
+
+
+func cast_chain_captain_ultimate() -> Dictionary:
+	if not can_cast_chain_captain_ultimate():
+		return {"cast": false}
+	progress["captain_charge"] = 0.0
+	var cap_org := SaveManager.get_captain_organ()
+	var weights: Dictionary = level_def.get("weights", {})
+	var spawn_org := cap_org if int(weights.get(cap_org, 0)) > 0 else BoosterSystem._pick_target_organ(board_state, level_def, progress)
+
+	var overloads_cleared := 0
+	var plain_candidates: Array[Vector2i] = []
+	for r in range(BoardState.ROWS):
+		for c in range(BoardState.COLS):
+			var p := Vector2i(c, r)
+			var cell := board_state.get_cell(p)
+			if int(cell.get("restricted_turns", 0)) > 0:
+				cell["restricted_turns"] = 0
+				cell["newly_restricted"] = false
+			var k := str(cell.get("kind", ""))
+			if k == "overload" and overloads_cleared < 4:
+				board_state.set_organ(p, spawn_org, 0)
+				overloads_cleared += 1
+			elif k == "organ" and str(cell.get("organ", "")) != spawn_org:
+				plain_candidates.append(p)
+
+	var converted_cnt := 0
+	for _i in range(mini(4, plain_candidates.size())):
+		var idx := rng.randi_range(0, plain_candidates.size() - 1)
+		var cp: Vector2i = plain_candidates[idx]
+		plain_candidates.remove_at(idx)
+		board_state.set_organ(cp, spawn_org, 0)
+		converted_cnt += 1
+
+	if not plain_candidates.is_empty():
+		var b_idx := rng.randi_range(0, plain_candidates.size() - 1)
+		board_state.set_special(plain_candidates[b_idx], "bloom", 1)
+
+	board_state.ensure_playable_board(rng, 3, weights)
+	if overloads_cleared > 0:
+		progress["overloads_neutralized"] = int(progress.get("overloads_neutralized", 0)) + overloads_cleared
+		SaveManager.increment_stat("total_overloads_cleared", overloads_cleared)
+
+	var score_gain := 350 + overloads_cleared * 95
+	progress["score"] = int(progress.get("score", 0)) + score_gain
+	progress["pulse_meter"] = mini(100, int(progress.get("pulse_meter", 100)) + 15)
+	progress["care_energy"] = mini(100, int(progress.get("care_energy", 0)) + 20)
+	SaveManager.add_wellness_coins(16)
+	progress["bonus_coins_collected"] = int(progress.get("bonus_coins_collected", 0)) + 16
+	SaveManager.save_to_disk()
+
+	var b_center := (_board_host.global_position - global_position) + _board_host.size * 0.5 if is_instance_valid(_board_host) else size * 0.5
+	var hud_tgt := (_hud_panel.global_position - global_position) + Vector2(_hud_panel.size.x - 90.0, 44.0) if is_instance_valid(_hud_panel) else Vector2(size.x - 100.0, 80.0)
+	_trigger_coin_fountain_to_hud(16, b_center, hud_tgt, null)
+
+	if is_instance_valid(_board_renderer):
+		_board_renderer.set_board_state(board_state, false)
+	_refresh_hud()
+
+	if LevelManager.are_objectives_complete(level_def, progress):
+		var balance: Dictionary = GameManager.config.get("balance", {})
+		var move_bonus := ScoreManager.calculate_move_bonus(int(progress.get("moves_left", 0)), int(balance.get("remaining_move_bonus", 120)))
+		progress["score"] = int(progress.get("score", 0)) + move_bonus
+		var stars := ScoreManager.calculate_stars(int(progress["score"]), level_def.get("star_thresholds", [1000, 2000, 3000]))
+		_refresh_hud()
+		_finish_turn_animations({"status": "win", "stars": stars, "move_bonus": move_bonus})
+
+	return {
+		"cast": true,
+		"mode": "chain",
+		"organ": cap_org,
+		"overloads_cleared": overloads_cleared,
+		"converted": converted_cnt,
+		"score_gained": score_gain
+	}
+
+
+func _play_captain_cutin_and_aura(mode_key: String) -> void:
+	var cap_org := SaveManager.get_captain_organ()
+	var spec := OrganPerks.get_captain_ultimate_spec(cap_org, mode_key)
+	var org_name := LocalizationManager.tr_key("ORGAN_" + cap_org.to_upper()).to_upper()
+	var title_txt := LocalizationManager.tr_key(str(spec.get("title_key", "CAPTAIN_CUTIN_TITLE")), {"organ": org_name})
+	var desc_txt := LocalizationManager.tr_key(str(spec.get("desc_key", "CAPTAIN_ULT_DESC_CHAIN")))
+	var accent: Color = spec.get("accent", Color(1.0, 0.86, 0.24))
+	var mascot_tex: Texture2D = _tile_icons.get(cap_org + "_happy", _tile_icons.get(cap_org, _tex_icon))
+	_trigger_captain_cheer(1.45)
+	if is_instance_valid(_ambient_biome):
+		_ambient_biome.trigger_hype_aura(1.65)
+	if is_instance_valid(_global_vfx):
+		var vsz := size if size.x > 100.0 else get_viewport_rect().size
+		_global_vfx.spawn_captain_cutin(vsz, cap_org, title_txt, desc_txt, mascot_tex, accent)
+	GameManager.trigger_haptic(45)
+
+
+func cast_active_captain_ultimate() -> Dictionary:
+	if _current_screen == "game":
+		var res_c := cast_chain_captain_ultimate()
+		if bool(res_c.get("cast", false)):
+			_play_captain_cutin_and_aura("chain")
+		return res_c
+	elif _current_screen == "arcade" and is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("cast_captain_ultimate"):
+		var res_v: Variant = _active_arcade_node.call("cast_captain_ultimate")
+		var res_a: Dictionary = res_v if typeof(res_v) == TYPE_DICTIONARY else {}
+		if bool(res_a.get("cast", false)):
+			_play_captain_cutin_and_aura(_active_arcade_mode)
+			_refresh_captain_ult_widgets()
+		return res_a
+	return {"cast": false}
+
+
+func _on_arcade_bonus_coins_spawned(coins: int, board_pos: Vector2) -> void:
+	if coins <= 0:
+		return
+	SaveManager.add_wellness_coins(coins)
+	_trigger_captain_cheer(0.95)
+	if is_instance_valid(_ambient_biome):
+		_ambient_biome.trigger_hype_aura(0.95)
+	if is_instance_valid(_btn_arc_coins_lab):
+		_btn_arc_coins_lab.text = LocalizationManager.tr_key("ARCADE_COINS_CHIP", {"coins": SaveManager.get_wellness_coins()})
+	var origin := board_pos
+	if is_instance_valid(_active_arcade_node):
+		origin = (_active_arcade_node.global_position - global_position) + board_pos
+	var target := (_btn_arc_coins_lab.global_position - global_position) + _btn_arc_coins_lab.size * 0.5 if is_instance_valid(_btn_arc_coins_lab) else Vector2(size.x - 100.0, 130.0)
+	_trigger_coin_fountain_to_hud(coins, origin, target, _btn_arc_coins_lab)
 
 
 func _check_all_modes_achievement() -> void:
@@ -3504,6 +3770,8 @@ func start_arcade_mode(mode_key: String, seed_override: int = 0) -> Control:
 	_current_mode = "arcade_" + mode_key
 	_arcade_biome_idx = 1
 	_arcade_manual_biome = false
+	_arc_target_score = 0
+	_arc_disp_score = 0.0
 
 	var script_path := "res://scripts/arcade/nadi_%s_game.gd" % mode_key
 	var game_script: GDScript = load(script_path)
@@ -3523,6 +3791,8 @@ func start_arcade_mode(mode_key: String, seed_override: int = 0) -> Control:
 		game_node.connect("level_completed", _on_arcade_level_completed)
 	if game_node.has_signal("game_over"):
 		game_node.connect("game_over", _on_arcade_game_over)
+	if game_node.has_signal("bonus_coins_spawned"):
+		game_node.connect("bonus_coins_spawned", _on_arcade_bonus_coins_spawned)
 
 	SaveManager.record_daily_mode_played(mode_key)
 	GameManager.play_state = GameManager.PlayState.READY
@@ -3648,6 +3918,9 @@ func _on_arcade_level_completed(cleared_level: int, current_score: int, next_lev
 	AudioManager.play_music("victory")
 	GameManager.trigger_haptic(35)
 	_open_modal(_modal_arcade_level_up)
+	if is_instance_valid(_global_vfx):
+		var vsz := size if size.x > 100.0 else Vector2(1080, 2400)
+		_global_vfx.spawn_firework_finale(Rect2(Vector2.ZERO, vsz), 5)
 
 
 func _confirm_arcade_next_level() -> void:
@@ -3680,8 +3953,14 @@ func _confirm_arcade_next_level() -> void:
 
 
 func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog_ratio: float) -> void:
+	_arc_target_score = sc
 	if is_instance_valid(_lbl_arc_score_val):
-		_lbl_arc_score_val.text = str(sc)
+		if DisplayServer.get_name() == "headless" or GameManager.is_reduce_motion() or sc <= 0:
+			_arc_disp_score = float(sc)
+			_lbl_arc_score_val.text = str(sc)
+			_lbl_arc_score_val.modulate = Color.WHITE
+		elif float(sc) - _arc_disp_score >= 140.0:
+			_lbl_arc_score_val.modulate = Color(1.18, 0.96, 0.28)
 	if is_instance_valid(_lbl_arc_best_val):
 		var saved_best := SaveManager.get_arcade_best_score(_active_arcade_mode)
 		var live_best := maxi(saved_best, sc)
@@ -3693,6 +3972,7 @@ func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog
 		_arc_progress_bar.value = clampf(prog_ratio, 0.0, 1.0)
 	if is_instance_valid(_btn_arc_coins_lab):
 		_btn_arc_coins_lab.text = LocalizationManager.tr_key("ARCADE_COINS_CHIP", {"coins": SaveManager.get_wellness_coins()})
+	_refresh_captain_ult_widgets()
 
 	if not _arcade_manual_biome:
 		var target_biome := ((maxi(1, wave_or_level) - 1) % 10) + 1
@@ -3700,6 +3980,8 @@ func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog
 			_arcade_biome_idx = target_biome
 			if _current_screen == "arcade" and is_instance_valid(_bg_rect):
 				_bg_rect.texture = _get_chapter_bg(_arcade_biome_idx)
+			if is_instance_valid(_ambient_biome):
+				_ambient_biome.set_biome_chapter(_arcade_biome_idx)
 			_refresh_arcade_biome_pill()
 	if _current_screen == "arcade":
 		AudioManager.play_music("boss" if (wave_or_level > 0 and wave_or_level % 5 == 0) else "gameplay")
@@ -4071,6 +4353,10 @@ func _begin_loaded_level(raw_lv: Dictionary) -> void:
 	progress = LevelManager.create_initial_progress(lv)
 	progress["organ_upgrades"] = SaveManager.data.get("organ_upgrades", {}).duplicate(true)
 	progress["captain_organ"] = SaveManager.get_captain_organ()
+	progress["captain_charge"] = 0.0
+	progress["bonus_coins_collected"] = 0
+	_chain_target_score = 0
+	_chain_disp_score = 0.0
 	SaveManager.record_daily_mode_played("chain")
 
 	show_screen("game")
@@ -4483,6 +4769,45 @@ func _on_chain_committed(chain: Array[Vector2i]) -> void:
 			_touch_ctrl.set_input_enabled(true)
 		return
 
+	# Charge Captain Ultimate (+50% faster when chaining Captain Organ!) & award Golden Capsule coins + Hype Callout
+	var cap_org_now := SaveManager.get_captain_organ()
+	var chain_org := str(res.get("organ", ""))
+	var is_loop_now := bool(res.get("is_loop", false))
+	var u_len := int(res.get("unique_len", 3))
+	var chg_gain := 0.22 + float(maxi(0, u_len - 3)) * 0.05 + (0.20 if is_loop_now else 0.0)
+	if chain_org == cap_org_now:
+		chg_gain *= 1.5
+	progress["captain_charge"] = clampf(float(progress.get("captain_charge", 0.0)) + chg_gain, 0.0, 1.0)
+
+	var streak_now := int(res.get("streak", 0))
+	var mega_now := int(res.get("mega_tier", 0))
+	var hype_tier := 0
+	if mega_now >= 3 or u_len >= 9 or streak_now >= 5:
+		hype_tier = 5
+	elif mega_now >= 2 or u_len >= 7 or streak_now == 4:
+		hype_tier = 4
+	elif is_loop_now or u_len >= 6 or streak_now == 3:
+		hype_tier = 3
+	elif u_len >= 5 or streak_now == 2:
+		hype_tier = 2
+	elif u_len == 4:
+		hype_tier = 1
+	if hype_tier >= 1:
+		_trigger_captain_cheer(0.85 + float(hype_tier) * 0.14)
+		if hype_tier >= 3 and is_instance_valid(_ambient_biome):
+			_ambient_biome.trigger_hype_aura(1.15 + float(hype_tier) * 0.14)
+		if is_instance_valid(_global_vfx):
+			var b_mid := (_board_host.global_position - global_position) + _board_host.size * 0.5 if is_instance_valid(_board_host) else size * 0.5
+			_global_vfx.spawn_hype_callout(b_mid, hype_tier)
+
+	var chain_coins := 16 if (is_loop_now or u_len >= 8) else (12 if u_len >= 6 else 0)
+	if chain_coins > 0:
+		SaveManager.add_wellness_coins(chain_coins)
+		progress["bonus_coins_collected"] = int(progress.get("bonus_coins_collected", 0)) + chain_coins
+		var b_orig := (_board_host.global_position - global_position) + _board_host.size * 0.5 if is_instance_valid(_board_host) else size * 0.5
+		var h_tgt := (_hud_panel.global_position - global_position) + Vector2(_hud_panel.size.x - 90.0, 44.0) if is_instance_valid(_hud_panel) else Vector2(size.x - 100.0, 80.0)
+		_trigger_coin_fountain_to_hud(chain_coins, b_orig, h_tgt, null)
+
 	# Update career stats & mid-game achievements
 	SaveManager.increment_stat("total_chains", 1)
 	if bool(res.get("is_loop", false)):
@@ -4590,6 +4915,7 @@ func _finish_turn_animations(res: Dictionary) -> void:
 		GameManager.play_state = GameManager.PlayState.READY
 		if not _modal_dim.visible:
 			_touch_ctrl.set_input_enabled(true)
+		_refresh_captain_ult_widgets()
 		var warn_pairs := HazardSystem.find_toxic_warning_pairs(board_state)
 		if not warn_pairs.is_empty():
 			_lbl_preview.text = LocalizationManager.tr_key("PREVIEW_TOXIC_WARNING")
@@ -4616,6 +4942,8 @@ func _advance_endless_wave() -> void:
 	var prev_streak := int(progress.get("combo_streak", 0))
 	var prev_fever_charge := int(progress.get("fever_charge", 0))
 	var prev_fever_turns := int(progress.get("fever_turns", 0))
+	var prev_cap_charge := float(progress.get("captain_charge", 0.0))
+	var prev_bonus_coins := int(progress.get("bonus_coins_collected", 0))
 
 	level_def = LevelManager.build_endless_wave_def(_endless_wave, 80000)
 	rng.seed = int(level_def.get("seed", 80000))
@@ -4629,6 +4957,8 @@ func _advance_endless_wave() -> void:
 	progress["combo_streak"] = prev_streak
 	progress["fever_charge"] = prev_fever_charge
 	progress["fever_turns"] = prev_fever_turns
+	progress["captain_charge"] = prev_cap_charge
+	progress["bonus_coins_collected"] = prev_bonus_coins
 	progress["organ_upgrades"] = SaveManager.data.get("organ_upgrades", {}).duplicate(true)
 	progress["captain_organ"] = SaveManager.get_captain_organ()
 
@@ -4662,6 +4992,9 @@ func _advance_endless_wave() -> void:
 		AudioManager.play_sfx("victory")
 		AudioManager.play_music("victory")
 		_open_modal(_modal_arcade_level_up)
+		if is_instance_valid(_global_vfx):
+			var vsz := size if size.x > 100.0 else Vector2(1080, 2400)
+			_global_vfx.spawn_firework_finale(Rect2(Vector2.ZERO, vsz), 5)
 	else:
 		AudioManager.play_sfx("victory")
 		AudioManager.play_music("boss" if bool(level_def.get("is_boss", false)) else "gameplay")
@@ -4669,6 +5002,9 @@ func _advance_endless_wave() -> void:
 
 
 func _process(delta: float) -> void:
+	if _captain_cheer_timer > 0.0:
+		_captain_cheer_timer = maxf(0.0, _captain_cheer_timer - delta)
+
 	if not _modal_dim.visible and has_node("/root/SubscriptionManager"):
 		if _screen_game != null and _screen_game.visible:
 			if GameManager.play_state in [GameManager.PlayState.READY, GameManager.PlayState.SELECTING, GameManager.PlayState.RESOLVING]:
@@ -4741,18 +5077,112 @@ func _process(delta: float) -> void:
 				var sq := 1.04 + 0.08 * sin(phase * 1.4)
 				sp.scale = Vector2(sq, 2.08 - sq)
 
-	if _screen_game != null and _screen_game.visible and DisplayServer.get_name() != "headless":
+	if DisplayServer.get_name() != "headless":
 		var t_g := float(Time.get_ticks_msec()) * 0.001
-		var abl_btns := [_btn_abl_bomb, _btn_abl_spark, _btn_abl_flow, _btn_abl_rest]
-		for idx in range(abl_btns.size()):
-			var ab: Button = abl_btns[idx]
-			if not is_instance_valid(ab):
-				continue
-			if ab.disabled or GameManager.is_reduce_motion():
-				ab.modulate = Color.WHITE
-			else:
-				var glow := 1.0 + 0.12 * (0.5 + 0.5 * sin(t_g * 4.2 + float(idx) * 1.1))
-				ab.modulate = Color(glow, glow, 0.96 + 0.08 * glow, 1.0)
+		var reduce_m := GameManager.is_reduce_motion()
+
+		if _screen_game != null and _screen_game.visible:
+			# 60 FPS Score Odometer for Nadi Chain
+			if is_instance_valid(_lbl_score_val):
+				if reduce_m:
+					_chain_disp_score = float(_chain_target_score)
+					_lbl_score_val.text = str(_chain_target_score)
+					_lbl_score_val.modulate = Color.WHITE
+				elif absf(float(_chain_target_score) - _chain_disp_score) > 0.4:
+					var spd_c := maxf(320.0, absf(float(_chain_target_score) - _chain_disp_score) * 10.5)
+					_chain_disp_score = move_toward(_chain_disp_score, float(_chain_target_score), spd_c * delta)
+					_lbl_score_val.text = str(int(round(_chain_disp_score)))
+					_lbl_score_val.modulate = _lbl_score_val.modulate.lerp(Color.WHITE, minf(1.0, delta * 7.0))
+				else:
+					_lbl_score_val.modulate = Color.WHITE
+
+			var chain_fever := int(progress.get("fever_turns", 0)) > 0
+			var chain_danger := int(progress.get("moves_left", 99)) <= 3 or int(progress.get("pulse_meter", 100)) <= 25
+			if is_instance_valid(_ambient_biome):
+				_ambient_biome.fever_active = chain_fever
+				_ambient_biome.danger_active = chain_danger and not chain_fever
+
+			var abl_btns := [_btn_abl_bomb, _btn_abl_spark, _btn_abl_flow, _btn_abl_rest]
+			for idx in range(abl_btns.size()):
+				var ab: Button = abl_btns[idx]
+				if not is_instance_valid(ab):
+					continue
+				if ab.disabled or reduce_m:
+					ab.modulate = Color.WHITE
+				else:
+					var glow := 1.0 + 0.12 * (0.5 + 0.5 * sin(t_g * 4.2 + float(idx) * 1.1))
+					ab.modulate = Color(glow, glow, 0.96 + 0.08 * glow, 1.0)
+
+			var ult_ready_c := is_instance_valid(_btn_chain_captain_ult) and not _btn_chain_captain_ult.disabled
+			if is_instance_valid(_btn_chain_captain_ult):
+				if ult_ready_c and not reduce_m:
+					var ug := 1.0 + 0.22 * (0.5 + 0.5 * sin(t_g * 7.8))
+					_btn_chain_captain_ult.modulate = Color(ug, ug, 0.88 + 0.12 * ug, 1.0)
+				else:
+					_btn_chain_captain_ult.modulate = Color.WHITE
+			if is_instance_valid(_chain_captain_icon):
+				if reduce_m:
+					_chain_captain_icon.rotation = 0.0
+					_chain_captain_icon.scale = Vector2.ONE
+					_chain_captain_icon.modulate = Color.WHITE
+				else:
+					var cheer_fast := _captain_cheer_timer > 0.0 or chain_fever or ult_ready_c
+					var freq_c := 10.5 if cheer_fast else (14.0 if chain_danger else 4.6)
+					var rot_amp_c := 0.20 if cheer_fast else (0.14 if chain_danger else 0.07)
+					var sc_c := 1.0 + (0.14 if cheer_fast else 0.05) * sin(t_g * freq_c * 1.2)
+					_chain_captain_icon.rotation = sin(t_g * freq_c) * rot_amp_c
+					_chain_captain_icon.scale = Vector2(sc_c, 2.02 - sc_c)
+					_chain_captain_icon.modulate = Color(1.18, 1.12, 0.86) if (ult_ready_c or chain_fever) else Color.WHITE
+
+		elif _screen_arcade != null and _screen_arcade.visible:
+			# 60 FPS Score Odometer for Arcade Host
+			if is_instance_valid(_lbl_arc_score_val):
+				if reduce_m:
+					_arc_disp_score = float(_arc_target_score)
+					_lbl_arc_score_val.text = str(_arc_target_score)
+					_lbl_arc_score_val.modulate = Color.WHITE
+				elif absf(float(_arc_target_score) - _arc_disp_score) > 0.4:
+					var spd_a := maxf(360.0, absf(float(_arc_target_score) - _arc_disp_score) * 10.5)
+					_arc_disp_score = move_toward(_arc_disp_score, float(_arc_target_score), spd_a * delta)
+					_lbl_arc_score_val.text = str(int(round(_arc_disp_score)))
+					_lbl_arc_score_val.modulate = _lbl_arc_score_val.modulate.lerp(Color.WHITE, minf(1.0, delta * 7.0))
+				else:
+					_lbl_arc_score_val.modulate = Color.WHITE
+
+			var arc_fever := false
+			var arc_danger := false
+			if is_instance_valid(_active_arcade_node):
+				if "fever_active" in _active_arcade_node:
+					arc_fever = bool(_active_arcade_node.get("fever_active"))
+				if "pulse_hp" in _active_arcade_node:
+					arc_danger = int(_active_arcade_node.get("pulse_hp")) <= 30
+				elif "moves_left" in _active_arcade_node:
+					arc_danger = int(_active_arcade_node.get("moves_left")) <= 4
+			if is_instance_valid(_ambient_biome):
+				_ambient_biome.fever_active = arc_fever
+				_ambient_biome.danger_active = arc_danger and not arc_fever
+
+			_refresh_captain_ult_widgets()
+			var ult_ready_a := is_instance_valid(_btn_arc_captain_ult) and not _btn_arc_captain_ult.disabled
+			if is_instance_valid(_btn_arc_captain_ult):
+				if ult_ready_a and not reduce_m:
+					var uga := 1.0 + 0.22 * (0.5 + 0.5 * sin(t_g * 7.8))
+					_btn_arc_captain_ult.modulate = Color(uga, uga, 0.88 + 0.12 * uga, 1.0)
+				else:
+					_btn_arc_captain_ult.modulate = Color.WHITE
+			if is_instance_valid(_arc_captain_icon):
+				if reduce_m:
+					_arc_captain_icon.rotation = 0.0
+					_arc_captain_icon.scale = Vector2.ONE
+					_arc_captain_icon.modulate = Color.WHITE
+				else:
+					var cheer_a := _captain_cheer_timer > 0.0 or arc_fever or ult_ready_a
+					var freq_a := 10.5 if cheer_a else (14.0 if arc_danger else 4.6)
+					var rot_amp_a := 0.20 if cheer_a else (0.14 if arc_danger else 0.07)
+					var sc_a := 1.0 + (0.14 if cheer_a else 0.05) * sin(t_g * freq_a * 1.2)
+					_arc_captain_icon.rotation = sin(t_g * freq_a) * rot_amp_a
+					_arc_captain_icon.scale = Vector2(sc_a, 2.02 - sc_a)
+					_arc_captain_icon.modulate = Color(1.18, 1.12, 0.86) if (ult_ready_a or arc_fever) else Color.WHITE
 
 
 func _show_win_modal(stars: int, move_bonus: int) -> void:
@@ -4787,11 +5217,17 @@ func _show_win_modal(stars: int, move_bonus: int) -> void:
 			star_str += "★" if i < stars else "☆"
 		_lbl_win_stars.text = star_str
 		_open_modal(_modal_win)
+		if is_instance_valid(_global_vfx):
+			var vsz_h := size if size.x > 100.0 else Vector2(1080, 2400)
+			_global_vfx.spawn_firework_finale(Rect2(Vector2.ZERO, vsz_h), 5)
 		return
 
 	_lbl_win_stars.text = "☆☆☆"
 	_lbl_win_score.text = LocalizationManager.tr_key("WIN_SCORE", {"score": 0})
 	_open_modal(_modal_win)
+	if is_instance_valid(_global_vfx):
+		var vsz_w := size if size.x > 100.0 else Vector2(1080, 2400)
+		_global_vfx.spawn_firework_finale(Rect2(Vector2.ZERO, vsz_w), 5)
 	var score_tw := create_tween()
 	score_tw.tween_method(func(val: float):
 		if is_instance_valid(_lbl_win_score):
@@ -4867,7 +5303,13 @@ func _refresh_hud() -> void:
 
 	var score_now := int(progress.get("score", 0))
 	var moves_left := int(progress.get("moves_left", 0))
-	_lbl_score_val.text = str(score_now)
+	_chain_target_score = score_now
+	if DisplayServer.get_name() == "headless" or GameManager.is_reduce_motion() or score_now <= 0:
+		_chain_disp_score = float(score_now)
+		_lbl_score_val.text = str(score_now)
+		_lbl_score_val.modulate = Color.WHITE
+	elif float(score_now) - _chain_disp_score >= 140.0:
+		_lbl_score_val.modulate = Color(1.18, 0.96, 0.28)
 	_lbl_moves_val.text = str(moves_left)
 	if is_instance_valid(_moves_pill):
 		if moves_left <= 5:
@@ -4923,6 +5365,7 @@ func _refresh_hud() -> void:
 	_btn_abl_spark.disabled = (energy < BoosterSystem.COST_FRUIT_SPARK)
 	_btn_abl_flow.disabled = (energy < BoosterSystem.COST_CLEAR_FLOW)
 	_btn_abl_rest.disabled = (energy < BoosterSystem.COST_REST_SHIELD)
+	_refresh_captain_ult_widgets()
 
 	for ch in _objectives_box.get_children():
 		ch.queue_free()
@@ -5635,6 +6078,7 @@ func _refresh_texts() -> void:
 	_btn_game_retry.text = LocalizationManager.tr_key("BTN_RETRY")
 	_refresh_hud()
 	_refresh_arcade_host_static_ui()
+	_refresh_captain_ult_widgets()
 
 	_lbl_pause_title.text = LocalizationManager.tr_key("PAUSE_TITLE")
 	_btn_pause_resume.text = LocalizationManager.tr_key("BTN_RESUME")
