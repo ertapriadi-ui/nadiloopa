@@ -8,6 +8,7 @@ extends Control
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+signal bonus_coins_spawned(coins: int, board_pos: Vector2)
 
 const COLS: int = 8
 const ROWS: int = 11 # Rows 0..9 active hex arena, Row 10 = lower danger line
@@ -34,7 +35,8 @@ const TILE_TEXTURE_PATHS := {
 	"liver": "res://assets/sprites/tiles/organ_liver.png",
 	"liver_happy": "res://assets/sprites/tiles/organ_liver_happy.png",
 	"muscle": "res://assets/sprites/tiles/organ_muscle.png",
-	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png"
+	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png"
 }
 
 const ORGAN_AIM_COLORS := {
@@ -66,6 +68,9 @@ var pop_streak: int = 0
 var fever_gauge: float = 0.0
 var fever_timer: float = 0.0
 var fever_triggers: int = 0
+var captain_charge: float = 0.0
+var bonus_coins_collected: int = 0
+var supernova_shot_armed: bool = false
 var wave_initial_bubbles: int = 32
 var is_game_over: bool = false
 var is_paused: bool = false
@@ -357,6 +362,9 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_gauge = 0.0
 	fever_timer = 0.0
 	fever_triggers = 0
+	captain_charge = 0.0
+	bonus_coins_collected = 0
+	supernova_shot_armed = false
 	is_game_over = false
 	is_paused = false
 	awaiting_next_level = false
@@ -830,6 +838,22 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 				_jiggle_map[nb] = {"dir": push_dir, "timer": 0.24}
 
 	var cluster := find_connected_same_organ(landing_cell)
+	if supernova_shot_armed:
+		supernova_shot_armed = false
+		var lc_pos := cell_center(landing_cell)
+		var blast_px := bubble_d * 2.45
+		var blast_set: Dictionary = {}
+		for r_b in range(ROWS):
+			for c_b in range(COLS):
+				var bp := Vector2i(c_b, r_b)
+				if get_bubble(bp) != "" and cell_center(bp).distance_to(lc_pos) <= blast_px:
+					blast_set[bp] = true
+		cluster.clear()
+		for bk in blast_set.keys():
+			cluster.append(bk)
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_explosion_splash(lc_pos, Color(1.0, 0.90, 0.24), int(bubble_d), 1.55)
+
 	var popped_count := 0
 	var avalanche_count := 0
 	var score_gained := 0
@@ -876,6 +900,14 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		pop_streak += 1
 		_play_combo_scale(pop_streak)
 
+		var cap_org := str(_perks.get("captain_organ", "heart"))
+		var cap_mult := 1.5 if shot_organ == cap_org else 1.0
+		captain_charge = clampf(captain_charge + (0.24 + float(avalanche_count) * 0.05) * cap_mult, 0.0, 1.0)
+
+		if avalanche_count >= 2 or pop_streak >= 3:
+			bonus_coins_collected += 14
+			bonus_coins_spawned.emit(14, cell_center(landing_cell))
+
 		if not is_fever_active():
 			var gain := (0.25 + float(avalanche_count) * 0.06 + (0.08 if wall_bounces > 0 else 0.0)) * float(_perks.get("lungs_fever_gain_mult", 1.0))
 			fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
@@ -897,10 +929,10 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 			_play_sfx("match_small", 1.05)
 			_haptic(16)
 
-		if is_instance_valid(_vfx):
-			_vfx.spawn_floating_text(cell_center(landing_cell), "+%d" % score_gained, Color(1.0, 0.94, 0.36), _fs(38))
-			if avalanche_count > 0:
-				_vfx.spawn_combo_banner(_arena_center(), _loc_tr("SHOOTER_BANNER_AVALANCHE", {"count": avalanche_count}), Color(0.36, 0.98, 0.72))
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_floating_text(cell_center(landing_cell), "+%d" % score_gained, Color(1.0, 0.94, 0.36), _fs(40))
+			if avalanche_count > 0 or pop_streak >= 2:
+				_vfx.spawn_hype_callout(_arena_center() - Vector2(0, 60), clampi(pop_streak + (1 if avalanche_count >= 2 else 0), 1, 5), "×%d" % pop_streak)
 	else:
 		pop_streak = 0
 		_play_sfx("tile_refill", 1.05, -2.0)
@@ -915,9 +947,9 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		_play_sfx("victory")
 		if has_node("/root/SaveManager"):
 			get_node("/root/SaveManager").call("record_arcade_activity", 3, 1 if avalanche_count > 0 else 0, 0, 0)
-		if is_instance_valid(_vfx):
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
 			_vfx.spawn_combo_banner(_arena_center(), _loc_tr("SHOOTER_BANNER_WAVE", {"wave": cleared_w}), Color(1.0, 0.88, 0.28))
-			_vfx.spawn_confetti_burst(Rect2(arena_origin, arena_size))
+			_vfx.spawn_firework_finale(Rect2(arena_origin, arena_size), 5)
 		cancel_active_gesture()
 		var info := {
 			"mode": "shooter",
@@ -962,6 +994,87 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		"wave_cleared": wave_cleared,
 		"score_gained": score_gained,
 		"game_over": is_game_over
+	}
+
+
+func can_cast_captain_ultimate() -> bool:
+	return not is_game_over and not is_paused and not awaiting_next_level and not _flying_active and captain_charge >= 0.999
+
+
+func cast_captain_ultimate() -> Dictionary:
+	if not can_cast_captain_ultimate():
+		return {"cast": false}
+	captain_charge = 0.0
+	cancel_active_gesture()
+	supernova_shot_armed = true
+
+	# Vaporize the lowest 2 occupied rows of hanging bubbles + drop any disconnected avalanche!
+	var occupied_rows: Array[int] = []
+	for r in range(ROWS - 1, -1, -1):
+		var row_has := false
+		for c in range(COLS):
+			if get_bubble(Vector2i(c, r)) != "":
+				row_has = true
+				break
+		if row_has:
+			occupied_rows.append(r)
+			if occupied_rows.size() >= 2:
+				break
+
+	var cleared_cnt := 0
+	for r_hit in occupied_rows:
+		for c in range(COLS):
+			var p := Vector2i(c, r_hit)
+			var b_org := get_bubble(p)
+			if b_org != "":
+				set_bubble(p, "")
+				cleared_cnt += 1
+				if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+					_vfx.spawn_tile_burst(cell_center(p), b_org, int(bubble_d), true)
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_electric_arc(cell_center(Vector2i(0, r_hit)), cell_center(Vector2i(COLS - 1, r_hit)), Color(1.0, 0.92, 0.32))
+
+	var floating := find_floating_avalanche()
+	for fp in floating:
+		set_bubble(fp, "")
+		cleared_cnt += 1
+
+	total_popped += cleared_cnt
+	var ult_pts := int(round(float(300 + cleared_cnt * 52) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += ult_pts
+	bonus_coins_collected += 16
+	bonus_coins_spawned.emit(16, _arena_center())
+
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_hype_callout(_arena_center(), 4)
+
+	var wave_cleared := false
+	if count_occupied() == 0:
+		wave_cleared = true
+		var cleared_w := wave
+		var next_w := cleared_w + 1
+		var info := {
+			"mode": "shooter",
+			"next_rows": _stage_init_rows(next_w),
+			"next_colors": _active_organ_count(next_w)
+		}
+		if pause_on_level_complete:
+			awaiting_next_level = true
+			level_completed.emit(cleared_w, score, next_w, info)
+		else:
+			level_completed.emit(cleared_w, score, next_w, info)
+			advance_to_next_level()
+
+	_cached_traj = compute_aim_trajectory(aim_angle)
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {
+		"cast": true,
+		"bubbles_cleared": cleared_cnt,
+		"supernova_armed": supernova_shot_armed,
+		"wave_cleared": wave_cleared,
+		"score_gained": ult_pts
 	}
 
 
@@ -1543,6 +1656,10 @@ func _draw_arena() -> void:
 	else:
 		_draw_bubble_at(next_pos, next_organ, bubble_d * 0.68, false)
 		if not _flying_active and not is_game_over:
+			if supernova_shot_armed:
+				var sn_r := bubble_d * (0.62 + 0.08 * sin(_anim_time * 9.0))
+				_board_canvas.draw_circle(launcher_pos, sn_r * 1.15, Color(1.0, 0.88, 0.20, 0.30))
+				_board_canvas.draw_arc(launcher_pos, sn_r, 0.0, TAU, 28, Color(1.0, 0.94, 0.36, 0.96), 4.5)
 			_draw_bubble_at(launcher_pos, current_organ, bubble_d * 0.96, true)
 
 	# Active Flying Projectile + Glowing 7-Orb Comet Ribbon Trail!

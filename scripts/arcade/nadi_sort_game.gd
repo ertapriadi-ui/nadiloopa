@@ -9,6 +9,7 @@ extends Control
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+signal bonus_coins_spawned(coins: int, board_pos: Vector2)
 
 const TUBE_CAP: int = 4
 const POUR_DURATION: float = 0.15
@@ -31,6 +32,7 @@ const TILE_TEXTURE_PATHS := {
 	"liver_happy": "res://assets/sprites/tiles/organ_liver_happy.png",
 	"muscle": "res://assets/sprites/tiles/organ_muscle.png",
 	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png",
 	"overload": "res://assets/sprites/tiles/special_overload.png",
 	"overload_soda": "res://assets/sprites/tiles/special_overload_soda.png",
 	"overload_snack": "res://assets/sprites/tiles/special_overload_snack.png",
@@ -54,6 +56,8 @@ var pure_streak: int = 0
 var fever_gauge: float = 0.0
 var fever_timer: float = 0.0
 var fever_triggers: int = 0
+var captain_charge: float = 0.0
+var bonus_coins_collected: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
 var pause_on_level_complete: bool = false
@@ -343,6 +347,8 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_gauge = 0.0
 	fever_timer = 0.0
 	fever_triggers = 0
+	captain_charge = 0.0
+	bonus_coins_collected = 0
 	is_game_over = false
 	is_paused = false
 	awaiting_next_level = false
@@ -590,6 +596,9 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 	var became_pure := is_tube_pure_complete(dst)
 	var unlocked_seal := false
 	var pts_gained := 0
+	var cap_org := str(_perks.get("captain_organ", "heart"))
+	var cap_mult := 1.5 if top_org == cap_org else 1.0
+	captain_charge = clampf(captain_charge + (0.42 if became_pure else 0.14) * cap_mult, 0.0, 1.0)
 
 	if became_pure:
 		tubes_purified_total += 1
@@ -615,39 +624,19 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 		_play_sfx("match_large", 1.12)
 		_haptic(28)
 
+		var tc := _tube_rects[to_idx].get_center() if to_idx < _tube_rects.size() else Vector2(480, 600)
+		bonus_coins_collected += 15
+		bonus_coins_spawned.emit(15, tc)
+
 		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
-			var tc := _tube_rects[to_idx].get_center() if to_idx < _tube_rects.size() else Vector2(480, 600)
 			_vfx.spawn_tile_burst(tc, top_org, int(_icon_px), true)
-			_vfx.spawn_floating_text(tc, "+%d" % pts_gained, Color(1.0, 0.94, 0.36), _fs(38))
+			_vfx.spawn_floating_text(tc, "+%d" % pts_gained, Color(1.0, 0.94, 0.36), _fs(40))
+			if pure_streak >= 2:
+				_vfx.spawn_hype_callout(Vector2(_board_canvas.size.x * 0.5, maxf(260.0, tc.y - 90.0)), mini(5, pure_streak), "×%d" % pure_streak)
 			if unlocked_seal:
 				_vfx.spawn_combo_banner(_board_canvas.size * 0.5, _loc_tr("SORT_BANNER_PURE"), Color(0.36, 0.98, 0.76))
 
-	var wave_cleared := false
-	if is_wave_solved():
-		wave_cleared = true
-		var cleared_w := wave
-		var next_w := cleared_w + 1
-		var wave_pts := int(round(float(450 + cleared_w * 80) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
-		score += wave_pts
-		pts_gained += wave_pts
-		_play_sfx("victory", 1.05)
-		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
-			_vfx.spawn_combo_banner(_board_canvas.size * 0.5, _loc_tr("SORT_BANNER_WAVE", {"wave": cleared_w}), Color(1.0, 0.88, 0.28))
-			_vfx.spawn_confetti_burst(Rect2(Vector2.ZERO, _board_canvas.size))
-		if has_node("/root/SaveManager"):
-			get_node("/root/SaveManager").call("record_arcade_activity", 4, 1, 1 if is_fever_active() else 0, 1 if cleared_w >= 3 else 0)
-		cancel_active_gesture()
-		var info := {
-			"mode": "sort",
-			"next_tubes": _goal_tubes_for_wave(next_w)
-		}
-		if pause_on_level_complete:
-			awaiting_next_level = true
-			level_completed.emit(cleared_w, score, next_w, info)
-		else:
-			level_completed.emit(cleared_w, score, next_w, info)
-			advance_to_next_level()
-
+	var wave_cleared := _check_and_handle_wave_clear()
 	_sync_helper_buttons()
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
@@ -660,6 +649,121 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 		"unlocked_seal": unlocked_seal,
 		"wave_cleared": wave_cleared,
 		"score_gained": pts_gained
+	}
+
+
+func _check_and_handle_wave_clear() -> bool:
+	if not is_wave_solved():
+		return false
+	var cleared_w := wave
+	var next_w := cleared_w + 1
+	var wave_pts := int(round(float(450 + cleared_w * 80) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += wave_pts
+	_play_sfx("victory", 1.05)
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_combo_banner(_board_canvas.size * 0.5, _loc_tr("SORT_BANNER_WAVE", {"wave": cleared_w}), Color(1.0, 0.88, 0.28))
+		_vfx.spawn_firework_finale(Rect2(Vector2.ZERO, _board_canvas.size), 5)
+	if has_node("/root/SaveManager"):
+		get_node("/root/SaveManager").call("record_arcade_activity", 4, 1, 1 if is_fever_active() else 0, 1 if cleared_w >= 3 else 0)
+	cancel_active_gesture()
+	var info := {
+		"mode": "sort",
+		"next_tubes": _goal_tubes_for_wave(next_w)
+	}
+	if pause_on_level_complete:
+		awaiting_next_level = true
+		level_completed.emit(cleared_w, score, next_w, info)
+	else:
+		level_completed.emit(cleared_w, score, next_w, info)
+		advance_to_next_level()
+	return true
+
+
+func can_cast_captain_ultimate() -> bool:
+	return not is_game_over and not is_paused and not awaiting_next_level and captain_charge >= 0.999
+
+
+func cast_captain_ultimate() -> Dictionary:
+	if not can_cast_captain_ultimate():
+		return {"cast": false}
+	captain_charge = 0.0
+	selected_tube = -1
+	cancel_active_gesture()
+
+	var unsealed := false
+	if sealed_tube_idx >= 0:
+		sealed_tube_idx = -1
+		unsealed = true
+		toxins_cleared += 1
+
+	# Collect all organs from incomplete tubes, pick 1 organ family with >= TUBE_CAP items (preferring Captain!),
+	# assemble it into 1 pure crystal tube, and redistribute remaining organs cleanly so 0 items are lost/duplicated!
+	var incomplete_indices: Array[int] = []
+	var pool: Array[String] = []
+	var counts: Dictionary = {}
+	for i in range(tubes.size()):
+		var t: Array = tubes[i]
+		if is_tube_pure_complete(t):
+			continue
+		incomplete_indices.append(i)
+		for item in t:
+			var s := str(item)
+			pool.append(s)
+			counts[s] = int(counts.get(s, 0)) + 1
+
+	var cap_org := str(_perks.get("captain_organ", "heart"))
+	var target_org := ""
+	if int(counts.get(cap_org, 0)) >= TUBE_CAP:
+		target_org = cap_org
+	else:
+		for k in counts.keys():
+			if int(counts[k]) >= TUBE_CAP:
+				target_org = str(k)
+				break
+
+	var purified_idx := -1
+	if target_org != "" and not incomplete_indices.is_empty():
+		purified_idx = incomplete_indices[0]
+		var remaining: Array[String] = []
+		var taken := 0
+		for s in pool:
+			if s == target_org and taken < TUBE_CAP:
+				taken += 1
+			else:
+				remaining.append(s)
+		for idx_inc in incomplete_indices:
+			(tubes[idx_inc] as Array).clear()
+		for _c in range(taken):
+			(tubes[purified_idx] as Array).append(target_org)
+		var cursor_t := 1
+		for rem_s in remaining:
+			while cursor_t < incomplete_indices.size() and (tubes[incomplete_indices[cursor_t]] as Array).size() >= TUBE_CAP:
+				cursor_t += 1
+			if cursor_t < incomplete_indices.size():
+				(tubes[incomplete_indices[cursor_t]] as Array).append(rem_s)
+		tubes_purified_total += 1
+		pure_streak += 1
+		var ult_pts := int(round(340.0 * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+		score += ult_pts
+		bonus_coins_collected += 15
+		var tc_u := _tube_rects[purified_idx].get_center() if purified_idx < _tube_rects.size() else Vector2(480, 600)
+		bonus_coins_spawned.emit(15, tc_u)
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_explosion_splash(tc_u, Color(1.0, 0.90, 0.28), int(_icon_px), 1.3)
+			_vfx.spawn_hype_callout(Vector2(_board_canvas.size.x * 0.5, maxf(260.0, tc_u.y - 80.0)), 4)
+
+	_undo_stack.clear()
+	var wave_cleared := _check_and_handle_wave_clear()
+	_sync_helper_buttons()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {
+		"cast": true,
+		"unsealed": unsealed,
+		"purified_organ": target_org,
+		"purified_tube": purified_idx,
+		"wave_cleared": wave_cleared
 	}
 
 

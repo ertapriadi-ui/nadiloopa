@@ -52,6 +52,7 @@ func _process(_delta: float) -> bool:
 	_test_v37_organ_perks_difficulty_revive_archive_and_circuit()
 	_test_v38_zero_board_shift_full_memory_and_arcade_level_up()
 	_test_v39_storyworks_boot_snappy_animations_and_xl_scaling()
+	_test_v40_captain_ultimates_golden_capsules_art_and_hype()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1204,7 +1205,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.9.0", "App version is 3.9.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "4.0.0", "App version is 4.0.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -3157,6 +3158,180 @@ func _test_v39_storyworks_boot_snappy_animations_and_xl_scaling() -> void:
 	for p in [tmp_save, tmp_bak]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _test_v40_captain_ultimates_golden_capsules_art_and_hype() -> void:
+	# 1. Verify all 5 new v4.0.0 3D RGBA art assets load cleanly with non-zero dimensions
+	var art_paths := [
+		"res://assets/sprites/tiles/card_back_sanctuary.png",
+		"res://assets/sprites/tiles/special_golden_capsule.png",
+		"res://assets/sprites/tiles/particle_coin_gold.png",
+		"res://assets/sprites/tiles/particle_lightning.png",
+		"res://assets/ui/banner_captain_cutin_bg.png"
+	]
+	for ap in art_paths:
+		_assert_true(ResourceLoader.exists(ap), "v4.0.0 art asset exists: " + ap)
+		var tex: Texture2D = load(ap)
+		_assert_true(tex != null and tex.get_width() >= 128 and tex.get_height() >= 128, "v4.0.0 Texture2D valid size: " + ap)
+
+	# 2. Verify all 4 new procedural AudioManager excitement SFX exist with rich PCM data
+	var sfx_dict: Dictionary = _audio_mgr.get("_sfx_streams")
+	for sfx_key in ["captain_ultimate", "coin_magnet", "firework_burst", "hype_ultra"]:
+		_assert_true(sfx_dict.has(sfx_key), "AudioManager synthesized v4.0.0 SFX: " + sfx_key)
+		var wav: AudioStreamWAV = sfx_dict.get(sfx_key, null)
+		_assert_true(wav != null and wav.data.size() >= 12000, "v4.0.0 SFX has rich PCM data: " + sfx_key)
+
+	# 3. Bilingual EN/ID parity for all v4.0.0 Captain Ultimate, Hype Callout & Golden Capsule keys
+	var parity_issues: Array = _loc_mgr.call("validate_parity")
+	_assert_eq(parity_issues.size(), 0, "LocalizationManager EN/ID parity 100% valid in v4.0.0")
+	var v40_keys := [
+		"CAPTAIN_ULT_CHARGE", "CAPTAIN_ULT_READY", "CAPTAIN_CUTIN_TITLE",
+		"CAPTAIN_ULT_DESC_CHAIN", "CAPTAIN_ULT_DESC_BLOCK", "CAPTAIN_ULT_DESC_SWAP",
+		"CAPTAIN_ULT_DESC_SHOOTER", "CAPTAIN_ULT_DESC_FIT", "CAPTAIN_ULT_DESC_MERGE",
+		"CAPTAIN_ULT_DESC_SORT", "CAPTAIN_ULT_DESC_MEMORY",
+		"HYPE_TIER_1", "HYPE_TIER_2", "HYPE_TIER_3", "HYPE_TIER_4", "HYPE_TIER_5",
+		"GOLDEN_CAPSULE_BURST"
+	]
+	for loc_code in ["id", "en"]:
+		_loc_mgr.call("set_language", loc_code, false)
+		for k in v40_keys:
+			var val := str(_loc_mgr.call("tr_key", k, {"pct": 50, "organ": "HEART", "coins": 16}))
+			_assert_true(val != "" and val != k, "v4.0.0 localized key valid (%s): %s" % [loc_code, k])
+
+	# 4. OrganPerks Captain Ultimate Spec across all 7 organs x 8 modes + AmbientBiomeCanvas
+	var perks_gd: GDScript = load("res://scripts/core/organ_perks.gd")
+	for org in ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]:
+		for mk in ["chain", "block", "swap", "shooter", "fit", "merge", "sort", "memory"]:
+			var spec: Dictionary = perks_gd.call("get_captain_ultimate_spec", org, mk)
+			_assert_eq(str(spec.get("organ", "")), org, "Captain Ultimate spec organ matches: " + org)
+			_assert_eq(str(spec.get("desc_key", "")), "CAPTAIN_ULT_DESC_" + mk.to_upper(), "Captain Ultimate desc key matches: " + mk)
+
+	var biome_gd: GDScript = load("res://scripts/ui/ambient_biome_canvas.gd")
+	_assert_true(biome_gd != null, "AmbientBiomeCanvas script loads cleanly")
+	var biome_inst: Control = biome_gd.new()
+	root.add_child(biome_inst)
+	_assert_eq((biome_inst.get("_motes") as Array).size(), 26, "AmbientBiomeCanvas initializes 26 ambient motes/bubbles")
+	biome_inst.call("set_biome_chapter", 7)
+	_assert_eq(int(biome_inst.get("biome_chapter")), 7, "AmbientBiomeCanvas updates biome chapter")
+	biome_inst.call("trigger_hype_aura", 1.5)
+	_assert_true(float(biome_inst.get("hype_flash_timer")) >= 1.49, "AmbientBiomeCanvas triggers Golden-Rainbow hype aura")
+	biome_inst.queue_free()
+
+	# 5. Active Captain Organ Supermove (⚡ JURUS!) across ALL 8 GAMES + Golden Capsule Coin Banking + Zero HUD Overflow
+	var tmp_save := "user://test_v40_ultimates_coins.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.data = _save_mgr.create_default_data()
+	_save_mgr.set_setting("welcome_seen", true)
+	_save_mgr.set_setting("intro_cinematic_seen_v36", true)
+	_save_mgr.set_setting("show_stage_facts", false)
+	_save_mgr.set_captain_organ("heart")
+	_save_mgr.save_to_disk()
+
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+
+	# 5a. Game 1: Nadi Chain Captain Ultimate + HUD layout bounds
+	main_inst.call("start_level", 12)
+	var btn_chain_ult: Button = main_inst.get("_btn_chain_captain_ult")
+	_assert_true(btn_chain_ult != null and btn_chain_ult.disabled, "Nadi Chain Captain Ultimate button starts disabled at 0% charge")
+	var prog_ref: Dictionary = main_inst.get("progress")
+	prog_ref["captain_charge"] = 1.0
+	main_inst.call("_refresh_hud")
+	_assert_true(not btn_chain_ult.disabled, "Nadi Chain Captain Ultimate button enables at 100% charge")
+	var pre_chain_coins := int(_save_mgr.get_wellness_coins())
+	var pre_chain_sc := int(prog_ref.get("score", 0))
+	var chain_ult_res: Dictionary = main_inst.call("cast_active_captain_ultimate")
+	_assert_true(bool(chain_ult_res.get("cast", false)), "Nadi Chain Captain Ultimate casts deterministically")
+	_assert_true(float(prog_ref.get("captain_charge", 1.0)) < 0.01, "Nadi Chain Captain Ultimate resets charge to 0.0")
+	_assert_true(int(prog_ref.get("score", 0)) > pre_chain_sc, "Nadi Chain Captain Ultimate awards score")
+	_assert_eq(int(_save_mgr.get_wellness_coins()), pre_chain_coins + 16, "Nadi Chain Captain Ultimate banks +16 Wellness Coins")
+
+	for vp_sz in [Vector2(1080, 2400), Vector2(1080, 1920)]:
+		main_inst.size = vp_sz
+		main_inst.call("_update_safe_area")
+		var hud_p: Control = main_inst.get("_hud_panel")
+		var bot_p: Control = main_inst.get("_bottom_panel")
+		_assert_true(hud_p.get_combined_minimum_size().x <= 1040.0, "Nadi Chain top HUD has zero horizontal overflow at " + str(vp_sz))
+		_assert_true(bot_p.get_combined_minimum_size().x <= 1040.0, "Nadi Chain bottom dock + Captain Ultimate has zero horizontal overflow at " + str(vp_sz))
+	main_inst.size = Vector2(1080, 2400)
+	main_inst.call("_update_safe_area")
+
+	# 5b. Games 2–8: All 7 Arcade Modes Captain Ultimate + Arcade HUD layout bounds
+	for mkey in ["block", "swap", "shooter", "fit", "merge", "sort", "memory"]:
+		var gnode: Control = main_inst.call("start_arcade_mode", mkey, 40010)
+		_assert_true(gnode != null, "v4.0.0 launches Arcade mode: " + mkey)
+		if mkey == "memory":
+			gnode.call("finish_opening_peek")
+		elif mkey == "merge":
+			gnode.call("spawn_ball_direct", "organ", 1, Vector2(460, 1080))
+			gnode.call("spawn_ball_direct", "toxin", 0, Vector2(540, 1080), "overload")
+		elif mkey == "fit":
+			gnode.call("set_organ_cell", Vector2i(2, 2), "heart")
+			gnode.call("set_toxin_cell", Vector2i(3, 3), "overload")
+		elif mkey == "block":
+			gnode.call("set_organ_cell", Vector2i(1, 11), "heart")
+			gnode.call("set_toxin_cell", Vector2i(2, 11), "overload")
+
+		var arc_hud: Control = main_inst.get("_arcade_hud_panel")
+		_assert_true(arc_hud.get_combined_minimum_size().x <= 1040.0, "Arcade HUD + Captain Ultimate has zero horizontal overflow for " + mkey)
+
+		var btn_arc_ult: Button = main_inst.get("_btn_arc_captain_ult")
+		_assert_true(btn_arc_ult != null and btn_arc_ult.disabled, "Arcade Captain Ultimate button starts disabled at 0% for " + mkey)
+
+		gnode.set("captain_charge", 1.0)
+		main_inst.call("_refresh_captain_ult_widgets")
+		_assert_true(bool(gnode.call("can_cast_captain_ultimate")), "can_cast_captain_ultimate() is true at 100% for " + mkey)
+		_assert_true(not btn_arc_ult.disabled, "Arcade Captain Ultimate button enables at 100% for " + mkey)
+
+		var sc_before := int(gnode.get("score"))
+		var coins_before := int(_save_mgr.get_wellness_coins())
+		var arc_ult_res: Dictionary = main_inst.call("cast_active_captain_ultimate")
+		_assert_true(bool(arc_ult_res.get("cast", false)), "Captain Ultimate casts cleanly in mode: " + mkey)
+		_assert_true(float(gnode.get("captain_charge")) < 0.01, "Captain Ultimate resets captain_charge to 0 in mode: " + mkey)
+		_assert_true(int(gnode.get("score")) > sc_before, "Captain Ultimate increases score in mode: " + mkey)
+		_assert_true(int(_save_mgr.get_wellness_coins()) >= coins_before, "Wellness Coins preserved/increased after Ultimate in mode: " + mkey)
+		if mkey == "shooter":
+			_assert_true(bool(gnode.get("supernova_shot_armed")), "Nadi Shooter Captain Ultimate arms Golden Supernova Cannonball")
+		_assert_true(not bool(gnode.get("is_game_over")), "Game remains alive & playable after Captain Ultimate in mode: " + mkey)
+
+	# 5c. Golden Vitality Capsule Pair in Nadi Memory Wave 2 -> bonus_coins_spawned -> SaveManager banking & SHA-256 roundtrip
+	var mem_g: Control = main_inst.call("start_arcade_mode", "memory", 40099)
+	mem_g.call("_start_boss_wave", 2)
+	mem_g.call("finish_opening_peek")
+	var cap_indices: Array[int] = []
+	var deck_cards: Array = mem_g.get("cards")
+	for idx_c in range(deck_cards.size()):
+		if str((deck_cards[idx_c] as Dictionary).get("kind", "")) == "capsule":
+			cap_indices.append(idx_c)
+	_assert_eq(cap_indices.size(), 2, "Nadi Memory Wave 2 deals 1 Golden Vitality Capsule pair (2 cards)")
+	var coins_pre_cap := int(_save_mgr.get_wellness_coins())
+	var hp_pre_cap := 65
+	mem_g.set("pulse_hp", hp_pre_cap)
+	mem_g.call("flip_card", cap_indices[0])
+	var cap_match_res: Dictionary = mem_g.call("flip_card", cap_indices[1])
+	_assert_true(bool(cap_match_res.get("matched", false)), "Golden Vitality Capsule pair matches cleanly in Nadi Memory")
+	_assert_eq(int(_save_mgr.get_wellness_coins()), coins_pre_cap + 18, "Matching Golden Vitality Capsule banks +18 Wellness Coins into SaveManager")
+	_assert_eq(int(mem_g.get("pulse_hp")), hp_pre_cap + 20, "Matching Golden Vitality Capsule heals +20 Pulse HP")
+
+	_save_mgr.save_to_disk()
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "SaveManager SHA-256 checksum roundtrip passes after v4.0.0 coin bursts")
+
+	main_inst.queue_free()
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.load_save()
+
 
 
 

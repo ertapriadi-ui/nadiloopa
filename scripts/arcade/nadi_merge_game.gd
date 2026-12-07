@@ -8,6 +8,7 @@ extends Control
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+signal bonus_coins_spawned(coins: int, board_pos: Vector2)
 
 const TIERS: Array[String] = ["muscle", "stomach", "kidneys", "lungs", "liver", "brain", "heart"]
 const TIER_BASE_RATIOS: Array[float] = [0.092, 0.115, 0.140, 0.168, 0.200, 0.236, 0.278]
@@ -43,6 +44,7 @@ const TILE_TEXTURE_PATHS := {
 	"heart": "res://assets/sprites/tiles/organ_heart.png",
 	"heart_happy": "res://assets/sprites/tiles/organ_heart_happy.png",
 	"bloom": "res://assets/sprites/tiles/special_bloom.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png",
 	"overload": "res://assets/sprites/tiles/special_overload.png",
 	"overload_soda": "res://assets/sprites/tiles/special_overload_soda.png",
 	"overload_snack": "res://assets/sprites/tiles/special_overload_snack.png",
@@ -67,6 +69,8 @@ var merge_combo_timer: float = 0.0
 var fever_gauge: float = 0.0
 var fever_timer: float = 0.0
 var fever_triggers: int = 0
+var captain_charge: float = 0.0
+var bonus_coins_collected: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
 var pause_on_level_complete: bool = false
@@ -337,6 +341,8 @@ func setup_game(seed_val: int = 0) -> void:
 	fever_gauge = 0.0
 	fever_timer = 0.0
 	fever_triggers = 0
+	captain_charge = 0.0
+	bonus_coins_collected = 0
 	drop_x_ratio = 0.5
 	_drop_cooldown = 0.0
 	_overflow_warn_ratio = 0.0
@@ -692,10 +698,21 @@ func _execute_merge_event(ev: Dictionary) -> void:
 		"duration": 0.28
 	})
 
+	var cap_org := str(_perks.get("captain_organ", "heart"))
+	var merged_org := TIERS[clampi(new_tier, 0, 6)] if new_tier >= 0 else "heart"
+	var ult_gain := (0.34 if new_tier >= 4 or new_tier < 0 else 0.22) * (1.5 if merged_org == cap_org else 1.0)
+	captain_charge = clampf(captain_charge + ult_gain, 0.0, 1.0)
+
+	if new_tier < 0 or new_tier >= 4 or merge_combo >= 3:
+		var c_earn := 25 if new_tier < 0 else (16 if new_tier >= 4 else 12)
+		bonus_coins_collected += c_earn
+		bonus_coins_spawned.emit(c_earn, mpos)
+
 	if new_tier < 0:
 		_play_sfx("victory", 1.08)
 		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
 			_vfx.spawn_combo_banner(jar_rect.get_center(), _loc_tr("MERGE_BANNER_SUPERNOVA"), Color(1.0, 0.90, 0.28))
+			_vfx.spawn_firework_finale(jar_rect, 4)
 	elif new_tier >= 4:
 		_play_sfx("match_large", 1.10)
 	else:
@@ -703,9 +720,85 @@ func _execute_merge_event(ev: Dictionary) -> void:
 	_haptic(24 if new_tier >= 4 else 14)
 
 	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
-		_vfx.spawn_floating_text(mpos, "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(38))
+		_vfx.spawn_floating_text(mpos, "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(40))
+		if merge_combo >= 2 or new_tier >= 4:
+			var h_tier := 5 if (new_tier < 0 or new_tier == 6) else clampi(maxi(merge_combo, new_tier - 1), 1, 5)
+			_vfx.spawn_hype_callout(Vector2(jar_rect.get_center().x, maxf(jar_rect.position.y + 140.0, mpos.y - 75.0)), h_tier, "×%d" % merge_combo if merge_combo >= 2 else "")
 
 	_emit_hud()
+
+
+func can_cast_captain_ultimate() -> bool:
+	return not is_game_over and not is_paused and not awaiting_next_level and captain_charge >= 0.999
+
+
+func cast_captain_ultimate() -> Dictionary:
+	if not can_cast_captain_ultimate():
+		return {"cast": false}
+	captain_charge = 0.0
+
+	# 1. Vaporize all Toxin spheres inside the jar!
+	var purified_cnt := 0
+	for i in range(balls.size() - 1, -1, -1):
+		if str(balls[i].get("kind", "")) == "toxin":
+			var tpos: Vector2 = balls[i]["pos"]
+			_shockwaves.append({
+				"pos": tpos,
+				"radius": float(balls[i]["radius"]) * 1.9,
+				"col": Color(0.36, 0.98, 0.72),
+				"elapsed": 0.0,
+				"duration": 0.28
+			})
+			balls.remove_at(i)
+			purified_cnt += 1
+	toxins_cleared += purified_cnt
+
+	# 2. Auto-evolve up to 2 lowest-tier Organ balls (+1 Tier!)
+	var organ_indices: Array[int] = []
+	for i in range(balls.size()):
+		if str(balls[i].get("kind", "")) == "organ" and int(balls[i].get("tier", 0)) < 6:
+			organ_indices.append(i)
+	organ_indices.sort_custom(func(a: int, b: int) -> bool:
+		return int(balls[a]["tier"]) < int(balls[b]["tier"])
+	)
+	var upgraded := 0
+	for k in range(mini(2, organ_indices.size())):
+		var bi := organ_indices[k]
+		var nt := mini(6, int(balls[bi]["tier"]) + 1)
+		balls[bi]["tier"] = nt
+		balls[bi]["radius"] = get_tier_radius(nt)
+		balls[bi]["spawn_pop"] = 0.14
+		var bpos: Vector2 = balls[bi]["pos"]
+		bpos.x = clampf(bpos.x, jar_rect.position.x + float(balls[bi]["radius"]) + 6.0, jar_rect.end.x - float(balls[bi]["radius"]) - 6.0)
+		bpos.y = minf(bpos.y, jar_rect.end.y - float(balls[bi]["radius"]) - 6.0)
+		balls[bi]["pos"] = bpos
+		highest_tier_reached = maxi(highest_tier_reached, nt + 1)
+		_shockwaves.append({
+			"pos": bpos,
+			"radius": float(balls[bi]["radius"]) * 1.8,
+			"col": TIER_COLORS[nt],
+			"elapsed": 0.0,
+			"duration": 0.30
+		})
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_explosion_splash(bpos, TIER_COLORS[nt], int(float(balls[bi]["radius"]) * 1.8), 1.1)
+		upgraded += 1
+
+	var ult_pts := int(round(float(280 + purified_cnt * 150 + upgraded * 140) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += ult_pts
+	bonus_coins_collected += 16
+	bonus_coins_spawned.emit(16, jar_rect.get_center())
+	if not awaiting_next_level and score >= level_target_score:
+		_trigger_level_complete()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {
+		"cast": true,
+		"toxins_purified": purified_cnt,
+		"organs_upgraded": upgraded,
+		"score_gained": ult_pts
+	}
 
 
 func _ignite_fever_mode() -> void:

@@ -8,10 +8,11 @@ extends Control
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
+signal bonus_coins_spawned(coins: int, board_pos: Vector2)
 
 const COLS: int = 8
 const ROWS: int = 8
-const SHATTER_DURATION: float = 0.28
+const SHATTER_DURATION: float = 0.24
 const FEVER_DURATION_SEC: float = 8.0
 const ORGANS: Array[String] = ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
 const TOXIN_SPRITES: Array[String] = ["overload", "overload_soda", "overload_snack", "overload_smoke"]
@@ -39,7 +40,8 @@ const ORGAN_TINTS := {
 	"liver": Color(1.0, 0.86, 0.24),
 	"muscle": Color(0.96, 0.34, 0.68),
 	"care": Color(0.30, 0.96, 0.54),
-	"bloom": Color(0.98, 0.84, 0.28)
+	"bloom": Color(0.98, 0.84, 0.28),
+	"capsule": Color(1.0, 0.90, 0.22)
 }
 
 const TILE_TEXTURE_PATHS := {
@@ -59,6 +61,7 @@ const TILE_TEXTURE_PATHS := {
 	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
 	"care": "res://assets/sprites/tiles/special_care.png",
 	"bloom": "res://assets/sprites/tiles/special_bloom.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png",
 	"overload": "res://assets/sprites/tiles/special_overload.png",
 	"overload_soda": "res://assets/sprites/tiles/special_overload_soda.png",
 	"overload_snack": "res://assets/sprites/tiles/special_overload_snack.png",
@@ -83,6 +86,8 @@ var combo_streak: int = 0
 var fever_gauge: float = 0.0
 var fever_timer: float = 0.0
 var fever_triggers: int = 0
+var captain_charge: float = 0.0
+var bonus_coins_collected: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
 var pause_on_level_complete: bool = false
@@ -392,6 +397,8 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	fever_gauge = 0.0
 	fever_timer = 0.0
 	fever_triggers = 0
+	captain_charge = 0.0
+	bonus_coins_collected = 0
 	is_game_over = false
 	is_paused = false
 	awaiting_next_level = false
@@ -717,23 +724,31 @@ func _resolve_completed_lines() -> Dictionary:
 						clear_map[np] = true
 
 	var step_toxins := 0
+	var step_capsules := 0
+	var cap_org := str(_perks.get("captain_organ", "heart"))
+	var has_cap_org := false
 	var animate_fx := force_animate_in_tests or DisplayServer.get_name() != "headless"
 	var dur := SHATTER_DURATION * (0.65 if _is_reduce_motion() else 1.0)
 	for k in clear_map.keys():
 		var cp: Vector2i = k
 		var cdata: Dictionary = grid[cp.y][cp.x]
+		var sp_name := str(cdata.get("sprite", "heart"))
+		if sp_name == cap_org:
+			has_cap_org = true
+		if sp_name == "capsule":
+			step_capsules += 1
 		if str(cdata.get("kind", "")) == "toxin":
 			step_toxins += 1
 		if animate_fx:
 			_shattering_cells.append({
 				"pos": cp,
-				"sprite": str(cdata.get("sprite", "heart")),
+				"sprite": sp_name,
 				"kind": str(cdata.get("kind", "organ")),
 				"elapsed": 0.0,
 				"duration": dur
 			})
 		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
-			_vfx.spawn_tile_burst(_cell_center(cp), str(cdata.get("sprite", "heart")), cell_px, num_lines >= 2)
+			_vfx.spawn_tile_burst(_cell_center(cp), sp_name if sp_name != "capsule" else "bloom", cell_px, num_lines >= 2)
 		grid[cp.y][cp.x] = _empty_cell()
 
 	lines_cleared += num_lines
@@ -742,6 +757,9 @@ func _resolve_completed_lines() -> Dictionary:
 	healthy_triggered += step_healthy
 	combo_streak += 1
 	_play_combo_scale(combo_streak + num_lines - 1)
+	var ult_add := (0.28 * float(num_lines) + (0.14 if has_cap_org else 0.0) + float(step_capsules) * 0.22)
+	captain_charge = clampf(captain_charge + ult_add, 0.0, 1.0)
+
 	if has_node("/root/SaveManager"):
 		get_node("/root/SaveManager").call("record_arcade_activity", num_lines, 1 if num_lines >= 2 else 0, step_healthy, step_toxins)
 
@@ -757,9 +775,25 @@ func _resolve_completed_lines() -> Dictionary:
 	var line_mult := 1.0 + float(num_lines - 1) * 0.55 + float(maxi(0, combo_streak - 1)) * 0.25
 	var tox_unit := 150 + int(_perks.get("muscle_toxin_score_bonus", 0))
 	var heal_unit := 140 + int(_perks.get("stomach_care_score_bonus", 0)) + int(_perks.get("liver_bloom_score_bonus", 0))
-	var raw_pts := num_lines * 160 + clear_map.size() * 15 + step_toxins * tox_unit + step_healthy * heal_unit
+	var raw_pts := num_lines * 160 + clear_map.size() * 15 + step_toxins * tox_unit + step_healthy * heal_unit + step_capsules * 220
 	var pts := int(round(float(raw_pts) * line_mult * fever_mult * _organ_mult()))
 	score += pts
+
+	var coins_now := step_capsules * 18 + (14 if num_lines >= 2 else 0)
+	if coins_now > 0:
+		bonus_coins_collected += coins_now
+		bonus_coins_spawned.emit(coins_now, _board_center())
+
+	# Spawn a shimmering Golden Vitality Capsule on multi-line clear!
+	if num_lines >= 2:
+		var empty_spots: Array[Vector2i] = []
+		for rr in range(ROWS):
+			for cc in range(COLS):
+				if str(grid[rr][cc].get("kind", "empty")) == "empty":
+					empty_spots.append(Vector2i(cc, rr))
+		if not empty_spots.is_empty():
+			var pick_p: Vector2i = empty_spots[rng.randi_range(0, empty_spots.size() - 1)]
+			set_bonus_cell(pick_p, "capsule")
 
 	if num_lines >= 2:
 		_play_sfx("match_large", 1.12)
@@ -769,14 +803,102 @@ func _resolve_completed_lines() -> Dictionary:
 		_haptic(18)
 
 	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
-		_vfx.spawn_floating_text(_board_center(), "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(40))
-		if num_lines >= 2:
-			_vfx.spawn_combo_banner(_board_center(), _loc_tr("FIT_BANNER_CROSS", {"lines": num_lines}), Color(0.36, 0.98, 0.84))
+		for r_arc in full_rows:
+			_vfx.spawn_electric_arc(_cell_center(Vector2i(0, r_arc)), _cell_center(Vector2i(COLS - 1, r_arc)), Color(1.0, 0.92, 0.36))
+		for c_arc in full_cols:
+			_vfx.spawn_electric_arc(_cell_center(Vector2i(c_arc, 0)), _cell_center(Vector2i(c_arc, ROWS - 1)), Color(0.42, 0.98, 0.86))
+		_vfx.spawn_floating_text(_board_center(), "+%d" % pts, Color(1.0, 0.94, 0.36), _fs(42))
+		if num_lines >= 2 or combo_streak >= 2:
+			_vfx.spawn_hype_callout(_board_center() - Vector2(0, 70), clampi(num_lines + combo_streak - 1, 1, 5), "×%d" % maxi(num_lines, combo_streak))
 
 	return {
 		"lines_cleared": num_lines,
 		"toxins_cleared": step_toxins,
 		"score_gained": pts
+	}
+
+
+func can_cast_captain_ultimate() -> bool:
+	return not is_game_over and not is_paused and not awaiting_next_level and captain_charge >= 0.999
+
+
+func cast_captain_ultimate() -> Dictionary:
+	if not can_cast_captain_ultimate():
+		return {"cast": false}
+	captain_charge = 0.0
+	cancel_active_gesture()
+
+	# Find the 2 fullest rows + 2 fullest columns and vaporize them in a Golden Harmony Cross-Sweep!
+	var row_scores: Array[Vector2i] = []
+	for r in range(ROWS):
+		var cnt := 0
+		for c in range(COLS):
+			if str(grid[r][c].get("kind", "empty")) != "empty":
+				cnt += 1
+		row_scores.append(Vector2i(r, cnt))
+	row_scores.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y > b.y)
+
+	var col_scores: Array[Vector2i] = []
+	for c in range(COLS):
+		var cnt := 0
+		for r in range(ROWS):
+			if str(grid[r][c].get("kind", "empty")) != "empty":
+				cnt += 1
+		col_scores.append(Vector2i(c, cnt))
+	col_scores.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y > b.y)
+
+	var clear_map: Dictionary = {}
+	for i in range(mini(2, row_scores.size())):
+		var rr := row_scores[i].x
+		for c in range(COLS):
+			if str(grid[rr][c].get("kind", "empty")) != "empty":
+				clear_map[Vector2i(c, rr)] = true
+	for i in range(mini(2, col_scores.size())):
+		var cc := col_scores[i].x
+		for r in range(ROWS):
+			if str(grid[r][cc].get("kind", "empty")) != "empty":
+				clear_map[Vector2i(cc, r)] = true
+
+	var cleared_cells := 0
+	var cleared_tox := 0
+	for k in clear_map.keys():
+		var p: Vector2i = k
+		if str(grid[p.y][p.x].get("kind", "")) == "toxin":
+			cleared_tox += 1
+		grid[p.y][p.x] = _empty_cell()
+		cleared_cells += 1
+
+	lines_cleared += 2
+	stage_lines_cleared += 2
+	toxins_cleared += cleared_tox
+	var ult_pts := int(round(float(320 + cleared_cells * 24 + cleared_tox * 140) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += ult_pts
+	bonus_coins_collected += 16
+	bonus_coins_spawned.emit(16, _board_center())
+
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_cross_beam(_board_center(), Rect2(board_origin, board_pixel_size), Color(1.0, 0.90, 0.28))
+		_vfx.spawn_hype_callout(_board_center(), 4)
+
+	var any_piece := false
+	for i in range(3):
+		if not (tray_pieces[i] as Dictionary).is_empty():
+			any_piece = true
+			break
+	if not any_piece or not can_place_any_remaining_piece():
+		_refill_tray()
+
+	if (stage_lines_cleared >= stage_target_lines or score >= level_target_score) and not is_game_over:
+		_trigger_level_complete()
+
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {
+		"cast": true,
+		"cells_cleared": cleared_cells,
+		"toxins_cleared": cleared_tox,
+		"score_gained": ult_pts
 	}
 
 

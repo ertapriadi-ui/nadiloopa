@@ -8,6 +8,7 @@ extends Control
 signal hud_updated(score: int, level: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, level_reached: int, reason_key: String, stats: Dictionary)
+signal bonus_coins_spawned(coins: int, board_pos: Vector2)
 
 const COLS: int = 6
 const ROWS: int = 12
@@ -51,6 +52,7 @@ const TILE_TEXTURE_PATHS := {
 	"liver_happy": "res://assets/sprites/tiles/organ_liver_happy.png",
 	"muscle": "res://assets/sprites/tiles/organ_muscle.png",
 	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png",
 	"overload": "res://assets/sprites/tiles/special_overload.png",
 	"overload_soda": "res://assets/sprites/tiles/special_overload_soda.png",
 	"overload_snack": "res://assets/sprites/tiles/special_overload_snack.png",
@@ -78,6 +80,8 @@ var match_streak: int = 0
 var fever_gauge: float = 0.0
 var fever_timer: float = 0.0
 var fever_triggers: int = 0
+var captain_charge: float = 0.0
+var bonus_coins_collected: int = 0
 var active_piece: bool = false
 var is_game_over: bool = false
 var is_paused: bool = false
@@ -449,6 +453,8 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	fever_gauge = 0.0
 	fever_timer = 0.0
 	fever_triggers = 0
+	captain_charge = 0.0
+	bonus_coins_collected = 0
 	is_game_over = false
 	is_paused = false
 	awaiting_next_level = false
@@ -976,6 +982,14 @@ func resolve_board_cascades() -> Dictionary:
 				var center_p := sum_pos / float(maxi(1, matched.size()))
 				_vfx.spawn_floating_text(center_p, "+%d" % step_score, Color(1.0, 0.94, 0.36), _fs(38))
 
+		var cap_org := str(_perks.get("captain_organ", "heart"))
+		var has_cap_b := false
+		for mp_c in matched:
+			if str(get_cell(mp_c).get("organ", "")) == cap_org:
+				has_cap_b = true
+				break
+		captain_charge = clampf(captain_charge + (0.24 + float(cascades - 1) * 0.12) * (1.5 if has_cap_b else 1.0), 0.0, 1.0)
+
 		for mp in matched:
 			set_empty_cell(mp)
 		for tp in purified:
@@ -985,14 +999,76 @@ func resolve_board_cascades() -> Dictionary:
 
 	if cascades == 0:
 		match_streak = 0
-	elif total_organs > 0 and not _recording_anim:
-		_haptic(26 if cascades >= 2 else 15)
+	else:
+		if cascades >= 2 or total_organs >= 4:
+			bonus_coins_collected += 14
+			bonus_coins_spawned.emit(14, _board_center())
+			if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+				_vfx.spawn_hype_callout(_board_center() - Vector2(0, 60), clampi(maxi(cascades, total_organs - 2), 1, 5), "×%d" % maxi(cascades, match_streak))
+		if total_organs > 0 and not _recording_anim:
+			_haptic(26 if cascades >= 2 else 15)
 
 	return {
 		"cascades": cascades,
 		"total_cleared": total_organs,
 		"toxins_cleared": total_toxins,
 		"score_gained": score_gained
+	}
+
+
+func can_cast_captain_ultimate() -> bool:
+	return not is_game_over and not is_paused and not awaiting_next_level and _anim_queue.is_empty() and captain_charge >= 0.999
+
+
+func cast_captain_ultimate() -> Dictionary:
+	if not can_cast_captain_ultimate():
+		return {"cast": false}
+	captain_charge = 0.0
+	cancel_active_gesture()
+
+	var cleared_tox := 0
+	var cleared_cells := 0
+	# 1. Vaporize ALL Toxin blocks across the entire 6x12 board!
+	for r in range(ROWS):
+		for c in range(COLS):
+			var p := Vector2i(c, r)
+			if str(get_cell(p).get("kind", "empty")) == "toxin":
+				set_empty_cell(p)
+				cleared_tox += 1
+				cleared_cells += 1
+	# 2. Vaporize the bottom-most 2 rows with Golden Detox Cross-Lasers!
+	for r in [ROWS - 2, ROWS - 1]:
+		for c in range(COLS):
+			var p := Vector2i(c, r)
+			if str(get_cell(p).get("kind", "empty")) != "empty":
+				set_empty_cell(p)
+				cleared_cells += 1
+		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+			_vfx.spawn_electric_arc(_cell_center(Vector2i(0, r)), _cell_center(Vector2i(COLS - 1, r)), Color(1.0, 0.92, 0.34))
+
+	apply_gravity()
+	toxins_cleared += cleared_tox
+	organs_cleared += maxi(0, cleared_cells - cleared_tox)
+	var ult_pts := int(round(float(300 + cleared_cells * 38 + cleared_tox * 140) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
+	score += ult_pts
+	bonus_coins_collected += 16
+	bonus_coins_spawned.emit(16, _board_center())
+
+	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
+		_vfx.spawn_cross_beam(_cell_center(Vector2i(COLS / 2, ROWS - 2)), Rect2(board_origin, board_pixel_size), Color(1.0, 0.90, 0.28))
+		_vfx.spawn_hype_callout(_board_center(), 4)
+
+	if score >= level_target_score and not is_game_over:
+		_trigger_level_complete()
+
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return {
+		"cast": true,
+		"cells_cleared": cleared_cells,
+		"toxins_cleared": cleared_tox,
+		"score_gained": ult_pts
 	}
 
 

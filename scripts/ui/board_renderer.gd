@@ -20,6 +20,7 @@ const TILE_TEXTURE_PATHS := {
 	"muscle_happy": "res://assets/sprites/tiles/organ_muscle_happy.png",
 	"care": "res://assets/sprites/tiles/special_care.png",
 	"bloom": "res://assets/sprites/tiles/special_bloom.png",
+	"capsule": "res://assets/sprites/tiles/special_golden_capsule.png",
 	"overload": "res://assets/sprites/tiles/special_overload.png",
 	"overload_soda": "res://assets/sprites/tiles/special_overload_soda.png",
 	"overload_snack": "res://assets/sprites/tiles/special_overload_snack.png",
@@ -991,10 +992,24 @@ func _draw() -> void:
 			for p in _active_chain:
 				pts.append(cell_center(p))
 			var glow_c := line_col
-			glow_c.a = 0.34
+			glow_c.a = 0.36
 			draw_polyline(pts, glow_c, maxf(18.0, float(cell_px) * 0.30), true)
-			draw_polyline(pts, Color(1, 1, 1, 0.90), maxf(11.0, float(cell_px) * 0.19), true)
+			draw_polyline(pts, Color(1, 1, 1, 0.92), maxf(11.0, float(cell_px) * 0.19), true)
 			draw_polyline(pts, line_col, maxf(7.0, float(cell_px) * 0.12), true)
+			# Crackling golden lightning zig-zag along closed Nadi Loop circuits!
+			if is_loop and not GameManager.is_reduce_motion():
+				var bolt_pts := PackedVector2Array()
+				for bi in range(pts.size() - 1):
+					var a_pt := pts[bi]
+					var b_pt := pts[bi + 1]
+					var perp := Vector2(-(b_pt.y - a_pt.y), b_pt.x - a_pt.x).normalized()
+					bolt_pts.append(a_pt)
+					var mid1 := a_pt.lerp(b_pt, 0.34) + perp * (sin(_anim_time * 34.0 + float(bi) * 2.1) * 10.0)
+					var mid2 := a_pt.lerp(b_pt, 0.68) - perp * (cos(_anim_time * 38.0 + float(bi) * 1.7) * 10.0)
+					bolt_pts.append(mid1)
+					bolt_pts.append(mid2)
+				bolt_pts.append(pts[pts.size() - 1])
+				draw_polyline(bolt_pts, Color(1.0, 0.98, 0.66, 0.95), 4.2, true)
 
 		# Live Elastic Finger-Follow Ribbon from last organ to touch tip!
 		if _live_drag_active and not is_loop:
