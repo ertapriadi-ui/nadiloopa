@@ -57,10 +57,10 @@ const TILE_TEXTURE_PATHS := {
 	"overload_smoke": "res://assets/sprites/tiles/special_overload_smoke.png"
 }
 
-const HARD_DROP_DURATION: float = 0.14
-const SHATTER_DURATION: float = 0.28
-const FALL_DURATION: float = 0.24
-const CYCLE_DURATION: float = 0.16
+const HARD_DROP_DURATION: float = 0.09
+const SHATTER_DURATION: float = 0.19
+const FALL_DURATION: float = 0.16
+const CYCLE_DURATION: float = 0.10
 const FEVER_DURATION_SEC: float = 8.0
 
 var grid: Array = []
@@ -1337,26 +1337,26 @@ func _recompute_geometry() -> void:
 		return
 	var avail := _board_canvas.size
 	if avail.x < 60.0 or avail.y < 60.0:
-		avail = Vector2(980.0, 1240.0)
-	var fever_strip_h := 60.0
-	var next_panel_w := 158.0
-	var side_panel_reserve := next_panel_w + 18.0
-	var usable_w := maxf(180.0, avail.x - side_panel_reserve - 24.0)
-	var usable_h := maxf(320.0, avail.y - 28.0 - fever_strip_h)
+		avail = Vector2(1010.0, 1460.0)
+	var fever_strip_h := 56.0
+	var next_panel_w := 164.0
+	var side_panel_reserve := next_panel_w + 14.0
+	var usable_w := maxf(180.0, avail.x - side_panel_reserve - 10.0)
+	var usable_h := maxf(320.0, avail.y - 14.0 - fever_strip_h)
 	cell_px = maxi(28, int(floor(minf(usable_w / float(COLS), usable_h / float(ROWS)))))
 	board_pixel_size = Vector2(float(cell_px * COLS), float(cell_px * ROWS))
-	var total_w := board_pixel_size.x + 16.0 + next_panel_w
+	var total_w := board_pixel_size.x + 14.0 + next_panel_w
 	var total_block_h := fever_strip_h + board_pixel_size.y
-	var start_x := maxf(10.0, floor((avail.x - total_w) * 0.5))
-	var start_y := maxf(10.0, floor((avail.y - total_block_h) * 0.5))
+	var start_x := maxf(6.0, floor((avail.x - total_w) * 0.5))
+	var start_y := maxf(6.0, floor((avail.y - total_block_h) * 0.5))
 	board_origin = Vector2(start_x, start_y + fever_strip_h)
 	_fever_bar_rect = Rect2(
-		Vector2(start_x - 6.0, start_y + 2.0),
-		Vector2(total_w + 12.0, 46.0)
+		Vector2(start_x - 4.0, start_y + 2.0),
+		Vector2(total_w + 8.0, 46.0)
 	)
-	var next_h := float(cell_px * 3) + 84.0
+	var next_h := float(cell_px * 3) + 90.0
 	_next_box_rect = Rect2(
-		Vector2(board_origin.x + board_pixel_size.x + 16.0, board_origin.y),
+		Vector2(board_origin.x + board_pixel_size.x + 14.0, board_origin.y),
 		Vector2(next_panel_w, next_h)
 	)
 
@@ -1495,12 +1495,14 @@ func _draw_board_canvas() -> void:
 		next_font_px,
 		Color(1.0, 0.95, 0.68)
 	)
-	var preview_sz := minf(104.0, float(cell_px) * 0.88)
+	var preview_sz := minf(122.0, float(cell_px) * 0.94)
+	var rm_blk := _is_reduce_motion()
 	for ni in range(mini(3, next_organs.size())):
 		var tex: Texture2D = _textures.get(next_organs[ni] + "_happy", _textures.get(next_organs[ni], null))
 		if tex != null:
 			var nx := _next_box_rect.position.x + (_next_box_rect.size.x - preview_sz) * 0.5
-			var ny := _next_box_rect.position.y + 56.0 + float(ni) * (preview_sz + 8.0)
+			var nbob := (sin(_anim_time * 4.8 + float(ni) * 0.85) * 2.5) if not rm_blk else 0.0
+			var ny := _next_box_rect.position.y + 56.0 + float(ni) * (preview_sz + 8.0) + nbob
 			_board_canvas.draw_texture_rect(tex, Rect2(Vector2(nx, ny), Vector2(preview_sz, preview_sz)), false)
 
 	# Active Choreography Keyframe Rendering (HARD_DROP -> SHATTER -> FALL)
@@ -1592,7 +1594,7 @@ func _draw_board_canvas() -> void:
 					_draw_grid_snapshot_cell(fc, fcell, sc_f, 1.0)
 			return
 
-	# Normal Settled Blocks
+	# Normal Settled Blocks (Energetic 60 FPS staggered bounce & squash-stretch!)
 	for r in range(ROWS):
 		for c in range(COLS):
 			var p := Vector2i(c, r)
@@ -1600,9 +1602,16 @@ func _draw_board_canvas() -> void:
 			if str(cell.get("kind", "empty")) == "empty":
 				continue
 			var cc := _cell_center(p)
-			if not _is_reduce_motion() and str(cell.get("kind", "")) == "organ":
-				cc.y += sin(_anim_time * 2.3 + float(c) * 0.5 + float(r) * 0.4) * 1.3
-			_draw_grid_snapshot_cell(cc, cell, Vector2.ONE, 1.0)
+			var sc_idle := Vector2.ONE
+			if not rm_blk:
+				if str(cell.get("kind", "")) == "organ":
+					var ph := _anim_time * 4.5 + float(c) * 0.65 + float(r) * 0.45
+					cc.y += sin(ph) * 2.4
+					var sq_i := sin(ph) * 0.025
+					sc_idle = Vector2(1.0 - sq_i, 1.0 + sq_i)
+				else:
+					cc.x += sin(_anim_time * 9.5 + float(c + r)) * 1.4
+			_draw_grid_snapshot_cell(cc, cell, sc_idle, 1.0)
 
 	# Ghost Piece & Smooth Sub-Pixel Active Falling 3-Organ Stack!
 	if active_piece and not is_game_over:
@@ -1617,10 +1626,10 @@ func _draw_board_canvas() -> void:
 					_board_canvas.draw_rect(grect, Color(0.66, 1.0, 0.90, 0.68), false, 3.5)
 					_draw_sprite_at_center(gcenter, piece_organs[idx_g], Vector2.ONE * 0.92, 0.34, false)
 
-		var pulse_glow := 0.58 + 0.25 * sin(_anim_time * 6.0)
+		var pulse_glow := 0.58 + 0.25 * sin(_anim_time * 6.8)
 		var cycle_frac := 0.0
 		if _cycle_anim_t > 0.0:
-			var cdur := CYCLE_DURATION * (0.6 if _is_reduce_motion() else 1.0)
+			var cdur := CYCLE_DURATION * (0.6 if rm_blk else 1.0)
 			cycle_frac = clampf(_cycle_anim_t / maxf(0.01, cdur), 0.0, 1.0)
 
 		for idx_p in range(3):
@@ -1634,5 +1643,5 @@ func _draw_board_canvas() -> void:
 				var prect := Rect2(pcenter - Vector2(cell_px * 0.46, cell_px * 0.46), Vector2(cell_px * 0.92, cell_px * 0.92))
 				var vis_a := clampf((pcenter.y - (board_origin.y - float(cell_px) * 0.35)) / (float(cell_px) * 0.45), 0.0, 1.0)
 				_board_canvas.draw_rect(prect, Color(1.0, 0.94, 0.56, pulse_glow * vis_a), false, 4.0)
-				var cycle_sc := 1.0 + 0.08 * sin((1.0 - cycle_frac) * PI) if cycle_frac > 0.0 else 1.0
+				var cycle_sc := 1.0 + 0.10 * sin((1.0 - cycle_frac) * PI) if cycle_frac > 0.0 else (1.0 + 0.025 * sin(_anim_time * 6.5 + float(idx_p)) if not rm_blk else 1.0)
 				_draw_sprite_at_center(pcenter, piece_organs[idx_p], Vector2(cycle_sc, cycle_sc), vis_a, true)

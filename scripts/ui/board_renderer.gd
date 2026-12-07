@@ -253,14 +253,14 @@ func _recompute_geometry() -> void:
 		if psz.x > 50.0 and psz.y > 50.0:
 			avail = psz
 	_last_layout_size = avail
-	var usable_w := maxf(210.0, avail.x - 32.0)
-	var usable_h := maxf(360.0, avail.y - 32.0)
+	var usable_w := maxf(210.0, avail.x - 12.0)
+	var usable_h := maxf(360.0, avail.y - 14.0)
 	cell_px = int(floor(minf(usable_w / float(BoardState.COLS), usable_h / float(BoardState.ROWS))))
 	cell_px = maxi(24, cell_px)
 	board_pixel_size = Vector2(float(cell_px * BoardState.COLS), float(cell_px * BoardState.ROWS))
 	board_origin = Vector2(
-		maxf(8.0, floor((avail.x - board_pixel_size.x) * 0.5)),
-		maxf(16.0, floor((avail.y - board_pixel_size.y) * 0.5))
+		maxf(4.0, floor((avail.x - board_pixel_size.x) * 0.5)),
+		maxf(6.0, floor((avail.y - board_pixel_size.y) * 0.5))
 	)
 
 
@@ -408,10 +408,10 @@ func _update_selection_visuals() -> void:
 		if not is_instance_valid(node):
 			continue
 		var is_sel := selected_ids.has(tid)
-		var target_sc := Vector2.ONE * (1.20 if tid == ep_id else (1.13 if is_sel else 1.0))
+		var target_sc := Vector2.ONE * (1.24 if tid == ep_id else (1.15 if is_sel else 1.0))
 		if smooth_scale and node.scale.distance_to(target_sc) > 0.01:
 			var tw := node.create_tween()
-			tw.tween_property(node, "scale", target_sc, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			tw.tween_property(node, "scale", target_sc, 0.08).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		else:
 			node.scale = target_sc
 		node.z_index = 4 if tid == ep_id else (2 if is_sel else 0)
@@ -459,7 +459,7 @@ func _create_tile_node(cell: Dictionary) -> Control:
 	root.set_meta("base_organ", organ)
 	root.set_meta("tex_key", tex_key)
 
-	var sprite_px := float(cell_px) * 0.95
+	var sprite_px := float(cell_px) * 0.97
 	var tr := TextureRect.new()
 	tr.name = "Sprite"
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -550,8 +550,8 @@ func animate_turn_resolution(result: Dictionary, on_finished: Callable) -> void:
 		_pulse_overlay.queue_redraw()
 
 	var reduce := GameManager.is_reduce_motion()
-	var clear_dur := 0.12 if reduce else 0.28
-	var drop_dur := 0.12 if reduce else 0.28
+	var clear_dur := 0.10 if reduce else 0.20
+	var drop_dur := 0.10 if reduce else 0.19
 
 	var organ_kind := str(result.get("organ", "heart"))
 	var is_large := bool(result.get("is_large_match", false))
@@ -860,7 +860,7 @@ func _process(delta: float) -> void:
 
 	if _victory_dance:
 		_victory_dance_time += delta
-		var base_y_v := -float(cell_px) * 0.475
+		var base_y_v := -float(cell_px) * 0.485
 		for tid in _tile_nodes.keys():
 			var node: Control = _tile_nodes[tid]
 			if not is_instance_valid(node) or str(node.get_meta("kind", "")) == "obstacle":
@@ -875,11 +875,11 @@ func _process(delta: float) -> void:
 				sp.rotation = 0.0
 				sp.scale = Vector2.ONE * 1.06
 			else:
-				var hop := absf(sin(_victory_dance_time * 7.0 + float(c) * 0.7)) * float(cell_px) * 0.14
-				var sway := sin(_victory_dance_time * 5.5 + float(c) * 0.9 + float(r) * 0.5)
+				var hop := absf(sin(_victory_dance_time * 8.2 + float(c) * 0.7)) * float(cell_px) * 0.16
+				var sway := sin(_victory_dance_time * 6.5 + float(c) * 0.9 + float(r) * 0.5)
 				sp.position.y = base_y_v - hop
-				sp.rotation = sway * 0.18
-				var sq := 1.08 + 0.08 * sin(_victory_dance_time * 11.0 + float(c + r) * 0.8)
+				sp.rotation = sway * 0.19
+				var sq := 1.08 + 0.09 * sin(_victory_dance_time * 12.0 + float(c + r) * 0.8)
 				sp.scale = Vector2(sq, 2.16 - sq)
 		return
 
@@ -895,22 +895,32 @@ func _process(delta: float) -> void:
 	if GameManager.is_reduce_motion():
 		return
 
-	var amp := clampf(float(cell_px) * 0.018, 0.8, 2.2)
-	var base_y := -float(cell_px) * 0.475
+	var amp := clampf(float(cell_px) * 0.044, 2.2, 6.4)
+	var base_y := -float(cell_px) * 0.485
 	for tid in _tile_nodes.keys():
 		var node: Control = _tile_nodes[tid]
-		if not is_instance_valid(node) or str(node.get_meta("kind", "")) == "obstacle":
+		if not is_instance_valid(node):
+			continue
+		var tk := str(node.get_meta("kind", ""))
+		if tk == "obstacle":
 			continue
 		var sp := node.get_node_or_null("Sprite") as Control
 		if sp == null:
 			continue
 		var c := int(node.get_meta("col", 0))
 		var r := int(node.get_meta("row", 0))
-		var phase := _anim_time * 2.5 + float(c) * 0.55 + float(r) * 0.35
-		sp.position.y = base_y + sin(phase) * amp
-		sp.rotation = 0.0
-		var sq := 1.0 + sin(phase * 1.2) * 0.022
-		sp.scale = Vector2(sq, 2.0 - sq)
+		if tk == "overload":
+			var vph := _anim_time * 7.4 + float(c) * 0.9 + float(r) * 0.7
+			sp.position.y = base_y + sin(vph) * (amp * 0.65)
+			sp.rotation = sin(vph * 1.15) * 0.075
+			var vsq := 1.0 + sin(vph * 1.6) * 0.045
+			sp.scale = Vector2(vsq, 2.0 - vsq)
+		else:
+			var phase := _anim_time * 4.8 + float(c) * 0.65 + float(r) * 0.45
+			sp.position.y = base_y - absf(sin(phase)) * amp
+			sp.rotation = sin(phase * 0.82) * 0.062
+			var sq := 1.0 + sin(phase * 1.35) * 0.048
+			sp.scale = Vector2(sq, 2.0 - sq)
 
 
 func _preview_tag_style(tag: String, is_loop: bool) -> Array:

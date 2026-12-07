@@ -13,9 +13,9 @@ const COLS: int = 8
 const ROWS: int = 11 # Rows 0..9 active hex arena, Row 10 = lower danger line
 const ROW_SIN60: float = 0.8660254
 const SHOTS_PER_PUSH: int = 7
-const PROJECTILE_SPEED_PX: float = 1850.0
-const POP_SHATTER_DURATION: float = 0.28
-const SWAP_ORBIT_DURATION: float = 0.22
+const PROJECTILE_SPEED_PX: float = 2480.0
+const POP_SHATTER_DURATION: float = 0.19
+const SWAP_ORBIT_DURATION: float = 0.14
 const FEVER_DURATION_SEC: float = 8.0
 const AIM_PREVIEW_HEIGHT_RATIO: float = 0.42
 const ORGANS: Array[String] = ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
@@ -1324,9 +1324,9 @@ func _recompute_geometry() -> void:
 	var avail := _board_canvas.size
 	if avail.x < 60.0 or avail.y < 60.0:
 		avail = Vector2(980.0, 1320.0)
-	var fever_strip_h := 64.0
-	var usable_w := maxf(240.0, avail.x - 28.0)
-	var usable_h := maxf(360.0, avail.y - 32.0 - fever_strip_h)
+	var fever_strip_h := 62.0
+	var usable_w := maxf(240.0, avail.x - 12.0)
+	var usable_h := maxf(360.0, avail.y - 18.0 - fever_strip_h)
 	var total_h_units := 1.0 + float(ROWS - 1) * ROW_SIN60 + 1.95
 	bubble_d = maxf(28.0, floor(minf(usable_w / (float(COLS) + 0.5), usable_h / total_h_units)))
 	arena_size = Vector2((float(COLS) + 0.5) * bubble_d, total_h_units * bubble_d)
@@ -1480,9 +1480,11 @@ func _draw_arena() -> void:
 				var jsq := 1.0 + 0.06 * sin((1.0 - jt) * PI * 2.0) * jt
 				sc_v = Vector2(jsq, 2.0 - jsq)
 			elif not _is_reduce_motion():
-				var ph := _anim_time * 2.3 + float(c) * 0.5 + float(r) * 0.4
-				draw_p.y += sin(ph) * 1.4
-			_draw_bubble_at(draw_p, org, bubble_d * 0.95, false, sc_v, 1.0)
+				var ph := _anim_time * 4.6 + float(c) * 0.58 + float(r) * 0.44
+				draw_p.y += sin(ph) * 3.4
+				var bsq := 1.0 + 0.038 * sin(ph * 1.25)
+				sc_v = Vector2(bsq, 2.0 - bsq)
+			_draw_bubble_at(draw_p, org, bubble_d * 0.98, false, sc_v, 1.0)
 
 	# Active Popping Bubbles (Stage 1 swell -> Stage 2 shockwave burst!)
 	for pb in _popping_bubbles:

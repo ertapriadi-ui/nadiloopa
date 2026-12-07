@@ -2,7 +2,7 @@
   "en": {
     "APP_TITLE": "NADILOOPA",
     "APP_SUBTITLE": "Pulse Puzzle Sanctuary",
-    "APP_WORKING_TAG": "v3.8.0 • 8 Complete Games • 100 Stages",
+    "APP_WORKING_TAG": "v3.9.0 • 8 Complete Games • 100 Stages",
     "DIFF_TITLE": "Difficulty & Grid Size",
     "DIFF_EASY": "EASY\n5×7",
     "DIFF_MEDIUM": "MEDIUM\n6×9",
@@ -518,12 +518,15 @@
     "ARCADE_NEXT_DESC_MERGE": "Level {next}: Purify jar clutter & reach {target} pts with livelier Toxin challenges!",
     "ARCADE_NEXT_DESC_SORT": "Level {next}: Purify {tubes} organ tubes with Toxin-sealed lab glassware!",
     "ARCADE_NEXT_DESC_MEMORY": "Level {next}: Open & match all {pairs} card pairs ({grid}) against Boss {next}!",
-    "ARCADE_NEXT_DESC_ENDLESS": "Wave {next}: +{moves} Bonus Moves & tougher hazard spawn cadence!"
+    "ARCADE_NEXT_DESC_ENDLESS": "Wave {next}: +{moves} Bonus Moves & tougher hazard spawn cadence!",
+    "MENU_STORYWORKS_TITLE": "✨ dr. Erta STORYWORKS",
+    "MENU_STORYWORKS_SUB": "Stories to Read. Worlds to Play.",
+    "MENU_STORYWORKS_PLAY": "▶ Cover & Video"
   },
   "id": {
     "APP_TITLE": "NADILOOPA",
     "APP_SUBTITLE": "Suaka Teka-Teki Denyut",
-    "APP_WORKING_TAG": "v3.8.0 • 8 Gim Lengkap • 100 Tahap",
+    "APP_WORKING_TAG": "v3.9.0 • 8 Gim Lengkap • 100 Tahap",
     "DIFF_TITLE": "Tingkat & Luas Kotak",
     "DIFF_EASY": "MUDAH\n5×7",
     "DIFF_MEDIUM": "SEDANG\n6×9",
@@ -1039,6 +1042,9 @@
     "ARCADE_NEXT_DESC_MERGE": "Level {next}: Toples dirapikan & capai {target} poin dengan tantangan Racun lebih aktif!",
     "ARCADE_NEXT_DESC_SORT": "Level {next}: Murnikan {tubes} tabung organ dengan tantangan segel Racun!",
     "ARCADE_NEXT_DESC_MEMORY": "Level {next}: Buka & cocokkan seluruh {pairs} pasang kartu ({grid}) lawan Boss {next}!",
-    "ARCADE_NEXT_DESC_ENDLESS": "Gelombang {next}: +{moves} Langkah Bonus & tantangan rintangan lebih padat!"
+    "ARCADE_NEXT_DESC_ENDLESS": "Gelombang {next}: +{moves} Langkah Bonus & tantangan rintangan lebih padat!",
+    "MENU_STORYWORKS_TITLE": "✨ dr. Erta STORYWORKS",
+    "MENU_STORYWORKS_SUB": "Stories to Read. Worlds to Play.",
+    "MENU_STORYWORKS_PLAY": "▶ Cover & Video"
   }
 }

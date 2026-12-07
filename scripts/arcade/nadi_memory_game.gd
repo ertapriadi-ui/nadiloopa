@@ -9,8 +9,8 @@ signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: flo
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
-const PEEK_DURATION_SEC: float = 2.2
-const MISMATCH_HOLD_SEC: float = 0.68
+const PEEK_DURATION_SEC: float = 2.0
+const MISMATCH_HOLD_SEC: float = 0.52
 const MISMATCH_HP_COST: int = 8
 const HEAL_BONUS_HP: int = 20
 const FEVER_DURATION_SEC: float = 8.0
@@ -399,7 +399,7 @@ func setup_game(seed_val: int = 0) -> void:
 func _get_wave_dimensions(wave_num: int) -> Vector2i:
 	var w := maxi(1, wave_num)
 	if w <= 2:
-		return Vector2i(4, 3) # 12 cards = 6 pairs
+		return Vector2i(3, 4) # 12 cards = 6 pairs (portrait-filling XL cards!)
 	if w <= 4:
 		return Vector2i(4, 4) # 16 cards = 8 pairs
 	if w <= 7:
@@ -603,7 +603,7 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String) -> Di
 			"from": p_mid,
 			"to": _boss_portrait_rect.get_center(),
 			"elapsed": 0.0,
-			"duration": 0.24,
+			"duration": 0.17,
 			"sprite": sprite
 		})
 		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
@@ -798,12 +798,12 @@ func advance_animations(delta: float) -> void:
 		if phase_timer <= 0.0:
 			_complete_mismatch_step()
 
-	# Smooth 3D horizontal flip interpolation (0 = face down, 1 = face up)
+	# Snappy 3D horizontal flip interpolation (0 = face down, 1 = face up, ~80ms!)
 	for c in cards:
 		var target_f := 1.0 if (bool(c["face_up"]) or bool(c["matched"])) else 0.0
 		var cur_f := float(c["flip_vis"])
 		if absf(cur_f - target_f) > 0.005:
-			c["flip_vis"] = move_toward(cur_f, target_f, delta * 6.2)
+			c["flip_vis"] = move_toward(cur_f, target_f, delta * 12.5)
 			needs_draw = true
 
 	for i in range(_projectiles.size() - 1, -1, -1):
@@ -875,19 +875,23 @@ func _recompute_geometry() -> void:
 	if avail.x < 60.0 or avail.y < 60.0:
 		avail = Vector2(980.0, 1480.0)
 
-	var pad_x := 24.0
-	_fever_bar_rect = Rect2(Vector2(pad_x, 8.0), Vector2(avail.x - pad_x * 2.0, 44.0))
-	_boss_box_rect = Rect2(Vector2(pad_x, 60.0), Vector2(avail.x - pad_x * 2.0, 224.0))
-	_boss_portrait_rect = Rect2(Vector2(_boss_box_rect.position.x + 18.0, _boss_box_rect.position.y + 18.0), Vector2(188.0, 188.0))
+	var pad_x := 16.0
+	_fever_bar_rect = Rect2(Vector2(pad_x, 6.0), Vector2(avail.x - pad_x * 2.0, 46.0))
+	_boss_box_rect = Rect2(Vector2(pad_x, 58.0), Vector2(avail.x - pad_x * 2.0, 242.0))
+	_boss_portrait_rect = Rect2(Vector2(_boss_box_rect.position.x + 16.0, _boss_box_rect.position.y + 18.0), Vector2(206.0, 206.0))
 
-	var grid_top := _boss_box_rect.end.y + 18.0
-	var grid_avail_h := maxf(260.0, avail.y - grid_top - 14.0)
+	var grid_top := _boss_box_rect.end.y + 16.0
+	var grid_avail_h := maxf(260.0, avail.y - grid_top - 12.0)
 	var grid_avail_w := maxf(260.0, avail.x - pad_x * 2.0)
 	var gap := 14.0
 	var cw := floorf((grid_avail_w - float(cols - 1) * gap) / float(cols))
 	var ch := floorf((grid_avail_h - float(rows - 1) * gap) / float(rows))
-	var side := minf(cw, ch)
-	var card_sz := Vector2(side, minf(ch, side * 1.12))
+	var card_w := minf(cw, ch * 1.12)
+	var card_h := clampf(ch, card_w * 0.90, card_w * 1.40)
+	if float(rows) * card_h + float(rows - 1) * gap > grid_avail_h:
+		card_h = ch
+		card_w = minf(cw, card_h * 1.12)
+	var card_sz := Vector2(card_w, card_h)
 
 	var total_w := float(cols) * card_sz.x + float(cols - 1) * gap
 	var total_h := float(rows) * card_sz.y + float(rows - 1) * gap
@@ -905,7 +909,7 @@ func _draw_bar(rect: Rect2, ratio: float, fill_col: Color, label_txt: String) ->
 		var fw := (rect.size.x - 6.0) * clampf(ratio, 0.0, 1.0)
 		_board_canvas.draw_style_box(_make_panel_box(fill_col, 11, Color.TRANSPARENT, 0, 0, 0), Rect2(rect.position + Vector2(3, 3), Vector2(maxf(12.0, fw), rect.size.y - 6.0)))
 	if _font_bold != null:
-		var fs_b := _fs(23)
+		var fs_b := _fs(24)
 		var ty := rect.position.y + rect.size.y * 0.5 + float(fs_b) * 0.34
 		_board_canvas.draw_string_outline(_font_bold, Vector2(rect.position.x, ty), label_txt, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, fs_b, 5, Color(0.02, 0.08, 0.10, 0.95))
 		_board_canvas.draw_string(_font_bold, Vector2(rect.position.x, ty), label_txt, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, fs_b, Color.WHITE)
@@ -914,6 +918,7 @@ func _draw_bar(rect: Rect2, ratio: float, fill_col: Color, label_txt: String) ->
 func _draw_canvas() -> void:
 	if _card_rects.size() != cards.size():
 		_recompute_geometry()
+	var reduce := _is_reduce_motion()
 
 	# 1. Fever Strip
 	var fever_on := is_fever_active()
@@ -925,30 +930,31 @@ func _draw_canvas() -> void:
 	var b_idx := (wave - 1) % BOSS_ROSTER.size()
 	var b_info: Dictionary = BOSS_ROSTER[b_idx]
 	var b_tint: Color = b_info["tint"]
-	var boss_sb := _make_panel_box(Color(0.10, 0.14, 0.24, 0.90), 26, Color(1.0, 0.90, 0.32, 0.98) if fever_on else b_tint, 4, 0, 0)
+	var boss_sb := _make_panel_box(Color(0.10, 0.14, 0.24, 0.92), 26, Color(1.0, 0.90, 0.32, 0.98) if fever_on else b_tint, 4, 0, 0)
 	_board_canvas.draw_style_box(boss_sb, _boss_box_rect)
 
-	var shake_x := sin(_anim_time * 48.0) * 9.0 * (_boss_hit_flash / 0.26) if _boss_hit_flash > 0.0 else 0.0
-	var port_r := Rect2(_boss_portrait_rect.position + Vector2(shake_x, 0.0), _boss_portrait_rect.size)
-	_board_canvas.draw_style_box(_make_panel_box(Color(0.18, 0.08, 0.14, 0.92), 20, b_tint, 3, 0, 0), port_r)
+	var boss_bob_y := 0.0 if reduce else sin(_anim_time * 4.6) * 5.0
+	var shake_x := sin(_anim_time * 54.0) * 11.0 * (_boss_hit_flash / 0.26) if _boss_hit_flash > 0.0 else (0.0 if reduce else cos(_anim_time * 2.8) * 2.5)
+	var port_r := Rect2(_boss_portrait_rect.position + Vector2(shake_x, boss_bob_y), _boss_portrait_rect.size)
+	_board_canvas.draw_style_box(_make_panel_box(Color(0.18, 0.08, 0.14, 0.94), 22, b_tint, 3, 0, 0), port_r)
 	if b_idx < _boss_textures.size() and _boss_textures[b_idx] != null:
-		var mod_b := Color(1.6, 1.2, 1.2, 1.0) if _boss_hit_flash > 0.0 else Color.WHITE
-		_board_canvas.draw_texture_rect(_boss_textures[b_idx], port_r.grow(-6.0), false, mod_b)
+		var mod_b := Color(1.65, 1.2, 1.2, 1.0) if _boss_hit_flash > 0.0 else Color.WHITE
+		_board_canvas.draw_texture_rect(_boss_textures[b_idx], port_r.grow(-5.0), false, mod_b)
 
 	var bars_x := _boss_portrait_rect.end.x + 18.0
 	var bars_w := _boss_box_rect.end.x - bars_x - 18.0
 	var boss_name := _loc_tr(str(b_info["name_key"]))
-	var boss_bar_r := Rect2(Vector2(bars_x, _boss_box_rect.position.y + 24.0), Vector2(bars_w, 54.0))
-	var hp_bar_r := Rect2(Vector2(bars_x, _boss_box_rect.position.y + 94.0), Vector2(bars_w, 52.0))
+	var boss_bar_r := Rect2(Vector2(bars_x, _boss_box_rect.position.y + 26.0), Vector2(bars_w, 58.0))
+	var hp_bar_r := Rect2(Vector2(bars_x, _boss_box_rect.position.y + 100.0), Vector2(bars_w, 56.0))
 	_draw_bar(boss_bar_r, float(boss_hp) / float(maxi(1, boss_max_hp)), Color(0.88, 0.24, 0.28), _loc_tr("MEMORY_BOSS_LABEL", {"wave": wave, "name": boss_name, "hp": boss_hp, "max": boss_max_hp}))
 	_draw_bar(hp_bar_r, float(pulse_hp) / 100.0, Color(0.12, 0.72, 0.46), _loc_tr("MEMORY_PULSE_LABEL", {"hp": pulse_hp}))
 
 	if phase == "peek" and _font_bold != null:
 		var peek_txt := _loc_tr("MEMORY_PEEK_BANNER", {"sec": "%.1f" % maxf(0.0, phase_timer)})
-		_board_canvas.draw_string_outline(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(24), 5, Color(0.02, 0.08, 0.10, 0.95))
-		_board_canvas.draw_string(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(24), Color(1.0, 0.94, 0.44))
+		_board_canvas.draw_string_outline(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(25), 5, Color(0.02, 0.08, 0.10, 0.95))
+		_board_canvas.draw_string(_font_bold, Vector2(bars_x, _boss_box_rect.end.y - 22.0), peek_txt, HORIZONTAL_ALIGNMENT_CENTER, bars_w, _fs(25), Color(1.0, 0.94, 0.44))
 
-	# 3. XL 3D Synapse Cards
+	# 3. XL 3D Synapse Cards (Snappy Pop-Flip + Lively Idle Bounce!)
 	for i in range(cards.size()):
 		if i >= _card_rects.size():
 			break
@@ -956,38 +962,41 @@ func _draw_canvas() -> void:
 		var cd: Dictionary = cards[i]
 		var fv := float(cd["flip_vis"])
 		var is_matched := bool(cd["matched"])
+		var flip_pop := 1.0 + (0.12 * sin(fv * PI) if not reduce else 0.0)
+		var idle_y := 0.0 if reduce else (sin(_anim_time * 5.2 + float(i) * 0.65) * (4.0 if is_matched else 2.2))
 		# Horizontal 3D flip width compression around card center
 		var fold_w := maxf(0.06, absf(fv * 2.0 - 1.0))
-		var draw_w := cr.size.x * fold_w
-		var draw_r := Rect2(Vector2(cr.get_center().x - draw_w * 0.5, cr.position.y), Vector2(draw_w, cr.size.y))
+		var draw_w := cr.size.x * fold_w * flip_pop
+		var draw_h := cr.size.y * flip_pop
+		var cc_base := cr.get_center() + Vector2(0.0, idle_y)
+		var draw_r := Rect2(cc_base - Vector2(draw_w * 0.5, draw_h * 0.5), Vector2(draw_w, draw_h))
 
 		if fv < 0.5:
-			# Rich Royal-Teal & Gold Medallion Card Back (unmistakably distinct from face-up organ tiles!)
-			var back_sb := _make_panel_box(Color(0.06, 0.28, 0.36, 0.97), 22, Color(0.96, 0.84, 0.44, 0.96), 4, 0, 0)
-			back_sb.border_width_bottom = 9
+			var back_sb := _make_panel_box(Color(0.06, 0.28, 0.36, 0.97), 24, Color(0.96, 0.84, 0.44, 0.96), 4, 0, 0)
+			back_sb.border_width_bottom = 10
 			_board_canvas.draw_style_box(back_sb, draw_r)
 			if fold_w > 0.32:
-				var med_r := minf(draw_w, cr.size.y) * 0.26
+				var med_r := minf(draw_w, draw_h) * 0.27
 				var cc := draw_r.get_center()
 				_board_canvas.draw_circle(cc, med_r, Color(0.10, 0.42, 0.50, 0.95))
-				_board_canvas.draw_arc(cc, med_r, 0.0, TAU, 28, Color(0.98, 0.86, 0.42, 0.92), 3.5)
+				_board_canvas.draw_arc(cc, med_r, 0.0, TAU, 28, Color(0.98, 0.86, 0.42, 0.92), 3.8)
 				if _font_bold != null:
-					var q_fs := maxi(24, int(round(med_r * 1.25)))
+					var q_fs := maxi(26, int(round(med_r * 1.28)))
 					_board_canvas.draw_string_outline(_font_bold, Vector2(draw_r.position.x, cc.y + float(q_fs) * 0.36), "?", HORIZONTAL_ALIGNMENT_CENTER, draw_r.size.x, q_fs, 6, Color(0.03, 0.14, 0.18, 0.95))
 					_board_canvas.draw_string(_font_bold, Vector2(draw_r.position.x, cc.y + float(q_fs) * 0.36), "?", HORIZONTAL_ALIGNMENT_CENTER, draw_r.size.x, q_fs, Color(1.0, 0.94, 0.58))
 		else:
-			# Crisp Cream-Ivory Face-Up Card with Huge Organ / Salad / Fruit Art!
-			var face_bg := Color(0.88, 1.0, 0.92, 0.94) if is_matched else Color(0.995, 0.99, 0.96, 0.98)
+			var face_bg := Color(0.88, 1.0, 0.92, 0.95) if is_matched else Color(0.995, 0.99, 0.96, 0.98)
 			var face_bd := Color(0.18, 0.82, 0.54, 0.98) if is_matched else Color(0.96, 0.78, 0.32, 0.96)
-			var face_sb := _make_panel_box(face_bg, 22, face_bd, 4, 0, 0)
-			face_sb.border_width_bottom = 9
+			var face_sb := _make_panel_box(face_bg, 24, face_bd, 4, 0, 0)
+			face_sb.border_width_bottom = 10
 			_board_canvas.draw_style_box(face_sb, draw_r)
 
 			var sp_k := str(cd["sprite"])
 			var lookup := (sp_k + "_happy") if _textures.has(sp_k + "_happy") else sp_k
 			var f_tex: Texture2D = _textures.get(lookup, _textures.get(sp_k, null))
 			if f_tex != null:
-				var icon_h := minf(cr.size.x, cr.size.y) * 0.82
+				var icon_pulse := 1.0 if reduce else (1.0 + 0.045 * sin(_anim_time * 6.0 + float(i) * 0.8))
+				var icon_h := minf(cr.size.x, cr.size.y) * 0.88 * flip_pop * icon_pulse
 				var isz := Vector2(icon_h * fold_w, icon_h)
 				_board_canvas.draw_texture_rect(f_tex, Rect2(draw_r.get_center() - isz * 0.5, isz), false)
 
@@ -995,5 +1004,5 @@ func _draw_canvas() -> void:
 	for pr in _projectiles:
 		var t_p := clampf(float(pr["elapsed"]) / maxf(0.01, float(pr["duration"])), 0.0, 1.0)
 		var pos_p := (pr["from"] as Vector2).lerp(pr["to"] as Vector2, t_p * t_p)
-		_board_canvas.draw_circle(pos_p, 26.0, Color(1.0, 0.92, 0.32, 0.85))
-		_board_canvas.draw_circle(pos_p, 15.0, Color.WHITE)
+		_board_canvas.draw_circle(pos_p, 30.0, Color(1.0, 0.92, 0.32, 0.88))
+		_board_canvas.draw_circle(pos_p, 17.0, Color.WHITE)

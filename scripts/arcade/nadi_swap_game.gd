@@ -49,10 +49,10 @@ const TILE_TEXTURE_PATHS := {
 	"care": "res://assets/sprites/tiles/special_care.png"
 }
 
-const SWAP_DURATION: float = 0.24
-const BOUNCE_DURATION: float = 0.28
-const SHATTER_DURATION: float = 0.30
-const FALL_DURATION: float = 0.26
+const SWAP_DURATION: float = 0.16
+const BOUNCE_DURATION: float = 0.18
+const SHATTER_DURATION: float = 0.20
+const FALL_DURATION: float = 0.17
 const COMBO_WINDOW_SEC: float = 3.2
 const FEVER_DURATION_SEC: float = 8.0
 const MAX_SIM_STEP: float = 0.02
@@ -1889,9 +1889,9 @@ func _recompute_geometry() -> void:
 	var avail := _board_canvas.size
 	if avail.x < 60.0 or avail.y < 60.0:
 		avail = Vector2(980.0, 1280.0)
-	var fever_strip_h := 66.0
-	var usable_w := maxf(210.0, avail.x - 28.0)
-	var usable_h := maxf(270.0, avail.y - 36.0 - fever_strip_h)
+	var fever_strip_h := 64.0
+	var usable_w := maxf(210.0, avail.x - 12.0)
+	var usable_h := maxf(270.0, avail.y - 20.0 - fever_strip_h)
 	cell_px = maxi(30, int(floor(minf(usable_w / float(COLS), usable_h / float(ROWS)))))
 	board_pixel_size = Vector2(float(cell_px * COLS), float(cell_px * ROWS))
 	var total_block_h := fever_strip_h + board_pixel_size.y
@@ -2100,9 +2100,9 @@ func _draw_board_canvas() -> void:
 				offset = -_drag_live_offset * 0.34
 				sc_idle = Vector2.ONE * 0.96
 			elif not _is_reduce_motion():
-				var ph := _anim_time * (3.2 if is_fever_active() else 2.4) + float(c) * 0.55 + float(r) * 0.38
-				offset.y = sin(ph) * (2.2 if is_fever_active() else 1.6)
-				var br := 1.0 + 0.016 * sin(ph * 1.15)
+				var ph := _anim_time * (5.6 if is_fever_active() else 4.6) + float(c) * 0.62 + float(r) * 0.44
+				offset.y = -absf(sin(ph)) * (5.0 if is_fever_active() else 3.8)
+				var br := 1.0 + 0.042 * sin(ph * 1.28)
 				sc_idle = Vector2(br, 2.0 - br)
 
 			var happy := is_fever_active() or (p == selected_cell) or (str(cell.get("special", "")) != "") or (p in hint_pair) or (p == _drag_neighbor_cell)

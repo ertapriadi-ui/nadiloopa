@@ -11,7 +11,7 @@ signal level_completed(cleared_level: int, current_score: int, next_level: int, 
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
 const TUBE_CAP: int = 4
-const POUR_DURATION: float = 0.22
+const POUR_DURATION: float = 0.15
 const FEVER_DURATION_SEC: float = 8.0
 const ORGANS: Array[String] = ["kidneys", "liver", "heart", "lungs", "brain", "stomach", "muscle"]
 const TOXIN_SPRITES: Array[String] = ["overload", "overload_soda", "overload_snack", "overload_smoke"]
@@ -1155,31 +1155,32 @@ func _recompute_geometry() -> void:
 		avail = Vector2(980.0, 1460.0)
 
 	var fever_h := 56.0
-	_fever_bar_rect = Rect2(Vector2(28.0, 12.0), Vector2(avail.x - 56.0, 46.0))
+	_fever_bar_rect = Rect2(Vector2(22.0, 10.0), Vector2(avail.x - 44.0, 46.0))
 
 	var n := maxi(1, tubes.size())
-	var rows_n := 1 if n <= 5 else 2
+	var rows_n := 1 if n <= 4 else 2
 	var row1_cnt := n if rows_n == 1 else int(ceil(float(n) * 0.5))
 	var row2_cnt := n - row1_cnt
 
 	var max_cols := maxi(row1_cnt, row2_cnt)
-	var usable_w := avail.x - 48.0
-	var usable_h := avail.y - fever_h - 64.0
-	var tube_w := clampf((usable_w - float(max_cols - 1) * 20.0) / float(max_cols), 88.0, 152.0)
-	var max_tube_h := (usable_h - (68.0 if rows_n == 2 else 0.0)) / float(rows_n)
-	_icon_px = minf(tube_w - 18.0, (max_tube_h - 36.0) / float(TUBE_CAP))
-	var tube_h := _icon_px * float(TUBE_CAP) + 32.0
+	var usable_w := avail.x - 28.0
+	var usable_h := avail.y - fever_h - 48.0
+	var row_gap := 58.0 if rows_n == 2 else 0.0
+	var tube_w := clampf((usable_w - float(maxi(0, max_cols - 1)) * 22.0) / float(max_cols), 96.0, 236.0)
+	var max_tube_h := (usable_h - row_gap) / float(rows_n)
+	_icon_px = minf(tube_w - 18.0, (max_tube_h - 32.0) / float(TUBE_CAP))
+	var tube_h := _icon_px * float(TUBE_CAP) + 30.0
 	tube_w = _icon_px + 22.0
 
-	var block_h := float(rows_n) * tube_h + (68.0 if rows_n == 2 else 0.0)
-	var base_y := fever_h + 38.0 + maxf(16.0, (usable_h - block_h) * 0.5)
+	var block_h := float(rows_n) * tube_h + row_gap
+	var base_y := fever_h + 26.0 + maxf(12.0, (usable_h - block_h) * 0.5)
 
 	for r_idx in range(rows_n):
 		var cnt := row1_cnt if r_idx == 0 else row2_cnt
 		var offset_idx := 0 if r_idx == 0 else row1_cnt
 		var row_w := float(cnt) * tube_w + float(maxi(0, cnt - 1)) * 24.0
 		var sx := floorf((avail.x - row_w) * 0.5)
-		var sy := base_y + float(r_idx) * (tube_h + 68.0)
+		var sy := base_y + float(r_idx) * (tube_h + row_gap)
 		for c_i in range(cnt):
 			var _t_id := offset_idx + c_i
 			_tube_rects.append(Rect2(Vector2(sx + float(c_i) * (tube_w + 24.0), sy), Vector2(tube_w, tube_h)))
@@ -1201,17 +1202,18 @@ func _is_slot_in_flight(tube_idx: int, slot_idx: int) -> bool:
 	return false
 
 
-func _draw_organ_icon(center: Vector2, key: String, px: float, happy: bool = false) -> void:
+func _draw_organ_icon(center: Vector2, key: String, px: float, happy: bool = false, scale_mult: float = 1.0) -> void:
 	var lookup := (key + "_happy") if (happy and _textures.has(key + "_happy")) else key
 	var tex: Texture2D = _textures.get(lookup, _textures.get(key, null))
 	if tex != null:
-		var sz := Vector2(px * 0.94, px * 0.94)
+		var sz := Vector2(px * 0.96 * scale_mult, px * 0.96 * scale_mult)
 		_board_canvas.draw_texture_rect(tex, Rect2(center - sz * 0.5, sz), false)
 
 
 func _draw_canvas() -> void:
 	if _tube_rects.size() != tubes.size():
 		_recompute_geometry()
+	var reduce := _is_reduce_motion()
 
 	# 1. Fever Strip
 	var fever_on := is_fever_active()
@@ -1230,7 +1232,7 @@ func _draw_canvas() -> void:
 		_board_canvas.draw_string(_font_bold, Vector2(_fever_bar_rect.position.x, ty), ltxt, HORIZONTAL_ALIGNMENT_CENTER, _fever_bar_rect.size.x, fs_s, Color(1.0, 0.98, 0.76) if fever_on else Color(0.92, 1.0, 0.96))
 
 	# 2. 3D Crystal Detox Tubes + Valid Target Arrows
-	var bounce_y := 5.0 * sin(_anim_time * 6.5) if not _is_reduce_motion() else 0.0
+	var bounce_y := 9.0 * absf(sin(_anim_time * 8.4)) if not reduce else 0.0
 	for i in range(tubes.size()):
 		var tr := _tube_rects[i]
 		var t_arr: Array = tubes[i]
@@ -1257,23 +1259,23 @@ func _draw_canvas() -> void:
 		var bw := 6 if (is_sel or is_valid_dest or is_pure) else 4
 		t_sb.border_width_left = bw
 		t_sb.border_width_right = bw
-		t_sb.border_width_bottom = 10
+		t_sb.border_width_bottom = 11
 		t_sb.border_width_top = 2
-		t_sb.corner_radius_bottom_left = 30
-		t_sb.corner_radius_bottom_right = 30
-		t_sb.corner_radius_top_left = 10
-		t_sb.corner_radius_top_right = 10
+		t_sb.corner_radius_bottom_left = 34
+		t_sb.corner_radius_bottom_right = 34
+		t_sb.corner_radius_top_left = 12
+		t_sb.corner_radius_top_right = 12
 		t_sb.shadow_size = 12
 		t_sb.shadow_color = Color(0.01, 0.06, 0.08, 0.35)
 		t_sb.shadow_offset = Vector2(0, 5)
 		_board_canvas.draw_style_box(t_sb, tr)
 
 		# Top Glass Rim Lip
-		var lip_rect := Rect2(Vector2(tr.position.x - 6.0, tr.position.y - 6.0), Vector2(tr.size.x + 12.0, 12.0))
+		var lip_rect := Rect2(Vector2(tr.position.x - 6.0, tr.position.y - 6.0), Vector2(tr.size.x + 12.0, 13.0))
 		_board_canvas.draw_style_box(_make_panel_box(bd_c.lightened(0.20), 6, bd_c, 2, 0, 0), lip_rect)
 
 		# Specular vertical glass reflection strip
-		_board_canvas.draw_rect(Rect2(tr.position.x + 8.0, tr.position.y + 12.0, 9.0, tr.size.y - 34.0), Color(1.0, 1.0, 1.0, 0.14), true)
+		_board_canvas.draw_rect(Rect2(tr.position.x + 9.0, tr.position.y + 12.0, 10.0, tr.size.y - 34.0), Color(1.0, 1.0, 1.0, 0.15), true)
 
 		# Determine lifted top-run when tube is selected
 		var top_run_start := t_arr.size()
@@ -1289,9 +1291,16 @@ func _draw_canvas() -> void:
 			if _drag_moved and is_sel and s_i == t_arr.size() - 1:
 				continue
 			var sc := _slot_center(i, s_i)
+			var sc_mult := 1.0
 			if is_sel and s_i >= top_run_start:
-				sc.y -= 34.0 + bounce_y
-			_draw_organ_icon(sc, str(t_arr[s_i]), _icon_px, is_pure or is_sel or fever_on)
+				sc.y -= 36.0 + bounce_y
+				sc_mult = 1.09 if reduce else (1.07 + 0.04 * sin(_anim_time * 10.0))
+			elif not reduce:
+				var bob_ph := _anim_time * 4.8 + float(i) * 0.85 + float(s_i) * 0.65
+				sc.y += sin(bob_ph) * (4.2 if is_pure else 2.8)
+				sc.x += cos(bob_ph * 0.7) * 1.4
+				sc_mult = 1.0 + 0.035 * sin(bob_ph * 1.2)
+			_draw_organ_icon(sc, str(t_arr[s_i]), _icon_px, is_pure or is_sel or fever_on, sc_mult)
 
 		# Valid Target Emerald Downward Arrow Badge above Destination Tube!
 		if is_valid_dest and _font_bold != null:

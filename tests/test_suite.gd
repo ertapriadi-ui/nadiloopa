@@ -51,6 +51,7 @@ func _process(_delta: float) -> bool:
 	_test_v361_anti_freeze_touch_release_and_modal_state_audit()
 	_test_v37_organ_perks_difficulty_revive_archive_and_circuit()
 	_test_v38_zero_board_shift_full_memory_and_arcade_level_up()
+	_test_v39_storyworks_boot_snappy_animations_and_xl_scaling()
 	_test_endless_and_daily_modes()
 	_test_all_100_levels_and_simulations()
 
@@ -1203,7 +1204,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.8.0", "App version is 3.8.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "3.9.0", "App version is 3.9.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -1563,9 +1564,9 @@ func _test_smooth_animations_and_xl_readability() -> void:
 	var sw_res: Dictionary = sw.call("try_swap", Vector2i(2, 4), Vector2i(2, 5), false)
 	_assert_true(bool(sw_res.get("valid", false)), "Animated Nadi Swap registers valid 3-match swap")
 	_assert_eq(str(sw.call("get_active_anim_phase")), "swap", "Nadi Swap begins in smooth tile-swapping phase (not instant jump)")
-	sw.call("advance_animations", 0.25)
+	sw.call("advance_animations", 0.18)
 	_assert_eq(str(sw.call("get_active_anim_phase")), "shatter", "Nadi Swap transitions from swap into visible shatter phase")
-	sw.call("advance_animations", 0.31)
+	sw.call("advance_animations", 0.21)
 	_assert_eq(str(sw.call("get_active_anim_phase")), "fall", "Nadi Swap transitions from shatter into smooth gravity fall phase")
 	for _step_i in range(12):
 		sw.call("advance_animations", 0.20)
@@ -1733,7 +1734,7 @@ func _test_v33_concurrent_swap_skill_shooter_and_fever() -> void:
 	sw.set("moves_left", 10)
 
 	sw.call("try_swap", Vector2i(2, 5), Vector2i(2, 4), false) # moves_left -> 9
-	sw.call("advance_animations", 0.18) # Swap #1 is 0.06s away from landing
+	sw.call("advance_animations", 0.11) # Swap #1 is 0.05s away from landing (SWAP_DURATION=0.16s)
 	var steal_sw2: Dictionary = sw.call("try_swap", Vector2i(6, 5), Vector2i(6, 4), false) # moves_left -> 8
 	_assert_true(bool(steal_sw2.get("valid", false)), "Second swap starts validly before row-4 laser fires")
 	_assert_eq(int(sw.get("moves_left")), 8, "Both swaps initially deduct 1 move each (10 -> 8)")
@@ -2249,8 +2250,8 @@ func _test_v36_intro_cinematic_icons_and_polished_menu() -> void:
 	# 1. Full-Screen Cold-Boot Poster & 3D Android Icon Suite Verification
 	_assert_eq(
 		str(ProjectSettings.get_setting("application/boot_splash/image")),
-		"res://assets/backgrounds/boot_poster_1080x2400.png",
-		"Boot splash uses full-screen 1080x2400 key-art poster instead of tiny 192px icon"
+		"res://assets/intro/storyworks_boot_1080x2400.png",
+		"Boot splash uses official dr. Erta STORYWORKS 1080x2400 full-screen boot cover"
 	)
 	_assert_eq(
 		int(ProjectSettings.get_setting("application/boot_splash/stretch_mode")),
@@ -2999,6 +3000,164 @@ func _test_v38_zero_board_shift_full_memory_and_arcade_level_up() -> void:
 	for p in [tmp_save, tmp_bak]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _test_v39_storyworks_boot_snappy_animations_and_xl_scaling() -> void:
+	# 1. Official dr. Erta STORYWORKS SOP Cold-Boot & Asset Verification
+	_assert_eq(
+		str(ProjectSettings.get_setting("application/run/main_scene")),
+		"res://scenes/boot_splash.tscn",
+		"Main entry scene is official dr. Erta STORYWORKS boot_splash.tscn"
+	)
+	_assert_eq(
+		Color(ProjectSettings.get_setting("application/boot_splash/bg_color")),
+		Color(0, 0, 0, 1),
+		"Android native boot_splash/bg_color is pure #000000 black for zero-flash handoff"
+	)
+	_assert_true(ResourceLoader.exists("res://assets/intro/storyworks_intro.ogv"), "Official storyworks_intro.ogv exists")
+	var vstream := load("res://assets/intro/storyworks_intro.ogv")
+	_assert_true(vstream is VideoStream, "storyworks_intro.ogv loads cleanly as Godot 4 VideoStream")
+
+	var cover_tex: Texture2D = load("res://assets/intro/storyworks_cover_9x16.jpg")
+	_assert_true(cover_tex != null, "Official Dr. Erta Storyworks 9:16 cover loads cleanly")
+	if cover_tex != null:
+		_assert_eq(Vector2i(cover_tex.get_width(), cover_tex.get_height()), Vector2i(1080, 1920), "Storyworks cover is exact 1080x1920 9:16 HD")
+
+	var boot_tex: Texture2D = load("res://assets/intro/storyworks_boot_1080x2400.png")
+	_assert_true(boot_tex != null, "Official 1080x2400 Storyworks boot cover loads cleanly")
+	if boot_tex != null:
+		_assert_eq(Vector2i(boot_tex.get_width(), boot_tex.get_height()), Vector2i(1080, 2400), "Storyworks boot image is exact 1080x2400")
+
+	# 2. BootSplash 0.80s Skip Lock & Overlay Playback Contract
+	var boot_packed: PackedScene = load("res://scenes/boot_splash.tscn")
+	_assert_true(boot_packed != null, "scenes/boot_splash.tscn loads cleanly")
+	var boot_inst: Control = boot_packed.instantiate()
+	boot_inst.set("is_overlay_mode", true)
+	boot_inst.size = Vector2(1080, 2400)
+	root.add_child(boot_inst)
+	boot_inst.call("start_playback")
+	_assert_true(boot_inst.visible and not bool(boot_inst.get("_exiting")), "BootSplash overlay playback starts visible")
+
+	var tap_ev := InputEventScreenTouch.new()
+	tap_ev.index = 0
+	tap_ev.pressed = true
+	tap_ev.position = Vector2(540, 1200)
+	boot_inst.set("_elapsed", 0.30)
+	boot_inst.call("_input", tap_ev)
+	_assert_true(not bool(boot_inst.get("_exiting")), "BootSplash enforces 0.80s skip lock against accidental early tap")
+
+	boot_inst.set("_elapsed", 0.95)
+	boot_inst.call("_input", tap_ev)
+	_assert_true(bool(boot_inst.get("_exiting")) or not boot_inst.visible, "BootSplash skips cleanly on tap after 0.80s")
+	boot_inst.queue_free()
+
+	# 3. Front Main Page dr. Erta STORYWORKS Cover Card, Interactive Video Showcase & 60 FPS Icon Motion
+	var tmp_save := "user://test_v39_storyworks_xl.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.data = _save_mgr.create_default_data()
+	_save_mgr.set_setting("welcome_seen", true)
+	_save_mgr.set_setting("intro_cinematic_seen_v36", true)
+	_save_mgr.set_setting("reduce_motion", false)
+
+	var boot_gd: GDScript = load("res://scripts/ui/boot_splash.gd")
+	boot_gd.set("has_played_boot_video", false)
+
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+	main_inst.call("show_screen", "menu")
+
+	var btn_sw: Button = main_inst.get("_btn_menu_storyworks_cover")
+	_assert_true(btn_sw != null and btn_sw.visible, "Front Main Page displays interactive dr. Erta STORYWORKS Cover & Video Card")
+	if btn_sw != null:
+		_assert_true(btn_sw.custom_minimum_size.y >= 104.0, "Storyworks Front-Page Cover Card is large & prominent (>=104px tall)")
+		btn_sw.pressed.emit()
+		var sw_ov: Control = main_inst.get("_storyworks_overlay")
+		_assert_true(sw_ov != null and sw_ov.visible, "Tapping Storyworks Front-Page Cover Card launches official opening video overlay")
+		if sw_ov != null:
+			sw_ov.call("force_skip_now")
+			_assert_true(not sw_ov.visible, "Skipping Storyworks video overlay returns cleanly to Main Menu")
+
+	# Verify 60 FPS staggered bounce & tilt on Main Menu game icons
+	main_inst.call("_process", 0.21)
+	var menu_icons: Dictionary = main_inst.get("_mode_card_icons")
+	var chain_ic: Control = menu_icons.get("chain", null)
+	_assert_true(chain_ic != null and (chain_ic.scale.distance_to(Vector2.ONE) > 0.001 or absf(chain_ic.rotation) > 0.001), "Main Menu game icons animate with lively 60 FPS bounce & tilt")
+
+	# 4. Large-Screen (1080x2400) Viewport-Filling Proportions & Snappy Animation Speeds Across All Games
+	# 4a. Nadi Memory: 3x4 portrait XL grid on Wave 1 + snappy flip & mismatch hold
+	var g_mem: Control = main_inst.call("start_arcade_mode", "memory", 39001)
+	var mem_cv: Control = g_mem.get("_board_canvas")
+	mem_cv.size = Vector2(1024, 1860)
+	g_mem.call("_recompute_geometry")
+	_assert_eq(Vector2i(int(g_mem.get("cols")), int(g_mem.get("rows"))), Vector2i(3, 4), "Nadi Memory Wave 1 uses tall-screen 3x4 portrait layout (12 XL cards)")
+	var mem_rects: Array = g_mem.get("_card_rects")
+	_assert_eq(mem_rects.size(), 12, "Nadi Memory computes 12 XL card rectangles")
+	var mem_r0: Rect2 = mem_rects[0]
+	_assert_true(mem_r0.size.x >= 310.0 and mem_r0.size.y >= 350.0, "Nadi Memory Wave 1 cards fill tall screen generously (>=310x350 px)")
+	var mem_consts: Dictionary = (g_mem.get_script() as GDScript).get_script_constant_map()
+	_assert_true(float(mem_consts.get("MISMATCH_HOLD_SEC", 1.0)) <= 0.55, "Nadi Memory mismatch hold tightened for snappy pacing")
+
+	# 4b. Nadi Sort: 2-row spacious crystal tubes (6 tubes = 3x2, >=215px wide) + fast 0.15s pour
+	var g_sort: Control = main_inst.call("start_arcade_mode", "sort", 39002)
+	var sort_cv: Control = g_sort.get("_board_canvas")
+	sort_cv.size = Vector2(1024, 1860)
+	g_sort.call("_recompute_geometry")
+	var t_rects: Array = g_sort.get("_tube_rects")
+	_assert_eq(t_rects.size(), 6, "Nadi Sort Wave 1 renders 6 crystal tubes in 3x2 portrait grid")
+	var tr0: Rect2 = t_rects[0]
+	var tr3: Rect2 = t_rects[3]
+	_assert_true(tr3.position.y > tr0.position.y + 400.0, "Nadi Sort 6 tubes use spacious 2-row portrait layout on tall screens")
+	_assert_true(tr0.size.x >= 215.0 and float(g_sort.get("_icon_px")) >= 190.0, "Nadi Sort crystal tubes & organ icons are +50% larger (>=215px tube, >=190px icon)")
+	var sort_consts: Dictionary = (g_sort.get_script() as GDScript).get_script_constant_map()
+	_assert_true(float(sort_consts.get("POUR_DURATION", 1.0)) <= 0.16, "Nadi Sort pour animation is snappy (<=0.16s)")
+
+	# 4c. Nadi Merge: Tall XL Sanctuary Jar (>=960x1400 px) + snappy gravity/drop cooldown
+	var g_merge: Control = main_inst.call("start_arcade_mode", "merge", 39003)
+	var merge_cv: Control = g_merge.get("_board_canvas")
+	merge_cv.size = Vector2(1024, 1680)
+	g_merge.call("_recompute_geometry")
+	var jrect: Rect2 = g_merge.get("jar_rect")
+	_assert_true(jrect.size.x >= 960.0 and jrect.size.y >= 1400.0, "Nadi Merge Sanctuary Jar expands to fill tall 1080x2400 screen (>=960x1400 px)")
+	var merge_consts: Dictionary = (g_merge.get_script() as GDScript).get_script_constant_map()
+	_assert_true(float(merge_consts.get("DROP_COOLDOWN_SEC", 1.0)) <= 0.32 and float(merge_consts.get("GRAVITY_PX", 0.0)) >= 2100.0, "Nadi Merge drop physics & cooldown are fast and responsive")
+
+	# 4d. Nadi Fit: Edge-to-edge 8x8 board (cell_px >= 122) + larger tray preview blocks
+	var g_fit: Control = main_inst.call("start_arcade_mode", "fit", 39004)
+	var fit_cv: Control = g_fit.get("_board_canvas")
+	fit_cv.size = Vector2(1024, 1560)
+	g_fit.call("_recompute_geometry")
+	_assert_true(int(g_fit.get("cell_px")) >= 122, "Nadi Fit 8x8 board scales edge-to-edge on 1080px screen (cell_px >= 122)")
+
+	# 4e. Nadi Swap, Nadi Block & Nadi Shooter snappy animation constants & board width
+	var g_swap: Control = main_inst.call("start_arcade_mode", "swap", 39005)
+	var swap_cv: Control = g_swap.get("_board_canvas")
+	swap_cv.size = Vector2(1024, 1520)
+	g_swap.call("_recompute_geometry")
+	var swap_consts: Dictionary = (g_swap.get_script() as GDScript).get_script_constant_map()
+	_assert_true(int(g_swap.get("cell_px")) >= 122 and float(swap_consts.get("SWAP_DURATION", 1.0)) <= 0.17, "Nadi Swap scales edge-to-edge with snappy <=0.17s swap")
+
+	var g_blk: Control = main_inst.call("start_arcade_mode", "block", 39006)
+	var blk_consts: Dictionary = (g_blk.get_script() as GDScript).get_script_constant_map()
+	_assert_true(float(blk_consts.get("HARD_DROP_DURATION", 1.0)) <= 0.10 and float(blk_consts.get("CYCLE_DURATION", 1.0)) <= 0.11, "Nadi Block hard-drop & cycle animations are snappy")
+
+	var g_sht: Control = main_inst.call("start_arcade_mode", "shooter", 39007)
+	var sht_consts: Dictionary = (g_sht.get_script() as GDScript).get_script_constant_map()
+	_assert_true(float(sht_consts.get("PROJECTILE_SPEED_PX", 0.0)) >= 2400.0 and float(sht_consts.get("POP_SHATTER_DURATION", 1.0)) <= 0.20, "Nadi Shooter projectile & pop animations are snappy")
+
+	main_inst.queue_free()
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
 
 
 
