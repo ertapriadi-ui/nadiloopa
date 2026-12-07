@@ -222,6 +222,15 @@ var _lbl_arc_lvup_fact_body: Label
 var _btn_arc_lvup_next: Button
 var _btn_arc_lvup_menu: Button
 var _lvup_is_endless_chain: bool = false
+var _lvup_dance_sprites: Array[TextureRect] = []
+var _lvup_dance_time: float = 0.0
+
+var _tex_storyworks_cover: Texture2D
+var _btn_menu_storyworks_cover: Button
+var _lbl_storyworks_title: Label
+var _lbl_storyworks_sub: Label
+var _lbl_storyworks_play: Label
+var _storyworks_overlay: Control
 
 # 1-Page Illustrated Pre-Game Tutorial Modal widgets
 var _modal_mode_guide: PanelContainer
@@ -433,6 +442,11 @@ func _ready() -> void:
 
 	if _skip_splash or DisplayServer.get_name() == "headless":
 		show_screen("menu")
+	elif BootSplash.has_played_boot_video:
+		if not bool(SaveManager.get_setting("welcome_seen", false)):
+			show_screen("welcome")
+		else:
+			show_screen("menu")
 	else:
 		play_intro_cinematic()
 
@@ -443,6 +457,13 @@ func play_intro_cinematic() -> void:
 		_intro_player.play_intro()
 
 
+func play_storyworks_cover_video() -> void:
+	if not is_instance_valid(_storyworks_overlay):
+		return
+	AudioManager.stop_music()
+	_storyworks_overlay.call("start_playback")
+
+
 func _load_resources() -> void:
 	_font_reg = load("res://assets/fonts/Inter-Regular.ttf") if ResourceLoader.exists("res://assets/fonts/Inter-Regular.ttf") else ThemeDB.fallback_font
 	_font_bold = load("res://assets/fonts/Inter-SemiBold.ttf") if ResourceLoader.exists("res://assets/fonts/Inter-SemiBold.ttf") else ThemeDB.fallback_font
@@ -451,6 +472,7 @@ func _load_resources() -> void:
 	_tex_bg_hero_avengers = _safe_tex(BG_HERO_AVENGERS_PATH)
 	_tex_logo_3d = _safe_tex("res://assets/ui/logo_nadiloopa_3d.png")
 	_tex_welcome_banner = _safe_tex("res://assets/ui/banner_welcome_heroes.png")
+	_tex_storyworks_cover = _safe_tex("res://assets/intro/storyworks_cover_9x16.jpg")
 	_tex_bg_game = _safe_tex(BG_GAME_PATH)
 	for ch_i in range(1, 11):
 		var ch_path := "res://assets/backgrounds/chapters/bg_ch%02d.jpg" % ch_i
@@ -654,6 +676,19 @@ func _build_ui() -> void:
 	_build_splash_screen(self)
 	_build_modals()
 
+	var sw_script: GDScript = load("res://scripts/ui/boot_splash.gd")
+	if sw_script != null:
+		_storyworks_overlay = sw_script.new()
+		_storyworks_overlay.name = "StoryworksCoverVideoOverlay"
+		_storyworks_overlay.set("is_overlay_mode", true)
+		_storyworks_overlay.visible = false
+		_storyworks_overlay.z_index = 90
+		_storyworks_overlay.connect("finished_playback", func():
+			if _current_screen == "menu":
+				AudioManager.play_music("menu")
+		)
+		add_child(_storyworks_overlay)
+
 
 func _build_splash_screen(parent: Control) -> void:
 	_screen_splash = Control.new()
@@ -815,8 +850,8 @@ func _build_welcome_screen(parent: Control) -> void:
 func _make_numbered_mode_btn(mode_key: String, num_idx: int, icon_tex: Texture2D, bg: Color, hover_bg: Color) -> Button:
 	var b := Button.new()
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.custom_minimum_size = Vector2(0, 106)
-	_style_button(b, bg, hover_bg, Color.WHITE, 32, 22, 10, 6)
+	b.custom_minimum_size = Vector2(0, 114)
+	_style_button(b, bg, hover_bg, Color.WHITE, 33, 22, 10, 6)
 
 	# Top specular 3D candy-glass highlight strip
 	var gloss := Panel.new()
@@ -825,10 +860,10 @@ func _make_numbered_mode_btn(mode_key: String, num_idx: int, icon_tex: Texture2D
 	gloss.offset_left = 8
 	gloss.offset_right = -8
 	gloss.offset_top = 4
-	gloss.offset_bottom = 26
+	gloss.offset_bottom = 28
 	gloss.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var gsb := StyleBoxFlat.new()
-	gsb.bg_color = Color(1.0, 1.0, 1.0, 0.17)
+	gsb.bg_color = Color(1.0, 1.0, 1.0, 0.18)
 	gsb.set_corner_radius_all(14)
 	gloss.add_theme_stylebox_override("panel", gsb)
 	b.add_child(gloss)
@@ -844,15 +879,16 @@ func _make_numbered_mode_btn(mode_key: String, num_idx: int, icon_tex: Texture2D
 	b.add_child(hb)
 
 	var left_holder := Control.new()
-	left_holder.custom_minimum_size = Vector2(82, 84)
+	left_holder.custom_minimum_size = Vector2(88, 90)
 	left_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	left_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(left_holder)
 
 	var ic := TextureRect.new()
-	ic.custom_minimum_size = Vector2(76, 76)
-	ic.size = Vector2(76, 76)
-	ic.position = Vector2(6, 6)
+	ic.custom_minimum_size = Vector2(84, 84)
+	ic.size = Vector2(84, 84)
+	ic.position = Vector2(5, 5)
+	ic.pivot_offset = Vector2(42, 42)
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	ic.texture = icon_tex
@@ -876,14 +912,14 @@ func _make_numbered_mode_btn(mode_key: String, num_idx: int, icon_tex: Texture2D
 	txt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(txt_vb)
 
-	var lbl_t := _make_label("", 33, Color.WHITE, true, HORIZONTAL_ALIGNMENT_LEFT)
+	var lbl_t := _make_label("", 34, Color.WHITE, true, HORIZONTAL_ALIGNMENT_LEFT)
 	lbl_t.clip_text = true
 	lbl_t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl_t.add_theme_color_override("font_outline_color", Color(0.02, 0.08, 0.12, 0.90))
 	lbl_t.add_theme_constant_override("outline_size", 6)
 	txt_vb.add_child(lbl_t)
 
-	var lbl_s := _make_label("", 25, Color(1.0, 0.96, 0.78), true, HORIZONTAL_ALIGNMENT_LEFT)
+	var lbl_s := _make_label("", 26, Color(1.0, 0.96, 0.78), true, HORIZONTAL_ALIGNMENT_LEFT)
 	lbl_s.clip_text = true
 	lbl_s.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl_s.add_theme_color_override("font_outline_color", Color(0.02, 0.08, 0.12, 0.84))
@@ -1030,13 +1066,75 @@ func _build_menu_screen(parent: Control) -> void:
 	var pass_center := CenterContainer.new()
 	hero_vb.add_child(pass_center)
 	_btn_menu_pass_pill = Button.new()
-	_btn_menu_pass_pill.custom_minimum_size = Vector2(680, 54)
-	_style_button(_btn_menu_pass_pill, Color(0.12, 0.10, 0.32, 0.92), Color(0.20, 0.16, 0.46, 0.96), Color(1.0, 0.94, 0.58), 27, 22, 18, 5)
+	_btn_menu_pass_pill.custom_minimum_size = Vector2(680, 52)
+	_style_button(_btn_menu_pass_pill, Color(0.12, 0.10, 0.32, 0.92), Color(0.20, 0.16, 0.46, 0.96), Color(1.0, 0.94, 0.58), 26, 22, 18, 4)
 	_btn_menu_pass_pill.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_open_pass_modal()
 	)
 	pass_center.add_child(_btn_menu_pass_pill)
+
+	# Official dr. Erta STORYWORKS Front Cover & Opening Video Showcase Card!
+	var sw_center := CenterContainer.new()
+	hero_vb.add_child(sw_center)
+	_btn_menu_storyworks_cover = Button.new()
+	_btn_menu_storyworks_cover.name = "BtnStoryworksCover"
+	_btn_menu_storyworks_cover.custom_minimum_size = Vector2(820, 108)
+	_style_button(_btn_menu_storyworks_cover, Color(0.03, 0.08, 0.18, 0.94), Color(0.06, 0.14, 0.28, 0.98), Color.WHITE, 26, 24, 14, 6)
+	_btn_menu_storyworks_cover.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		play_storyworks_cover_video()
+	)
+	sw_center.add_child(_btn_menu_storyworks_cover)
+
+	var sw_hb := HBoxContainer.new()
+	sw_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sw_hb.offset_left = 14
+	sw_hb.offset_right = -14
+	sw_hb.offset_top = 6
+	sw_hb.offset_bottom = -8
+	sw_hb.add_theme_constant_override("separation", 14)
+	sw_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_btn_menu_storyworks_cover.add_child(sw_hb)
+
+	var sw_cover_frame := PanelContainer.new()
+	sw_cover_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sw_cover_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw_cover_frame.add_theme_stylebox_override("panel", _make_box(Color(0.01, 0.03, 0.08, 1.0), 12, Color(1.0, 0.86, 0.36, 0.98), 2, 2, 2))
+	sw_hb.add_child(sw_cover_frame)
+
+	var sw_thumb := TextureRect.new()
+	sw_thumb.custom_minimum_size = Vector2(62, 88)
+	sw_thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sw_thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	sw_thumb.texture = _tex_storyworks_cover if _tex_storyworks_cover != null else _tex_icon
+	sw_thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw_cover_frame.add_child(sw_thumb)
+
+	var sw_txt_vb := VBoxContainer.new()
+	sw_txt_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sw_txt_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sw_txt_vb.add_theme_constant_override("separation", 2)
+	sw_txt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw_hb.add_child(sw_txt_vb)
+
+	_lbl_storyworks_title = _make_label("✨ dr. Erta STORYWORKS", 29, Color(1.0, 0.90, 0.44), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_storyworks_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw_txt_vb.add_child(_lbl_storyworks_title)
+
+	_lbl_storyworks_sub = _make_label("Stories to Read. Worlds to Play.", 22, Color(0.88, 0.95, 1.0), true, HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_storyworks_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw_txt_vb.add_child(_lbl_storyworks_sub)
+
+	var sw_play_pill := PanelContainer.new()
+	sw_play_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sw_play_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw_play_pill.add_theme_stylebox_override("panel", _make_box(Color(0.86, 0.56, 0.08, 0.98), 16, Color(1.0, 0.92, 0.48, 0.98), 2, 14, 8))
+	sw_hb.add_child(sw_play_pill)
+
+	_lbl_storyworks_play = _make_label("▶ Cover & Video", 24, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_storyworks_play.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw_play_pill.add_child(_lbl_storyworks_play)
 
 	# Wide-Open Hero Organ vs. Villains Showcase Window!
 	var hero_spacer_bot := Control.new()
@@ -3092,15 +3190,23 @@ func _build_modals() -> void:
 
 	var lvup_mascots_hb := HBoxContainer.new()
 	lvup_mascots_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	lvup_mascots_hb.add_theme_constant_override("separation", 14)
+	lvup_mascots_hb.add_theme_constant_override("separation", 16)
 	lvup_vb.add_child(lvup_mascots_hb)
+	_lvup_dance_sprites.clear()
 	for m_org in ["heart_happy", "brain_happy", "lungs_happy", "liver_happy", "kidneys_happy"]:
+		var m_holder := Control.new()
+		m_holder.custom_minimum_size = Vector2(104, 114)
+		lvup_mascots_hb.add_child(m_holder)
 		var m_ic := TextureRect.new()
-		m_ic.custom_minimum_size = Vector2(88, 88)
+		m_ic.custom_minimum_size = Vector2(100, 100)
+		m_ic.size = Vector2(100, 100)
+		m_ic.position = Vector2(2, 12)
+		m_ic.pivot_offset = Vector2(50, 50)
 		m_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		m_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		m_ic.texture = _tile_icons.get(m_org, _tex_icon)
-		lvup_mascots_hb.add_child(m_ic)
+		m_holder.add_child(m_ic)
+		_lvup_dance_sprites.append(m_ic)
 
 	_lbl_arc_lvup_sub = _make_label("", 28, Color(0.06, 0.36, 0.28), true, HORIZONTAL_ALIGNMENT_CENTER)
 	_lbl_arc_lvup_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -4571,19 +4677,52 @@ func _process(delta: float) -> void:
 			if GameManager.play_state == GameManager.PlayState.READY:
 				SubscriptionManager.tick_active_gameplay(delta)
 
-	if _screen_menu != null and _screen_menu.visible and DisplayServer.get_name() != "headless":
+	if _screen_menu != null and _screen_menu.visible:
 		_menu_anim_time += delta
 		var t := _menu_anim_time
 		if GameManager.is_reduce_motion():
 			if is_instance_valid(_menu_logo_rect):
 				_menu_logo_rect.scale = Vector2.ONE
+			for mkey in _mode_card_icons.keys():
+				var mic: TextureRect = _mode_card_icons[mkey]
+				if is_instance_valid(mic):
+					mic.position.y = 5.0
+					mic.rotation = 0.0
+					mic.scale = Vector2.ONE
 		else:
 			if is_instance_valid(_menu_logo_rect):
 				_menu_logo_rect.pivot_offset = _menu_logo_rect.size * 0.5
-				var ls := 1.0 + 0.022 * sin(t * 2.4)
+				var ls := 1.0 + 0.032 * sin(t * 3.4)
 				_menu_logo_rect.scale = Vector2(ls, ls)
-			if is_instance_valid(_menu_fx_canvas):
+			var m_idx := 0
+			for mkey in _mode_card_icons.keys():
+				var mic: TextureRect = _mode_card_icons[mkey]
+				if is_instance_valid(mic):
+					var ph := t * 5.4 + float(m_idx) * 0.78
+					mic.position.y = 5.0 - absf(sin(ph)) * 6.5
+					mic.rotation = sin(ph * 0.75) * 0.11
+					var sc_m := 1.02 + 0.055 * sin(ph * 1.3)
+					mic.scale = Vector2(sc_m, 2.04 - sc_m)
+				m_idx += 1
+			if is_instance_valid(_menu_fx_canvas) and DisplayServer.get_name() != "headless":
 				_menu_fx_canvas.queue_redraw()
+
+	if _modal_arcade_level_up != null and _modal_arcade_level_up.visible and not _lvup_dance_sprites.is_empty():
+		_lvup_dance_time += delta
+		for i in range(_lvup_dance_sprites.size()):
+			var sp_lv: TextureRect = _lvup_dance_sprites[i]
+			if not is_instance_valid(sp_lv):
+				continue
+			if GameManager.is_reduce_motion():
+				sp_lv.position.y = 12.0
+				sp_lv.rotation = 0.0
+				sp_lv.scale = Vector2.ONE
+			else:
+				var ph_lv := _lvup_dance_time * 7.2 + float(i) * 0.76
+				sp_lv.position.y = 12.0 - absf(sin(ph_lv)) * 16.0
+				sp_lv.rotation = sin(ph_lv * 0.82) * 0.15
+				var sq_lv := 1.04 + 0.08 * sin(ph_lv * 1.4)
+				sp_lv.scale = Vector2(sq_lv, 2.08 - sq_lv)
 
 	if _modal_win != null and _modal_win.visible and not _win_dance_sprites.is_empty():
 		_win_dance_time += delta
@@ -4596,7 +4735,7 @@ func _process(delta: float) -> void:
 				sp.rotation = 0.0
 				sp.scale = Vector2.ONE
 			else:
-				var phase := _win_dance_time * 6.5 + float(i) * 0.72
+				var phase := _win_dance_time * 7.2 + float(i) * 0.72
 				sp.position.y = 8.0 - absf(sin(phase)) * 18.0
 				sp.rotation = sin(phase * 0.8) * 0.16
 				var sq := 1.04 + 0.08 * sin(phase * 1.4)
@@ -5416,6 +5555,12 @@ func _refresh_texts() -> void:
 	_lbl_menu_worktag.text = LocalizationManager.tr_key("APP_WORKING_TAG")
 	if is_instance_valid(_btn_menu_intro):
 		_btn_menu_intro.text = LocalizationManager.tr_key("MENU_BTN_INTRO")
+	if is_instance_valid(_lbl_storyworks_title):
+		_lbl_storyworks_title.text = LocalizationManager.tr_key("MENU_STORYWORKS_TITLE")
+	if is_instance_valid(_lbl_storyworks_sub):
+		_lbl_storyworks_sub.text = LocalizationManager.tr_key("MENU_STORYWORKS_SUB")
+	if is_instance_valid(_lbl_storyworks_play):
+		_lbl_storyworks_play.text = LocalizationManager.tr_key("MENU_STORYWORKS_PLAY")
 	if is_instance_valid(_btn_menu_welcome):
 		_btn_menu_welcome.text = "? " + LocalizationManager.tr_key("BTN_WELCOME_INFO")
 	var unlocked := SaveManager.get_unlocked_level()

@@ -1182,12 +1182,12 @@ func _recompute_geometry() -> void:
 	if avail.x < 60.0 or avail.y < 60.0:
 		avail = Vector2(980.0, 1460.0)
 	var fever_h := 56.0
-	var tray_h := clampf(avail.y * 0.24, 240.0, 320.0)
-	var usable_w := maxf(240.0, avail.x - 32.0)
-	var usable_h := maxf(240.0, avail.y - fever_h - tray_h - 44.0)
+	var tray_h := clampf(avail.y * 0.28, 268.0, 405.0)
+	var usable_w := maxf(240.0, avail.x - 14.0)
+	var usable_h := maxf(240.0, avail.y - fever_h - tray_h - 32.0)
 	cell_px = maxi(32, int(floor(minf(usable_w / float(COLS), usable_h / float(ROWS)))))
 	board_pixel_size = Vector2(float(cell_px * COLS), float(cell_px * ROWS))
-	var total_h := fever_h + board_pixel_size.y + 22.0 + tray_h
+	var total_h := fever_h + board_pixel_size.y + 18.0 + tray_h
 	var start_y := maxf(8.0, floor((avail.y - total_h) * 0.5))
 	board_origin = Vector2(
 		floor((avail.x - board_pixel_size.x) * 0.5),
@@ -1348,14 +1348,17 @@ func _draw_canvas() -> void:
 		var pcells: Array = piece.get("cells", [])
 		var bsize := _shape_bounds_size(pcells)
 		var preview_px := minf(
-			(srect.size.x - 26.0) / float(maxi(1, bsize.x)),
-			(srect.size.y - 26.0) / float(maxi(1, bsize.y))
+			(srect.size.x - 16.0) / float(maxi(1, bsize.x)),
+			(srect.size.y - 20.0) / float(maxi(1, bsize.y))
 		)
-		preview_px = minf(preview_px, float(cell_px) * 0.78)
-		var pop_sc := 1.0 + 0.14 * sin((float(piece.get("rot_anim_t", 0.0)) / 0.16) * PI)
+		preview_px = minf(preview_px, float(cell_px) * 0.92)
+		var pop_sc := 1.0 + 0.16 * sin((float(piece.get("rot_anim_t", 0.0)) / 0.16) * PI)
+		if not _is_reduce_motion():
+			pop_sc *= 1.0 + 0.035 * sin(_anim_time * 4.8 + float(i) * 1.1)
 		var eff_px := preview_px * pop_sc
 		var total_sz := Vector2(float(bsize.x) * eff_px, float(bsize.y) * eff_px)
-		var start_tl := srect.position + (srect.size - total_sz) * 0.5
+		var float_y := 0.0 if _is_reduce_motion() else sin(_anim_time * 4.6 + float(i) * 1.2) * 5.0
+		var start_tl := srect.position + (srect.size - total_sz) * 0.5 + Vector2(0.0, float_y)
 		var org_k := str(piece.get("organ", "heart"))
 		var b_idx := int(piece.get("bonus_idx", -1))
 		var b_kind := str(piece.get("bonus_kind", ""))

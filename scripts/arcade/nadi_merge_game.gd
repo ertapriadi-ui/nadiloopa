@@ -10,9 +10,9 @@ signal level_completed(cleared_level: int, current_score: int, next_level: int, 
 signal game_over(final_score: int, wave_reached: int, reason_key: String, stats: Dictionary)
 
 const TIERS: Array[String] = ["muscle", "stomach", "kidneys", "lungs", "liver", "brain", "heart"]
-const TIER_BASE_RATIOS: Array[float] = [0.082, 0.104, 0.128, 0.156, 0.188, 0.224, 0.266]
-const GRAVITY_PX: float = 1580.0
-const DROP_COOLDOWN_SEC: float = 0.42
+const TIER_BASE_RATIOS: Array[float] = [0.092, 0.115, 0.140, 0.168, 0.200, 0.236, 0.278]
+const GRAVITY_PX: float = 2180.0
+const DROP_COOLDOWN_SEC: float = 0.30
 const OVERFLOW_GRACE_SEC: float = 2.2
 const FEVER_DURATION_SEC: float = 8.0
 const TOXIN_SPRITES: Array[String] = ["overload", "overload_soda", "overload_snack", "overload_smoke"]
@@ -969,18 +969,18 @@ func _recompute_geometry() -> void:
 		return
 	var avail := _board_canvas.size
 	if avail.x < 60.0 or avail.y < 60.0:
-		avail = Vector2(980.0, 1460.0)
+		avail = Vector2(1010.0, 1680.0)
 	var fever_h := 52.0
-	var evo_h := 74.0
-	var jar_w := minf(avail.x - 36.0, 880.0)
-	var jar_h := clampf(avail.y - fever_h - evo_h - 36.0, 420.0, 1180.0)
+	var evo_h := 88.0
+	var jar_w := minf(avail.x - 16.0, 1004.0)
+	var jar_h := clampf(avail.y - fever_h - evo_h - 24.0, 420.0, 1580.0)
 	var start_x := floorf((avail.x - jar_w) * 0.5)
-	var start_y := maxf(8.0, floorf((avail.y - (fever_h + jar_h + 12.0 + evo_h)) * 0.5))
+	var start_y := maxf(6.0, floorf((avail.y - (fever_h + jar_h + 10.0 + evo_h)) * 0.5))
 	_fever_bar_rect = Rect2(Vector2(start_x, start_y), Vector2(jar_w, 46.0))
 	jar_rect = Rect2(Vector2(start_x, start_y + fever_h), Vector2(jar_w, jar_h))
 	rim_danger_y = jar_rect.position.y + 124.0
 	drop_spawn_y = jar_rect.position.y + 56.0
-	_evo_strip_rect = Rect2(Vector2(start_x, jar_rect.end.y + 12.0), Vector2(jar_w, evo_h))
+	_evo_strip_rect = Rect2(Vector2(start_x, jar_rect.end.y + 10.0), Vector2(jar_w, evo_h))
 
 
 func _draw_sphere_ball(pos: Vector2, rad: float, kind: String, tier: int, tox_sprite: String = "overload", alpha: float = 1.0, happy: bool = false) -> void:
@@ -1000,7 +1000,7 @@ func _draw_sphere_ball(pos: Vector2, rad: float, kind: String, tier: int, tox_sp
 	var lookup := (sp_key + "_happy") if (happy and _textures.has(sp_key + "_happy")) else sp_key
 	var tex: Texture2D = _textures.get(lookup, _textures.get(sp_key, null))
 	if tex != null:
-		var dsz := Vector2(rad * 1.56, rad * 1.56)
+		var dsz := Vector2(rad * 1.64, rad * 1.64)
 		_board_canvas.draw_texture_rect(tex, Rect2(pos - dsz * 0.5, dsz), false, Color(1.0, 1.0, 1.0, alpha))
 
 	# 3D Glass Rim & Specular Crescent
@@ -1045,6 +1045,7 @@ func _draw_canvas() -> void:
 		gx += 38.0
 
 	# Dropper Guide Line, Drop Size Silhouette Ring & Preview Sphere
+	var rm_on := _is_reduce_motion()
 	if not is_game_over and _drop_cooldown <= 0.0:
 		var ck := str(current_drop.get("kind", "organ"))
 		var ct := int(current_drop.get("tier", 0))
@@ -1060,18 +1061,21 @@ func _draw_canvas() -> void:
 				var cand_y := bp.y - v_off
 				if cand_y >= drop_spawn_y + cr and cand_y < impact_y:
 					impact_y = cand_y
-		_board_canvas.draw_line(Vector2(dx, drop_spawn_y + cr), Vector2(dx, impact_y), Color(1.0, 0.96, 0.78, 0.34), 3.5)
+		var drop_bob := (sin(_anim_time * 6.2) * 3.2) if not rm_on else 0.0
+		_board_canvas.draw_line(Vector2(dx, drop_spawn_y + cr), Vector2(dx, impact_y), Color(1.0, 0.96, 0.78, 0.36), 3.5)
 		_board_canvas.draw_circle(Vector2(dx, impact_y), cr, Color(1.0, 0.96, 0.74, 0.14))
-		_board_canvas.draw_arc(Vector2(dx, impact_y), cr, 0.0, TAU, 28, Color(1.0, 0.96, 0.74, 0.52), 3.0)
-		_draw_sphere_ball(Vector2(dx, drop_spawn_y), cr, ck, ct, "overload", 0.95, true)
+		_board_canvas.draw_arc(Vector2(dx, impact_y), cr, 0.0, TAU, 28, Color(1.0, 0.96, 0.74, 0.56), 3.2)
+		_draw_sphere_ball(Vector2(dx, drop_spawn_y + drop_bob), cr * (1.0 + (0.035 * sin(_anim_time * 6.2) if not rm_on else 0.0)), ck, ct, "overload", 0.96, true)
 
-	# 3. Physics Organ Spheres
-	for b in balls:
+	# 3. Physics Organ Spheres (with lively 60 FPS heartbeat pulse!)
+	for bi in range(balls.size()):
+		var b: Dictionary = balls[bi]
 		var sp_pop := float(b["spawn_pop"])
-		var pop_sc := 1.0 + 0.22 * sin((sp_pop / 0.16) * PI) if sp_pop > 0.0 else 1.0
+		var pop_sc := 1.0 + 0.25 * sin((sp_pop / 0.14) * PI) if sp_pop > 0.0 else 1.0
+		var idle_pulse := (1.0 + 0.026 * sin(_anim_time * 4.8 + float(bi) * 0.85)) if not rm_on else 1.0
 		_draw_sphere_ball(
 			b["pos"],
-			float(b["radius"]) * pop_sc,
+			float(b["radius"]) * pop_sc * idle_pulse,
 			str(b["kind"]),
 			int(b["tier"]),
 			str(b.get("toxin_sprite", "overload")),
@@ -1095,7 +1099,8 @@ func _draw_canvas() -> void:
 	for ti in range(TIERS.size()):
 		var cx_evo := _evo_strip_rect.position.x + 12.0 + (float(ti) + 0.5) * step_w
 		var unlocked := (ti + 1) <= highest_tier_reached
-		var icon_r := minf(step_w * 0.38, 26.0)
-		_draw_sphere_ball(Vector2(cx_evo, cy_evo), icon_r, "organ", ti, "overload", 1.0 if unlocked else 0.42, unlocked)
+		var icon_r := minf(step_w * 0.42, 33.0)
+		var evo_bob := (sin(_anim_time * 4.5 + float(ti) * 0.65) * 2.0) if (unlocked and not rm_on) else 0.0
+		_draw_sphere_ball(Vector2(cx_evo, cy_evo + evo_bob), icon_r, "organ", ti, "overload", 1.0 if unlocked else 0.42, unlocked)
 		if ti < TIERS.size() - 1 and _font_bold != null:
-			_board_canvas.draw_string(_font_bold, Vector2(cx_evo + step_w * 0.36, cy_evo + 8.0), "›", HORIZONTAL_ALIGNMENT_CENTER, 20.0, 26, Color(1.0, 0.92, 0.56, 0.85))
+			_board_canvas.draw_string(_font_bold, Vector2(cx_evo + step_w * 0.36, cy_evo + 8.0), "›", HORIZONTAL_ALIGNMENT_CENTER, 20.0, 28, Color(1.0, 0.92, 0.56, 0.88))
