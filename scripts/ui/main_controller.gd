@@ -260,6 +260,16 @@ var _btn_guide_close: Button
 var _guide_mode_key: String = ""
 var _guide_launch_on_confirm: bool = false
 var _btn_game_guide: Button
+var _btn_game_jukebox: Button
+var _btn_arc_jukebox: Button
+var _lbl_set_jukebox_title: Label
+var _lbl_set_jukebox_now: Label
+var _btn_jb_prev: Button
+var _btn_jb_mode: Button
+var _btn_jb_next: Button
+var _jukebox_toast_panel: PanelContainer
+var _jukebox_toast_lbl: Label
+var _jukebox_toast_tween: Tween = null
 
 # Menu & Cinematic Intro widgets
 var _intro_player: IntroCinematicPlayer
@@ -439,6 +449,7 @@ func _ready() -> void:
 	_load_resources()
 	_build_ui()
 	LocalizationManager.language_changed.connect(_on_language_changed)
+	AudioManager.jukebox_changed.connect(_on_audio_jukebox_changed)
 	if has_node("/root/SubscriptionManager"):
 		var sm := get_node("/root/SubscriptionManager")
 		sm.entitlement_changed.connect(func(_active: bool): _refresh_pass_ui())
@@ -701,7 +712,7 @@ func _build_ui() -> void:
 		_storyworks_overlay.z_index = 90
 		_storyworks_overlay.connect("finished_playback", func():
 			if _current_screen == "menu":
-				AudioManager.play_music("menu")
+				AudioManager.play_context_music("menu")
 		)
 		add_child(_storyworks_overlay)
 
@@ -711,6 +722,25 @@ func _build_ui() -> void:
 	_global_vfx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_global_vfx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_global_vfx)
+
+	_jukebox_toast_panel = PanelContainer.new()
+	_jukebox_toast_panel.name = "JukeboxToastPill"
+	_jukebox_toast_panel.visible = false
+	_jukebox_toast_panel.z_index = 108
+	_jukebox_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_jukebox_toast_panel.anchor_left = 0.08
+	_jukebox_toast_panel.anchor_right = 0.92
+	_jukebox_toast_panel.anchor_top = 0.0
+	_jukebox_toast_panel.anchor_bottom = 0.0
+	_jukebox_toast_panel.offset_top = 152
+	_jukebox_toast_panel.offset_bottom = 224
+	_jukebox_toast_panel.add_theme_stylebox_override("panel", _make_box(Color(0.08, 0.11, 0.24, 0.95), 24, Color(0.98, 0.82, 0.34, 0.92), 3, 20, 12, 12))
+	add_child(_jukebox_toast_panel)
+	_jukebox_toast_lbl = _make_label("", 27, Color(1.0, 0.96, 0.78), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_jukebox_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_jukebox_toast_lbl.clip_text = true
+	_jukebox_toast_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_jukebox_toast_panel.add_child(_jukebox_toast_lbl)
 
 
 func _build_splash_screen(parent: Control) -> void:
@@ -1514,8 +1544,15 @@ func _build_game_screen(parent: Control) -> void:
 	_lbl_hud_free_timer = _make_label("⏱ 15:00", 22, Color(1.0, 0.94, 0.68), true)
 	_hud_timer_pill.add_child(_lbl_hud_free_timer)
 
+	_btn_game_jukebox = Button.new()
+	_btn_game_jukebox.text = "🎵"
+	_btn_game_jukebox.custom_minimum_size = Vector2(62, 66)
+	_style_button(_btn_game_jukebox, Color(0.38, 0.22, 0.78), Color(0.48, 0.30, 0.88), Color.WHITE, 26, 16, 6, 4)
+	_btn_game_jukebox.pressed.connect(_on_hud_jukebox_pressed)
+	row1.add_child(_btn_game_jukebox)
+
 	_btn_game_guide = Button.new()
-	_btn_game_guide.custom_minimum_size = Vector2(116, 66)
+	_btn_game_guide.custom_minimum_size = Vector2(106, 66)
 	_style_button(_btn_game_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 24, 16, 8, 5)
 	_btn_game_guide.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
@@ -1524,7 +1561,7 @@ func _build_game_screen(parent: Control) -> void:
 	row1.add_child(_btn_game_guide)
 
 	_btn_pause = Button.new()
-	_btn_pause.custom_minimum_size = Vector2(110, 66)
+	_btn_pause.custom_minimum_size = Vector2(104, 66)
 	_style_button(_btn_pause, Color(0.18, 0.44, 0.48), Color(0.24, 0.54, 0.58), Color.WHITE, 26, 16, 8, 5)
 	_btn_pause.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
@@ -1951,10 +1988,10 @@ func _build_arcade_screen(parent: Control) -> void:
 	row1.add_child(_lbl_arc_title)
 
 	_btn_arc_biome = Button.new()
-	_btn_arc_biome.custom_minimum_size = Vector2(188, 56)
+	_btn_arc_biome.custom_minimum_size = Vector2(156, 56)
 	_btn_arc_biome.clip_text = true
 	_btn_arc_biome.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_style_button(_btn_arc_biome, Color(0.09, 0.48, 0.40), Color(0.14, 0.58, 0.48), Color.WHITE, 23, 16, 10, 4)
+	_style_button(_btn_arc_biome, Color(0.09, 0.48, 0.40), Color(0.14, 0.58, 0.48), Color.WHITE, 22, 16, 8, 4)
 	_btn_arc_biome.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		_cycle_arcade_biome()
@@ -1967,9 +2004,16 @@ func _build_arcade_screen(parent: Control) -> void:
 	_lbl_arc_free_timer = _make_label("⏱ 15:00", 24, Color(1.0, 0.95, 0.70), true)
 	_arc_timer_pill.add_child(_lbl_arc_free_timer)
 
+	_btn_arc_jukebox = Button.new()
+	_btn_arc_jukebox.text = "🎵"
+	_btn_arc_jukebox.custom_minimum_size = Vector2(58, 60)
+	_style_button(_btn_arc_jukebox, Color(0.38, 0.22, 0.78), Color(0.48, 0.30, 0.88), Color.WHITE, 25, 16, 6, 4)
+	_btn_arc_jukebox.pressed.connect(_on_hud_jukebox_pressed)
+	row1.add_child(_btn_arc_jukebox)
+
 	_btn_arc_guide = Button.new()
-	_btn_arc_guide.custom_minimum_size = Vector2(118, 60)
-	_style_button(_btn_arc_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 25, 16, 8, 5)
+	_btn_arc_guide.custom_minimum_size = Vector2(108, 60)
+	_style_button(_btn_arc_guide, Color(0.86, 0.52, 0.10), Color(0.96, 0.62, 0.18), Color.WHITE, 24, 16, 8, 5)
 	_btn_arc_guide.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		if _active_arcade_mode != "":
@@ -1978,8 +2022,8 @@ func _build_arcade_screen(parent: Control) -> void:
 	row1.add_child(_btn_arc_guide)
 
 	_btn_arc_pause = Button.new()
-	_btn_arc_pause.custom_minimum_size = Vector2(112, 60)
-	_style_button(_btn_arc_pause, Color(0.16, 0.42, 0.46), Color(0.22, 0.52, 0.56), Color.WHITE, 26, 16, 8, 5)
+	_btn_arc_pause.custom_minimum_size = Vector2(104, 60)
+	_style_button(_btn_arc_pause, Color(0.16, 0.42, 0.46), Color(0.22, 0.52, 0.56), Color.WHITE, 25, 16, 8, 5)
 	_btn_arc_pause.pressed.connect(func():
 		AudioManager.play_sfx("menu_button")
 		pause_game()
@@ -2375,8 +2419,63 @@ func _build_modals() -> void:
 	_chk_music_mute = CheckButton.new()
 	_chk_music_mute.text = "Mute"
 	_style_check_button(_chk_music_mute, 26)
-	_chk_music_mute.toggled.connect(func(b): AudioManager.set_music_muted(b))
+	_chk_music_mute.toggled.connect(func(b):
+		AudioManager.set_music_muted(b)
+		_refresh_jukebox_widgets()
+	)
 	mus_hb.add_child(_chk_music_mute)
+
+	var jb_card := PanelContainer.new()
+	jb_card.add_theme_stylebox_override("panel", _make_box(Color(0.93, 0.91, 0.995), 16, Color(0.42, 0.24, 0.80, 0.38), 2, 16, 12))
+	s_vb.add_child(jb_card)
+	var jb_vb := VBoxContainer.new()
+	jb_vb.add_theme_constant_override("separation", 8)
+	jb_card.add_child(jb_vb)
+	_lbl_set_jukebox_title = _make_label("🎵 Studio Music Radio & Jukebox", 27, Color(0.24, 0.12, 0.52), true, HORIZONTAL_ALIGNMENT_CENTER)
+	jb_vb.add_child(_lbl_set_jukebox_title)
+	_lbl_set_jukebox_now = _make_label("Now Playing: 🎶 Kalimba Pop", 25, Color(0.12, 0.34, 0.32), true, HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_set_jukebox_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	jb_vb.add_child(_lbl_set_jukebox_now)
+	var jb_btn_hb := HBoxContainer.new()
+	jb_btn_hb.add_theme_constant_override("separation", 10)
+	jb_vb.add_child(jb_btn_hb)
+	_btn_jb_prev = Button.new()
+	_btn_jb_prev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_jb_prev.custom_minimum_size = Vector2(0, 62)
+	_style_button(_btn_jb_prev, Color(0.34, 0.24, 0.68), Color(0.44, 0.32, 0.78), Color.WHITE, 24, 14, 10, 6)
+	_btn_jb_prev.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		AudioManager.step_jukebox_track(-1)
+		_refresh_jukebox_widgets()
+		show_jukebox_toast()
+	)
+	jb_btn_hb.add_child(_btn_jb_prev)
+
+	_btn_jb_mode = Button.new()
+	_btn_jb_mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_jb_mode.custom_minimum_size = Vector2(0, 62)
+	_btn_jb_mode.clip_text = true
+	_btn_jb_mode.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_style_button(_btn_jb_mode, Color(0.09, 0.58, 0.44), Color(0.14, 0.68, 0.52), Color.WHITE, 24, 14, 10, 6)
+	_btn_jb_mode.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		AudioManager.cycle_jukebox_mode_only()
+		_refresh_jukebox_widgets()
+		show_jukebox_toast()
+	)
+	jb_btn_hb.add_child(_btn_jb_mode)
+
+	_btn_jb_next = Button.new()
+	_btn_jb_next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_jb_next.custom_minimum_size = Vector2(0, 62)
+	_style_button(_btn_jb_next, Color(0.34, 0.24, 0.68), Color(0.44, 0.32, 0.78), Color.WHITE, 24, 14, 10, 6)
+	_btn_jb_next.pressed.connect(func():
+		AudioManager.play_sfx("menu_button")
+		AudioManager.step_jukebox_track(1)
+		_refresh_jukebox_widgets()
+		show_jukebox_toast()
+	)
+	jb_btn_hb.add_child(_btn_jb_next)
 
 	var sfx_card := PanelContainer.new()
 	sfx_card.add_theme_stylebox_override("panel", _make_box(Color(0.92, 0.97, 0.95), 14, Color(0.14, 0.48, 0.44, 0.28), 2, 14, 10))
@@ -3428,25 +3527,25 @@ func show_screen(screen_name: String) -> void:
 			active_node = _screen_welcome
 			_bg_rect.texture = _tex_bg_hero_avengers if _tex_bg_hero_avengers != null else _tex_bg_menu
 			GameManager.play_state = GameManager.PlayState.MENU
-			AudioManager.play_music("menu")
+			AudioManager.play_context_music("welcome")
 			_refresh_texts()
 		"menu":
 			active_node = _screen_menu
 			_bg_rect.texture = _tex_bg_hero_avengers if _tex_bg_hero_avengers != null else _tex_bg_menu
 			GameManager.play_state = GameManager.PlayState.MENU
-			AudioManager.play_music("menu")
+			AudioManager.play_context_music("menu")
 			_refresh_texts()
 		"levels":
 			active_node = _screen_levels
 			_bg_rect.texture = _get_chapter_bg(_selected_chapter)
 			GameManager.play_state = GameManager.PlayState.MENU
-			AudioManager.play_music("menu")
+			AudioManager.play_context_music("levels")
 			_refresh_level_cards()
 		"game":
 			active_node = _screen_game
+			var mode := str(level_def.get("mode", "campaign"))
 			var bg_ch := int(level_def.get("chapter", 0))
 			if bg_ch <= 0:
-				var mode := str(level_def.get("mode", ""))
 				if mode == "endless":
 					bg_ch = ((maxi(1, int(level_def.get("wave", 1))) - 1) % 10) + 1
 				else:
@@ -3455,13 +3554,14 @@ func show_screen(screen_name: String) -> void:
 			if is_instance_valid(_ambient_biome):
 				_ambient_biome.set_biome_chapter(bg_ch)
 			var is_boss := bool(level_def.get("is_boss", false))
-			AudioManager.play_music("boss" if is_boss else "gameplay")
+			var ctx_mode := mode if mode in ["endless", "daily"] else "campaign"
+			AudioManager.play_context_music(ctx_mode, bg_ch, is_boss)
 		"arcade":
 			active_node = _screen_arcade
 			_bg_rect.texture = _get_chapter_bg(_arcade_biome_idx)
 			if is_instance_valid(_ambient_biome):
 				_ambient_biome.set_biome_chapter(_arcade_biome_idx)
-			AudioManager.play_music("gameplay")
+			AudioManager.play_context_music(_active_arcade_mode if _active_arcade_mode != "" else "gameplay", 1, false)
 			_refresh_arcade_host_static_ui()
 
 	if is_instance_valid(active_node) and DisplayServer.get_name() != "headless" and not GameManager.is_reduce_motion():
@@ -3933,7 +4033,7 @@ func _confirm_arcade_next_level() -> void:
 	if _lvup_is_endless_chain:
 		_lvup_is_endless_chain = false
 		_close_modals()
-		AudioManager.play_music("boss" if bool(level_def.get("is_boss", false)) else "gameplay")
+		AudioManager.play_context_music("endless", _endless_wave, bool(level_def.get("is_boss", false)))
 		if is_instance_valid(_board_renderer):
 			_board_renderer.show_banner(LocalizationManager.tr_key("BANNER_WAVE_CLEAR", {"wave": maxi(1, _endless_wave - 1)}), Color(0.24, 0.96, 0.62))
 		GameManager.play_state = GameManager.PlayState.READY
@@ -3945,7 +4045,7 @@ func _confirm_arcade_next_level() -> void:
 	if is_instance_valid(_active_arcade_node) and "awaiting_next_level" in _active_arcade_node:
 		_active_arcade_node.set("awaiting_next_level", false)
 	_close_modals()
-	AudioManager.play_music("gameplay")
+	AudioManager.play_context_music(_active_arcade_mode if _active_arcade_mode != "" else "gameplay", 1, false)
 	if is_instance_valid(_active_arcade_node) and _active_arcade_node.has_method("advance_to_next_level"):
 		_active_arcade_node.call("advance_to_next_level")
 	_refresh_arcade_host_static_ui()
@@ -3984,7 +4084,8 @@ func _on_arcade_hud_updated(sc: int, wave_or_level: int, sub_label: String, prog
 				_ambient_biome.set_biome_chapter(_arcade_biome_idx)
 			_refresh_arcade_biome_pill()
 	if _current_screen == "arcade":
-		AudioManager.play_music("boss" if (wave_or_level > 0 and wave_or_level % 5 == 0) else "gameplay")
+		var is_boss_wave := (wave_or_level > 0 and wave_or_level % 5 == 0)
+		AudioManager.play_context_music(_active_arcade_mode if _active_arcade_mode != "" else "gameplay", maxi(1, wave_or_level), is_boss_wave)
 
 
 func _refresh_arcade_revive_button() -> void:
@@ -4997,7 +5098,7 @@ func _advance_endless_wave() -> void:
 			_global_vfx.spawn_firework_finale(Rect2(Vector2.ZERO, vsz), 5)
 	else:
 		AudioManager.play_sfx("victory")
-		AudioManager.play_music("boss" if bool(level_def.get("is_boss", false)) else "gameplay")
+		AudioManager.play_context_music("endless", _endless_wave, bool(level_def.get("is_boss", false)))
 		_board_renderer.show_banner(LocalizationManager.tr_key("BANNER_WAVE_CLEAR", {"wave": cleared_wave}), Color(0.24, 0.96, 0.62))
 
 
@@ -5969,9 +6070,103 @@ func _sync_settings_ui() -> void:
 		else:
 			btn.text = "%s\n(%s)" % [name_txt, LocalizationManager.tr_key("THEME_LOCKED_RANK", {"rank": req_rank})]
 			_style_button(btn, Color(0.74, 0.79, 0.78), Color(0.74, 0.79, 0.78), Color(0.32, 0.38, 0.38), 24, 14)
+	_refresh_jukebox_widgets()
+
+
+func _on_hud_jukebox_pressed() -> void:
+	AudioManager.play_sfx("menu_button")
+	GameManager.trigger_haptic(12)
+	AudioManager.cycle_jukebox_quick()
+	_refresh_jukebox_widgets()
+	show_jukebox_toast()
+
+
+func show_jukebox_toast(custom_text: String = "") -> void:
+	if not is_instance_valid(_jukebox_toast_panel) or not is_instance_valid(_jukebox_toast_lbl):
+		return
+	var info := AudioManager.get_jukebox_display_info()
+	_jukebox_toast_lbl.text = custom_text if custom_text != "" else str(info.get("toast_text", ""))
+	if is_instance_valid(_jukebox_toast_tween):
+		_jukebox_toast_tween.kill()
+		_jukebox_toast_tween = null
+	_jukebox_toast_panel.visible = true
+	_jukebox_toast_panel.modulate = Color(1, 1, 1, 1)
+	if DisplayServer.get_name() == "headless" or GameManager.is_reduce_motion():
+		_jukebox_toast_tween = create_tween()
+		_jukebox_toast_tween.tween_interval(1.8)
+		_jukebox_toast_tween.tween_callback(func():
+			if is_instance_valid(_jukebox_toast_panel):
+				_jukebox_toast_panel.visible = false
+		)
+		return
+	_jukebox_toast_panel.pivot_offset = Vector2(450, 36)
+	_jukebox_toast_panel.scale = Vector2(0.88, 0.88)
+	_jukebox_toast_panel.modulate.a = 0.0
+	_jukebox_toast_tween = create_tween()
+	_jukebox_toast_tween.set_parallel(true)
+	_jukebox_toast_tween.tween_property(_jukebox_toast_panel, "modulate:a", 1.0, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_jukebox_toast_tween.tween_property(_jukebox_toast_panel, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_jukebox_toast_tween.set_parallel(false)
+	_jukebox_toast_tween.tween_interval(1.9)
+	_jukebox_toast_tween.tween_property(_jukebox_toast_panel, "modulate:a", 0.0, 0.30).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_jukebox_toast_tween.tween_callback(func():
+		if is_instance_valid(_jukebox_toast_panel):
+			_jukebox_toast_panel.visible = false
+	)
+
+
+func _on_audio_jukebox_changed(_mode: String, _track: String) -> void:
+	if is_queued_for_deletion() or not is_inside_tree():
+		return
+	_refresh_jukebox_widgets()
+
+
+func _refresh_jukebox_widgets() -> void:
+	var info := AudioManager.get_jukebox_display_info()
+	var mode := str(info.get("mode", "auto"))
+	var icon := "🎵"
+	var hud_col := Color(0.38, 0.22, 0.78)
+	if mode == "shuffle":
+		icon = "🔀"
+		hud_col = Color(0.09, 0.56, 0.62)
+	elif mode == "locked":
+		icon = "🎶"
+		hud_col = Color(0.68, 0.24, 0.62)
+	elif mode == "mute":
+		icon = "🔇"
+		hud_col = Color(0.38, 0.44, 0.46)
+
+	if is_instance_valid(_btn_game_jukebox):
+		_btn_game_jukebox.text = icon
+		_style_button(_btn_game_jukebox, hud_col, hud_col.lightened(0.10), Color.WHITE, 26, 16, 6, 4)
+	if is_instance_valid(_btn_arc_jukebox):
+		_btn_arc_jukebox.text = icon
+		_style_button(_btn_arc_jukebox, hud_col, hud_col.lightened(0.10), Color.WHITE, 25, 16, 6, 4)
+	if is_instance_valid(_chk_music_mute):
+		_chk_music_mute.set_pressed_no_signal(AudioManager.is_music_effectively_muted())
+	if is_instance_valid(_lbl_set_jukebox_title):
+		_lbl_set_jukebox_title.text = LocalizationManager.tr_key("JUKEBOX_SECTION_TITLE")
+	if is_instance_valid(_lbl_set_jukebox_now):
+		_lbl_set_jukebox_now.text = str(info.get("now_playing", ""))
+	if is_instance_valid(_btn_jb_prev):
+		_btn_jb_prev.text = LocalizationManager.tr_key("JUKEBOX_BTN_PREV")
+	if is_instance_valid(_btn_jb_next):
+		_btn_jb_next.text = LocalizationManager.tr_key("JUKEBOX_BTN_NEXT")
+	if is_instance_valid(_btn_jb_mode):
+		_btn_jb_mode.text = LocalizationManager.tr_key("JUKEBOX_BTN_MODE", {"mode": str(info.get("mode_label", ""))})
+		var m_col := Color(0.09, 0.58, 0.44)
+		if mode == "shuffle":
+			m_col = Color(0.10, 0.50, 0.66)
+		elif mode == "locked":
+			m_col = Color(0.64, 0.24, 0.60)
+		elif mode == "mute":
+			m_col = Color(0.42, 0.46, 0.48)
+		_style_button(_btn_jb_mode, m_col, m_col.lightened(0.10), Color.WHITE, 23, 14, 8, 6)
 
 
 func _on_language_changed(_locale: String) -> void:
+	if is_queued_for_deletion():
+		return
 	_refresh_texts()
 
 

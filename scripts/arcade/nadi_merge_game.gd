@@ -457,7 +457,7 @@ func drop_current_at_ratio(x_ratio: float = -1.0) -> int:
 
 	current_drop = next_drop.duplicate()
 	next_drop = _roll_next_drop()
-	_play_sfx("valid_release", 1.10, -2.0)
+	_play_sfx("jelly_bounce", 1.04, -1.5)
 	_haptic(12)
 	_update_swap_label()
 	_emit_hud()
@@ -708,6 +708,7 @@ func _execute_merge_event(ev: Dictionary) -> void:
 		bonus_coins_collected += c_earn
 		bonus_coins_spawned.emit(c_earn, mpos)
 
+	_play_sfx("merge_evolve", minf(1.28, 1.0 + float(maxi(0, new_tier)) * 0.04))
 	if new_tier < 0:
 		_play_sfx("victory", 1.08)
 		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
@@ -715,8 +716,6 @@ func _execute_merge_event(ev: Dictionary) -> void:
 			_vfx.spawn_firework_finale(jar_rect, 4)
 	elif new_tier >= 4:
 		_play_sfx("match_large", 1.10)
-	else:
-		_play_sfx("match_small", 1.08)
 	_haptic(24 if new_tier >= 4 else 14)
 
 	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":

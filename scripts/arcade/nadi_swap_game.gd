@@ -815,10 +815,10 @@ func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictio
 		"duration": _dur(SWAP_DURATION)
 	})
 
+	_play_sfx("gem_swap", 1.04, -1.2)
 	if not animate:
 		return _fast_forward_until_idle()
 
-	_play_sfx("valid_release", 1.06, -1.5)
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
 		_board_canvas.queue_redraw()
@@ -840,6 +840,8 @@ func _fast_forward_until_idle() -> Dictionary:
 	_on_board_settled_checks()
 	_suppress_live_fx = prev_suppress
 	var out := _sync_turn_acc.duplicate(true)
+	if int(out.get("cascades", 0)) > 0 or int(out.get("total_cleared", 0)) > 0:
+		_play_sfx("gem_shatter", 1.05)
 	out["valid"] = true
 	out["bounced_back"] = false
 	return out
@@ -1715,7 +1717,9 @@ func _fire_shatter_group_vfx(sg: Dictionary) -> void:
 		return
 	var sfx_name := str(sg.get("sfx", "match_small"))
 	var pitch := float(sg.get("pitch", 1.05))
-	_play_sfx(sfx_name, pitch)
+	_play_sfx("gem_shatter", pitch)
+	if sfx_name != "match_small":
+		_play_sfx(sfx_name, pitch)
 	var line_beams: Array = sg.get("line_beams", [])
 	if not line_beams.is_empty():
 		_play_sfx("endpoint_pulse", 1.10)

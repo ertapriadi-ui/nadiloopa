@@ -53,7 +53,11 @@ func _process(_delta: float) -> bool:
 	_test_v38_zero_board_shift_full_memory_and_arcade_level_up()
 	_test_v39_storyworks_boot_snappy_animations_and_xl_scaling()
 	_test_v40_captain_ultimates_golden_capsules_art_and_hype()
+	print("[QA] running _test_v41_studio_multigenre_music_foley_sfx_and_jukebox")
+	_test_v41_studio_multigenre_music_foley_sfx_and_jukebox()
+	print("[QA] running _test_endless_and_daily_modes")
 	_test_endless_and_daily_modes()
+	print("[QA] running _test_all_100_levels_and_simulations")
 	_test_all_100_levels_and_simulations()
 
 	print("=== QA SUMMARY: %d assertions passed, %d failed ===" % [_passes, _failures.size()])
@@ -1205,7 +1209,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "4.0.0", "App version is 4.0.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "4.1.0", "App version is 4.1.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -3332,6 +3336,173 @@ func _test_v40_captain_ultimates_golden_capsules_art_and_hype() -> void:
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 	_save_mgr.load_save()
 
+
+func _test_v41_studio_multigenre_music_foley_sfx_and_jukebox() -> void:
+	# 1. Studio assets: 8 OGG tracks + 31 WAV SFX load as non-null streams
+	var music_names: Array = _audio_mgr.get_registered_music_names()
+	_assert_eq(music_names.size(), 8, "v4.1 registers 8 studio music tracks")
+	for mk in music_names:
+		var st: AudioStream = load(_audio_mgr.MUSIC_TRACKS[mk])
+		_assert_true(st is AudioStreamOggVorbis, "Music track loads as AudioStreamOggVorbis: " + str(mk))
+		if st != null:
+			var min_len := 5.0 if str(mk) == "victory" else 45.0
+			_assert_true(st.get_length() >= min_len, "Music track %s has rich duration (%.1fs)" % [mk, st.get_length()])
+	var sfx_names: Array = _audio_mgr.get_registered_sfx_names()
+	_assert_eq(sfx_names.size(), 31, "v4.1 registers 31 studio SFX")
+	for foley in ["card_flip", "card_match", "glass_pour", "tube_purify", "bubble_shoot", "bubble_pop", "gem_swap", "gem_shatter", "jelly_bounce", "merge_evolve"]:
+		_assert_true(_audio_mgr.has_sfx_stream(foley) and _audio_mgr.get_sfx_stream(foley) is AudioStreamWAV, "Foley SFX loaded: " + foley)
+
+	# 2. Context-aware auto mapping
+	var tmp_save := "user://test_v41_jukebox.json"
+	var tmp_bak := tmp_save + ".bak"
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.data = _save_mgr.create_default_data()
+	_save_mgr.save_to_disk()
+	_assert_eq(_audio_mgr.get_jukebox_mode(), "auto", "Jukebox defaults to Auto")
+	var expect := [
+		["menu", 1, false, "menu"], ["levels", 1, false, "menu"],
+		["swap", 1, false, "funky"], ["block", 1, false, "funky"], ["shooter", 1, false, "funky"],
+		["sort", 1, false, "lofi"], ["merge", 1, false, "lofi"],
+		["memory", 1, false, "zen"], ["endless", 2, false, "zen"],
+		["daily", 1, false, "orchestra"], ["campaign", 1, false, "gameplay"],
+		["campaign", 4, false, "lofi"], ["campaign", 6, false, "zen"],
+		["campaign", 8, false, "funky"], ["campaign", 10, false, "orchestra"],
+		["campaign", 3, true, "boss"], ["swap", 5, true, "boss"]
+	]
+	for e in expect:
+		var got: String = _audio_mgr.play_context_music(str(e[0]), int(e[1]), bool(e[2]))
+		_assert_eq(got, str(e[3]), "Auto context %s ch%d boss=%s -> %s" % [e[0], e[1], str(e[2]), e[3]])
+		_assert_eq(_audio_mgr.get_current_track(), str(e[3]), "Current track follows context: " + str(e[3]))
+
+	# 3. Jukebox quick cycle: auto -> shuffle -> locked x7 -> mute -> auto
+	var seen_modes: Array[String] = []
+	var locked_tracks: Array[String] = []
+	for i in range(10):
+		var info: Dictionary = _audio_mgr.cycle_jukebox_quick()
+		seen_modes.append(str(info.get("mode", "")))
+		if str(info.get("mode", "")) == "locked":
+			locked_tracks.append(_audio_mgr.get_jukebox_locked_track())
+		_assert_true(str(info.get("toast_text", "")) != "", "Jukebox toast text is localized at step %d" % i)
+	_assert_eq(seen_modes[0], "shuffle", "Quick cycle step 1 -> Shuffle")
+	_assert_eq(locked_tracks.size(), 7, "Quick cycle auditions all 7 looping genres")
+	_assert_eq(seen_modes[8], "mute", "Quick cycle reaches Music Off")
+	_assert_eq(seen_modes[9], "auto", "Quick cycle returns to Auto")
+
+	_audio_mgr.set_jukebox_mode("locked", "zen")
+	_assert_eq(_audio_mgr.play_context_music("swap", 1, false), "zen", "Locked Jukebox overrides game context")
+	var nxt: String = _audio_mgr.step_jukebox_track(1)
+	_assert_eq(nxt, "orchestra", "step_jukebox_track(+1) advances zen -> orchestra")
+	_save_mgr.save_to_disk()
+	_save_mgr.load_save()
+	_assert_true(not _save_mgr.last_load_recovered_from_corruption, "Jukebox settings pass SHA-256 checksum roundtrip")
+	_assert_eq(str(_save_mgr.get_setting("jukebox_mode", "")), "locked", "jukebox_mode persists across reload")
+	_assert_eq(str(_save_mgr.get_setting("jukebox_track", "")), "orchestra", "jukebox_track persists across reload")
+	_audio_mgr.set_jukebox_mode("mute")
+	_assert_eq(_audio_mgr.play_context_music("menu"), "", "Mute mode silences BGM")
+	_assert_true(_audio_mgr.is_music_effectively_muted(), "Mute mode reports music effectively muted")
+	_audio_mgr.set_jukebox_mode("shuffle")
+	var shuf_t: String = _audio_mgr.play_context_music("campaign", 1, false)
+	_assert_true(shuf_t in _audio_mgr.LOOPING_TRACK_ORDER, "Shuffle picks a looping genre")
+	_audio_mgr.set_jukebox_mode("auto")
+
+	# 4. Sidechain ducking + humanization (combo scale stays exact)
+	_audio_mgr.trigger_music_duck(-5.5, 0.5)
+	_audio_mgr.call("_process", 0.1)
+	_assert_true(_audio_mgr.get_current_duck_db() < -1.0, "Sidechain duck dips music volume")
+	_audio_mgr.call("_process", 2.0)
+	_audio_mgr.call("_process", 2.0)
+	_assert_true(_audio_mgr.get_current_duck_db() > -0.5, "Sidechain duck recovers smoothly")
+	var pitches := {}
+	for i in range(8):
+		_audio_mgr.play_sfx("bubble_pop", 1.0)
+		pitches[snappedf(_audio_mgr.get_last_humanized_pitch(), 0.0001)] = true
+		_assert_true(absf(_audio_mgr.get_last_humanized_pitch() - 1.0) <= 0.045, "Humanized pitch jitter stays subtle")
+	_assert_true(pitches.size() >= 4, "Repeated pops get varied micro-pitch (anti-robotic)")
+	_assert_true(absf(float(_audio_mgr.play_combo_scale_sfx(8, false)) - 2.0) < 0.001, "Combo scale pitch remains exact")
+
+	# 5. Foley SFX wired into arcade games + HUD Jukebox buttons fit
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
+
+	var mem_g: Control = main_inst.call("start_arcade_mode", "memory", 41001)
+	mem_g.call("finish_opening_peek")
+	mem_g.call("set_card_for_test", 0, "organ", "heart")
+	mem_g.call("set_card_for_test", 1, "organ", "heart")
+	_audio_mgr.clear_sfx_history()
+	mem_g.call("flip_card", 0)
+	mem_g.call("flip_card", 1)
+	var hist: Array[String] = _audio_mgr.get_sfx_history()
+	_assert_true("card_flip" in hist and "card_match" in hist, "Nadi Memori plays card_flip + card_match Foley")
+
+	var sort_g: Control = main_inst.call("start_arcade_mode", "sort", 41002)
+	sort_g.set("tubes", [
+		["heart", "heart", "heart"],
+		["brain", "brain", "brain", "heart"],
+		["brain"],
+		["lungs", "lungs", "lungs", "kidneys"],
+		["kidneys", "kidneys", "kidneys", "lungs"],
+		[],
+		[]
+	])
+	sort_g.set("goal_pure_tubes", 4)
+	sort_g.set("sealed_tube_idx", -1)
+	_audio_mgr.clear_sfx_history()
+	sort_g.call("pour_tube", 1, 0)
+	hist = _audio_mgr.get_sfx_history()
+	_assert_true("glass_pour" in hist, "Nadi Sort plays glass_pour Foley")
+	_assert_true("tube_purify" in hist, "Nadi Sort plays tube_purify on pure tube")
+
+	var shoot_g: Control = main_inst.call("start_arcade_mode", "shooter", 41003)
+	shoot_g.call("clear_grid")
+	shoot_g.call("set_bubble", Vector2i(3, 0), "heart")
+	shoot_g.call("set_bubble", Vector2i(4, 0), "heart")
+	shoot_g.call("set_bubble", Vector2i(5, 0), "brain")
+	_audio_mgr.clear_sfx_history()
+	shoot_g.call("resolve_shot_at_cell", Vector2i(2, 0), "heart", 0)
+	_assert_true("bubble_pop" in _audio_mgr.get_sfx_history(), "Nadi Shooter plays bubble_pop Foley on cluster pop")
+
+	# Indonesian strings are the longest -> worst-case HUD width check (one language switch keeps the suite fast)
+	_loc_mgr.set_language("id", false)
+	for mkey in ["block", "swap", "shooter", "fit", "merge", "sort", "memory"]:
+		main_inst.call("start_arcade_mode", mkey, 41010)
+		main_inst.call("_refresh_texts")
+		var btn_jb: Button = main_inst.get("_btn_arc_jukebox")
+		_assert_true(btn_jb != null and btn_jb.is_visible_in_tree(), "Arcade HUD shows 🎵 Jukebox button in " + mkey)
+		var arc_hud: Control = main_inst.get("_arcade_hud_panel")
+		_assert_true(arc_hud.get_combined_minimum_size().x <= 1040.0, "Arcade HUD + Jukebox no overflow (%s, id)" % mkey)
+	main_inst.call("start_level", 3)
+	var btn_cj: Button = main_inst.get("_btn_game_jukebox")
+	_assert_true(btn_cj != null and btn_cj.is_visible_in_tree(), "Nadi Chain HUD shows 🎵 Jukebox button")
+	for vp_sz in [Vector2(1080, 2400), Vector2(1080, 1920)]:
+		main_inst.size = vp_sz
+		main_inst.call("_update_safe_area")
+		main_inst.call("_refresh_texts")
+		var hud_p: Control = main_inst.get("_hud_panel")
+		_assert_true(hud_p.get_combined_minimum_size().x <= 1040.0, "Nadi Chain HUD + Jukebox no overflow at %s (id)" % str(vp_sz))
+	main_inst.call("_on_hud_jukebox_pressed")
+	var toast: PanelContainer = main_inst.get("_jukebox_toast_panel")
+	_assert_true(toast != null and toast.visible and toast.mouse_filter == Control.MOUSE_FILTER_IGNORE, "HUD Jukebox tap shows non-blocking toast")
+	_assert_eq(_audio_mgr.get_jukebox_mode(), "shuffle", "HUD Jukebox tap cycles Auto -> Shuffle")
+	var lbl_now: Label = main_inst.get("_lbl_set_jukebox_now")
+	_assert_true(lbl_now != null and lbl_now.text != "", "Settings Jukebox card shows Now Playing")
+	_assert_true(lbl_now != null and not ("{" in lbl_now.text), "Now Playing label has no unfilled {placeholders}")
+	_assert_true(not ("{" in str(_audio_mgr.get_jukebox_display_info().get("toast_text", "{"))), "Jukebox toast has no unfilled {placeholders}")
+	_loc_mgr.set_language("en", false)
+	_audio_mgr.set_jukebox_mode("auto")
+
+	main_inst.queue_free()
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.load_save()
 
 
 

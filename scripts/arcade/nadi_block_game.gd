@@ -676,7 +676,7 @@ func hard_drop(instant: bool = false) -> Dictionary:
 	var ghost_r := get_ghost_row(piece_col)
 	var dropped := maxi(0, ghost_r - piece_row)
 	piece_row = ghost_r
-	_play_sfx("valid_release", 1.08)
+	_play_sfx("jelly_bounce", 1.06)
 	_haptic(18)
 	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
 		_vfx.spawn_pulse_ring(_cell_center(Vector2i(piece_col, piece_row)), Color(0.32, 0.96, 0.72), cell_px, 1.15)
@@ -964,10 +964,9 @@ func resolve_board_cascades() -> Dictionary:
 				"has_toxins": not purified.is_empty()
 			})
 		else:
+			_play_sfx("gem_shatter", minf(1.38, 1.0 + float(cascades - 1) * 0.10))
 			if matched.size() >= 4 or cascades >= 2:
 				_play_sfx("match_large", minf(1.45, 1.0 + float(cascades - 1) * 0.12))
-			else:
-				_play_sfx("match_small", minf(1.35, 1.0 + float(cascades - 1) * 0.10))
 
 			if is_instance_valid(_vfx):
 				var sum_pos := Vector2.ZERO
@@ -1093,10 +1092,9 @@ func _fire_block_shatter_effects(step: Dictionary) -> void:
 	var cdict: Dictionary = step.get("clear_dict", {})
 	var snap_g: Array = step.get("grid", [])
 	var casc := int(step.get("cascades", 1))
+	_play_sfx("gem_shatter", minf(1.38, 1.0 + float(casc - 1) * 0.10))
 	if cdict.size() >= 4 or casc >= 2:
 		_play_sfx("match_large", minf(1.45, 1.0 + float(casc - 1) * 0.12))
-	else:
-		_play_sfx("match_small", minf(1.35, 1.0 + float(casc - 1) * 0.10))
 	if bool(step.get("has_toxins", false)):
 		_play_sfx("shield_block", 1.08)
 	_haptic(26 if casc >= 2 else 16)

@@ -1,11 +1,40 @@
 extends Node
-## Audio manager for Master, Music, SFX, and UI buses with seamless music looping and pitch-scaled SFX.
+## Studio multi-genre audio manager (v4.1.0) for Master, Music, SFX, and UI buses
+## with dual-deck crossfading, context-aware Jukebox radio, studio DSP, sidechain ducking,
+## and anti-robotic tactile Foley humanization.
+
+signal jukebox_changed(mode: String, track_key: String)
 
 const MUSIC_TRACKS := {
 	"menu": "res://assets/audio/music/bgm_menu_tropika.ogg",
 	"gameplay": "res://assets/audio/music/bgm_gameplay_nadi.ogg",
-	"victory": "res://assets/audio/music/bgm_victory_cerah.ogg",
-	"boss": "res://assets/audio/music/bgm_boss_harmoni.ogg"
+	"lofi": "res://assets/audio/music/bgm_lofi_piano.ogg",
+	"funky": "res://assets/audio/music/bgm_arcade_funky.ogg",
+	"zen": "res://assets/audio/music/bgm_zen_ambient.ogg",
+	"orchestra": "res://assets/audio/music/bgm_tropical_orchestra.ogg",
+	"boss": "res://assets/audio/music/bgm_boss_harmoni.ogg",
+	"victory": "res://assets/audio/music/bgm_victory_cerah.ogg"
+}
+
+const LOOPING_TRACK_ORDER := [
+	"menu",
+	"gameplay",
+	"lofi",
+	"funky",
+	"zen",
+	"orchestra",
+	"boss"
+]
+
+const TRACK_LOC_KEYS := {
+	"menu": "JUKEBOX_TRACK_MENU",
+	"gameplay": "JUKEBOX_TRACK_GAMEPLAY",
+	"lofi": "JUKEBOX_TRACK_LOFI",
+	"funky": "JUKEBOX_TRACK_FUNKY",
+	"zen": "JUKEBOX_TRACK_ZEN",
+	"orchestra": "JUKEBOX_TRACK_ORCHESTRA",
+	"boss": "JUKEBOX_TRACK_BOSS",
+	"victory": "JUKEBOX_TRACK_ORCHESTRA"
 }
 
 const SFX_PATHS := {
@@ -29,12 +58,55 @@ const SFX_PATHS := {
 	"loop_form": "res://assets/audio/sfx/sfx_loop_form.wav",
 	"ability_cast": "res://assets/audio/sfx/sfx_ability_cast.wav",
 	"combo_banner": "res://assets/audio/sfx/sfx_combo_banner.wav",
-	"star_pop": "res://assets/audio/sfx/sfx_star_pop.wav"
+	"star_pop": "res://assets/audio/sfx/sfx_star_pop.wav",
+	"card_flip": "res://assets/audio/sfx/sfx_card_flip.wav",
+	"card_match": "res://assets/audio/sfx/sfx_card_match.wav",
+	"glass_pour": "res://assets/audio/sfx/sfx_glass_pour.wav",
+	"tube_purify": "res://assets/audio/sfx/sfx_tube_purify.wav",
+	"bubble_shoot": "res://assets/audio/sfx/sfx_bubble_shoot.wav",
+	"bubble_pop": "res://assets/audio/sfx/sfx_bubble_pop.wav",
+	"gem_swap": "res://assets/audio/sfx/sfx_gem_swap.wav",
+	"gem_shatter": "res://assets/audio/sfx/sfx_gem_shatter.wav",
+	"jelly_bounce": "res://assets/audio/sfx/sfx_jelly_bounce.wav",
+	"merge_evolve": "res://assets/audio/sfx/sfx_merge_evolve.wav"
+}
+
+const HUMANIZED_SFX := {
+	"menu_button": 0.024,
+	"tile_select": 0.036,
+	"valid_release": 0.028,
+	"match_small": 0.035,
+	"tile_refill": 0.040,
+	"score_popup": 0.030,
+	"star_pop": 0.026,
+	"card_flip": 0.042,
+	"card_match": 0.028,
+	"glass_pour": 0.038,
+	"bubble_shoot": 0.036,
+	"bubble_pop": 0.044,
+	"gem_swap": 0.035,
+	"gem_shatter": 0.038,
+	"jelly_bounce": 0.042,
+	"merge_evolve": 0.028
+}
+
+const DUCK_TRIGGER_SFX := {
+	"captain_ultimate": [-6.0, 0.72],
+	"hype_ultra": [-5.5, 0.62],
+	"firework_burst": [-4.2, 0.45],
+	"victory": [-6.0, 0.80],
+	"defeat": [-5.0, 0.70],
+	"loop_form": [-4.5, 0.50],
+	"match_large": [-3.6, 0.38],
+	"fever_fanfare": [-4.5, 0.48],
+	"tube_purify": [-3.8, 0.42]
 }
 
 const MAJOR_SCALE_SEMITONES := [0, 2, 4, 5, 7, 9, 11, 12, 14, 16]
+const SHUFFLE_ROTATE_SECONDS := 64.0
 
 var _music_player: AudioStreamPlayer
+var _music_player_alt: AudioStreamPlayer
 var _sfx_pool: Array[AudioStreamPlayer] = []
 var _ui_player: AudioStreamPlayer
 var _music_streams: Dictionary = {}
@@ -47,37 +119,126 @@ var _last_combo_scale_step: int = 0
 var _last_played_sfx: String = ""
 var _sfx_history: Array[String] = []
 
+var _dsp_configured: bool = false
+var _crossfade_tween: Tween = null
+var _active_deck_fade_db: float = 0.0
+var _duck_current_db: float = 0.0
+var _duck_target_db: float = 0.0
+var _duck_hold_timer: float = 0.0
+var _last_humanized_pitch: float = 1.0
+var _sfx_last_usec: Dictionary = {}
+var _humanize_rng := RandomNumberGenerator.new()
+
+var _last_context_screen: String = "menu"
+var _last_context_chapter: int = 1
+var _last_context_boss: bool = false
+var _shuffle_bag: Array[String] = []
+var _shuffle_elapsed_sec: float = 0.0
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_humanize_rng.seed = 20260410
+	_setup_studio_dsp_buses()
 	_setup_players()
 	_preload_streams()
 	apply_saved_volumes()
 
 
+func _process(delta: float) -> void:
+	# Smooth sidechain music ducking envelope
+	if _duck_hold_timer > 0.0:
+		_duck_hold_timer = maxf(0.0, _duck_hold_timer - delta)
+		_duck_current_db = move_toward(_duck_current_db, _duck_target_db, 48.0 * delta)
+	else:
+		_duck_target_db = 0.0
+		_duck_current_db = move_toward(_duck_current_db, 0.0, 14.0 * delta)
+	if is_instance_valid(_music_player) and _music_player.playing:
+		_music_player.volume_db = _active_deck_fade_db + _duck_current_db
+
+	# Automatic radio rotation in Shuffle mode so long sessions never feel repetitive
+	if get_jukebox_mode() == "shuffle" and _current_track != "" and _current_track != "victory":
+		if not is_music_effectively_muted():
+			_shuffle_elapsed_sec += delta
+			if _shuffle_elapsed_sec >= SHUFFLE_ROTATE_SECONDS:
+				_shuffle_elapsed_sec = 0.0
+				var next_shuf := _draw_next_shuffle_track(_current_track)
+				play_music(next_shuf, 0.75)
+				jukebox_changed.emit("shuffle", _current_track)
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_paused_by_focus = true
-		if is_instance_valid(_music_player) and _music_player.playing:
-			_music_player.stream_paused = true
+		for mp in [_music_player, _music_player_alt]:
+			if is_instance_valid(mp) and mp.playing:
+				mp.stream_paused = true
 	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		if _paused_by_focus:
 			_paused_by_focus = false
-			if is_instance_valid(_music_player):
-				_music_player.stream_paused = false
+			for mp in [_music_player, _music_player_alt]:
+				if is_instance_valid(mp):
+					mp.stream_paused = false
+
+
+func _setup_studio_dsp_buses() -> void:
+	if _dsp_configured:
+		return
+	_dsp_configured = true
+	var master_idx := AudioServer.get_bus_index("Master")
+	if master_idx >= 0 and AudioServer.get_bus_effect_count(master_idx) == 0:
+		var master_comp := AudioEffectCompressor.new()
+		master_comp.threshold = -4.0
+		master_comp.ratio = 8.0
+		master_comp.attack_us = 2000.0
+		master_comp.release_ms = 90.0
+		AudioServer.add_bus_effect(master_idx, master_comp)
+
+	var music_idx := AudioServer.get_bus_index("Music")
+	if music_idx >= 0 and AudioServer.get_bus_effect_count(music_idx) == 0:
+		var music_comp := AudioEffectCompressor.new()
+		music_comp.threshold = -14.0
+		music_comp.ratio = 2.3
+		music_comp.attack_us = 18000.0
+		music_comp.release_ms = 240.0
+		AudioServer.add_bus_effect(music_idx, music_comp)
+
+	var sfx_idx := AudioServer.get_bus_index("SFX")
+	if sfx_idx >= 0 and AudioServer.get_bus_effect_count(sfx_idx) == 0:
+		var sfx_reverb := AudioEffectReverb.new()
+		sfx_reverb.room_size = 0.22
+		sfx_reverb.damping = 0.68
+		sfx_reverb.spread = 0.72
+		sfx_reverb.hipass = 0.18
+		sfx_reverb.dry = 0.94
+		sfx_reverb.wet = 0.08
+		AudioServer.add_bus_effect(sfx_idx, sfx_reverb)
+
+		var sfx_comp := AudioEffectCompressor.new()
+		sfx_comp.threshold = -12.0
+		sfx_comp.ratio = 3.0
+		sfx_comp.attack_us = 6000.0
+		sfx_comp.release_ms = 140.0
+		AudioServer.add_bus_effect(sfx_idx, sfx_comp)
 
 
 func _setup_players() -> void:
+	var music_bus := "Music" if AudioServer.get_bus_index("Music") >= 0 else "Master"
 	_music_player = AudioStreamPlayer.new()
-	_music_player.bus = "Music" if AudioServer.get_bus_index("Music") >= 0 else "Master"
+	_music_player.bus = music_bus
 	_music_player.finished.connect(_on_music_finished)
 	add_child(_music_player)
+
+	_music_player_alt = AudioStreamPlayer.new()
+	_music_player_alt.bus = music_bus
+	_music_player_alt.finished.connect(_on_music_finished)
+	add_child(_music_player_alt)
 
 	_ui_player = AudioStreamPlayer.new()
 	_ui_player.bus = "UI" if AudioServer.get_bus_index("UI") >= 0 else "Master"
 	add_child(_ui_player)
 
-	for i in range(10):
+	for i in range(14):
 		var p := AudioStreamPlayer.new()
 		p.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"
 		add_child(p)
@@ -92,7 +253,6 @@ func _preload_streams() -> void:
 			if stream is AudioStreamWAV and k != "victory":
 				stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
 				stream.loop_begin = 0
-				# Calculate total PCM frames for clean WAV looping
 				if stream.data.size() > 0:
 					var frame_bytes := 4 if stream.stereo else 2
 					stream.loop_end = stream.data.size() / frame_bytes
@@ -134,7 +294,6 @@ func _synth_hype_sfx_wav(kind: String, duration_sec: float) -> AudioStreamWAV:
 		var white := (float(noise_state % 2000) / 1000.0) - 1.0
 		var sample := 0.0
 		if kind == "captain_ultimate":
-			# 0..0.26s heroic rising anime power-charge -> 0.26s golden emerald detonation chord!
 			if t < 0.26:
 				var p := t / 0.26
 				var hz := 280.0 + 960.0 * p * p
@@ -152,13 +311,11 @@ func _synth_hype_sfx_wav(kind: String, duration_sec: float) -> AudioStreamWAV:
 				var boom := (sin(TAU * (88.0 * exp(-bt * 5.0) + 46.0) * bt) * 0.52 + white * 0.24 * exp(-bt * 18.0)) * exp(-bt * 7.0)
 				sample = chord * env + boom
 		elif kind == "coin_magnet":
-			# Crisp double-note arcade gold coin cha-ching (B5 -> E6 crystalline bell!)
 			var hz_c := 987.77 if t < 0.085 else 1318.51
 			var lt := t if t < 0.085 else (t - 0.085)
 			var env_c := minf(1.0, lt / 0.004) * exp(-lt * 13.5) * maxf(0.0, 1.0 - t / duration_sec)
 			sample = (sin(TAU * hz_c * t) * 0.62 + sin(TAU * hz_c * 2.0 * t) * 0.26 + sin(TAU * hz_c * 3.0 * t) * 0.12) * env_c
 		elif kind == "firework_burst":
-			# Short 0.14s ascending launch whistle -> sparkling firework pop & celesta shimmer!
 			if t < 0.14:
 				var pw := t / 0.14
 				var whz := 620.0 + 1150.0 * pw
@@ -172,7 +329,6 @@ func _synth_hype_sfx_wav(kind: String, duration_sec: float) -> AudioStreamWAV:
 				var senv := exp(-ft * 5.2) * maxf(0.0, 1.0 - t / duration_sec)
 				sample = pop + (sin(TAU * shz * t) * 0.34 + sin(TAU * shz * 1.5 * t) * 0.16) * senv
 		else:
-			# hype_ultra: Stadium synth-brass power fanfare (C5-G5-C6-E6-G6) + sub punch!
 			var h_notes: Array[float] = [523.25, 783.99, 1046.50, 1318.51, 1567.98]
 			var hi := clampi(int(floorf((t / (duration_sec * 0.55)) * 5.0)), 0, 4)
 			var hhz: float = h_notes[hi]
@@ -208,7 +364,6 @@ func _synth_intro_cinematic_wav(kind: String, duration_sec: float) -> AudioStrea
 		var white := (float(noise_state % 2000) / 1000.0) - 1.0
 		var sample := 0.0
 		if kind == "heartbeat":
-			# Two warm double-thump Lub-Dub beats + crystalline celesta harmonic aura
 			for beat_t0 in [0.04, 0.64]:
 				var dt1 := t - float(beat_t0)
 				if dt1 >= 0.0 and dt1 < 0.24:
@@ -222,7 +377,6 @@ func _synth_intro_cinematic_wav(kind: String, duration_sec: float) -> AudioStrea
 			var chime := (sin(TAU * 523.25 * t) * 0.18 + sin(TAU * 783.99 * t) * 0.14 + sin(TAU * 1318.51 * t) * 0.09 * (0.5 + 0.5 * sin(TAU * 5.0 * t)))
 			sample += chime * shimmer_env
 		elif kind == "villain_storm":
-			# Sharp thunderbolt crack + menacing minor/tritone brass growl + greasy sizzle
 			var crack_env := exp(-t * 14.0) if t < 0.35 else 0.0
 			var rumble_f := 68.0 + 18.0 * sin(TAU * 4.5 * t)
 			var brass_env := minf(1.0, maxf(0.0, (t - 0.08) / 0.06)) * maxf(0.0, 1.0 - t / duration_sec)
@@ -234,7 +388,6 @@ func _synth_intro_cinematic_wav(kind: String, duration_sec: float) -> AudioStrea
 			var sizzle := white * (0.52 * crack_env + 0.12 * brass_env)
 			sample = sizzle + sin(TAU * rumble_f * t) * 0.34 * brass_env + tritone * brass_env * 0.75
 		elif kind == "nadi_blast":
-			# 0..0.40s rising emerald energy charge -> 0.40s detox shockwave boom + sparkling arpeggio!
 			if t < 0.40:
 				var p := t / 0.40
 				var sweep_hz := 240.0 + 820.0 * p * p
@@ -251,7 +404,6 @@ func _synth_intro_cinematic_wav(kind: String, duration_sec: float) -> AudioStrea
 				var arp := (sin(TAU * nhz * bt) * 0.52 + sin(TAU * nhz * 2.0 * bt) * 0.20) * arp_env
 				sample = boom + arp
 		else:
-			# Triumphant NADILOOPA logo fanfare: C major royal brass + marimba + final heartbeat pulse
 			var f_notes: Array[float] = [523.25, 659.25, 783.99, 1046.50]
 			if t < 0.48:
 				var fi := clampi(int(floorf((t / 0.48) * 3.0)), 0, 2)
@@ -287,7 +439,7 @@ func _synth_harmony_note_wav(duration_sec: float) -> AudioStreamWAV:
 	var count := int(float(rate) * duration_sec)
 	var pcm := PackedByteArray()
 	pcm.resize(count * 2)
-	var base_hz := 523.25 # C5 warm celesta/marimba root
+	var base_hz := 523.25
 	for i in range(count):
 		var t := float(i) / float(rate)
 		var attack := minf(1.0, t / 0.008)
@@ -312,7 +464,7 @@ func _synth_fever_fanfare_wav(duration_sec: float) -> AudioStreamWAV:
 	var count := int(float(rate) * duration_sec)
 	var pcm := PackedByteArray()
 	pcm.resize(count * 2)
-	var notes := [523.25, 659.25, 783.99, 1046.50] # C5 - E5 - G5 - C6
+	var notes := [523.25, 659.25, 783.99, 1046.50]
 	for i in range(count):
 		var t := float(i) / float(rate)
 		var step_idx := clampi(int(floor((t / duration_sec) * 4.0)), 0, 3)
@@ -370,11 +522,11 @@ func _synth_event_wav(kind: String, duration_sec: float) -> AudioStreamWAV:
 func apply_saved_volumes() -> void:
 	var m_vol := float(SaveManager.get_setting("music_volume", 0.78))
 	var s_vol := float(SaveManager.get_setting("sfx_volume", 0.85))
-	var m_mute := bool(SaveManager.get_setting("music_muted", false))
+	var m_mute := bool(SaveManager.get_setting("music_muted", false)) or (get_jukebox_mode() == "mute")
 	var s_mute := bool(SaveManager.get_setting("sfx_muted", false))
 	set_music_volume(m_vol, false)
 	set_sfx_volume(s_vol, false)
-	set_music_muted(m_mute, false)
+	_apply_music_bus_mute(m_mute)
 	set_sfx_muted(s_mute, false)
 
 
@@ -403,12 +555,25 @@ func set_sfx_volume(linear_val: float, persist: bool = true) -> void:
 		SaveManager.set_setting("sfx_volume", v)
 
 
-func set_music_muted(muted: bool, persist: bool = true) -> void:
+func _apply_music_bus_mute(muted: bool) -> void:
 	var bus_idx := AudioServer.get_bus_index("Music")
 	if bus_idx >= 0:
 		AudioServer.set_bus_mute(bus_idx, muted)
+
+
+func is_music_effectively_muted() -> bool:
+	return bool(SaveManager.get_setting("music_muted", false)) or (get_jukebox_mode() == "mute")
+
+
+func set_music_muted(muted: bool, persist: bool = true) -> void:
 	if persist:
 		SaveManager.set_setting("music_muted", muted)
+		if not muted and get_jukebox_mode() == "mute":
+			SaveManager.set_setting("jukebox_mode", "auto")
+	_apply_music_bus_mute(muted or (get_jukebox_mode() == "mute"))
+	if not muted and _current_track == "":
+		play_context_music(_last_context_screen, _last_context_chapter, _last_context_boss)
+	jukebox_changed.emit(get_jukebox_mode(), _current_track)
 
 
 func set_sfx_muted(muted: bool, persist: bool = true) -> void:
@@ -420,33 +585,276 @@ func set_sfx_muted(muted: bool, persist: bool = true) -> void:
 		SaveManager.set_setting("sfx_muted", muted)
 
 
-func play_music(track_key: String) -> void:
+func get_jukebox_mode() -> String:
+	var m := str(SaveManager.get_setting("jukebox_mode", "auto"))
+	return m if m in ["auto", "shuffle", "locked", "mute"] else "auto"
+
+
+func get_jukebox_locked_track() -> String:
+	var t := str(SaveManager.get_setting("jukebox_track", "gameplay"))
+	return t if t in LOOPING_TRACK_ORDER else "gameplay"
+
+
+func get_current_track() -> String:
+	return _current_track
+
+
+func resolve_auto_track_for_context(screen_or_mode: String, chapter_or_wave: int = 1, is_boss: bool = false) -> String:
+	if screen_or_mode in ["menu", "levels", "welcome", "almanac", "captain"]:
+		return "menu"
+	if is_boss:
+		return "boss"
+	match screen_or_mode:
+		"sort", "merge":
+			return "lofi"
+		"swap", "block", "shooter":
+			return "funky"
+		"fit":
+			return "gameplay"
+		"memory", "endless":
+			return "zen"
+		"daily":
+			return "orchestra"
+		"campaign", "chain", "game":
+			var ch := maxi(1, chapter_or_wave)
+			if ch <= 2:
+				return "gameplay"
+			elif ch <= 4:
+				return "lofi"
+			elif ch <= 6:
+				return "zen"
+			elif ch <= 8:
+				return "funky"
+			else:
+				return "orchestra"
+		_:
+			return "gameplay"
+
+
+func _draw_next_shuffle_track(avoid_track: String = "") -> String:
+	if _shuffle_bag.is_empty():
+		for tk in LOOPING_TRACK_ORDER:
+			_shuffle_bag.append(str(tk))
+		for i in range(_shuffle_bag.size() - 1, 0, -1):
+			var j := _humanize_rng.randi_range(0, i)
+			var tmp: String = str(_shuffle_bag[i])
+			_shuffle_bag[i] = _shuffle_bag[j]
+			_shuffle_bag[j] = tmp
+	if _shuffle_bag.size() > 1 and str(_shuffle_bag[0]) == avoid_track:
+		var first: String = str(_shuffle_bag.pop_front())
+		_shuffle_bag.append(first)
+	return str(_shuffle_bag.pop_front())
+
+
+func play_context_music(screen_or_mode: String, chapter_or_wave: int = 1, is_boss: bool = false) -> String:
+	_last_context_screen = screen_or_mode
+	_last_context_chapter = maxi(1, chapter_or_wave)
+	_last_context_boss = is_boss
+
+	var jb_mode := get_jukebox_mode()
+	if jb_mode == "mute":
+		_apply_music_bus_mute(true)
+		stop_music()
+		return ""
+	_apply_music_bus_mute(bool(SaveManager.get_setting("music_muted", false)))
+
+	var chosen := ""
+	if jb_mode == "locked":
+		chosen = get_jukebox_locked_track()
+	elif jb_mode == "shuffle":
+		if _current_track in LOOPING_TRACK_ORDER and screen_or_mode in ["menu", "levels"]:
+			chosen = _current_track
+		else:
+			_shuffle_elapsed_sec = 0.0
+			chosen = _draw_next_shuffle_track(_current_track)
+	else:
+		chosen = resolve_auto_track_for_context(screen_or_mode, _last_context_chapter, is_boss)
+
+	play_music(chosen)
+	return chosen
+
+
+func set_jukebox_mode(mode: String, locked_track: String = "") -> void:
+	var clean_mode := mode if mode in ["auto", "shuffle", "locked", "mute"] else "auto"
+	SaveManager.set_setting("jukebox_mode", clean_mode)
+	if locked_track != "" and locked_track in LOOPING_TRACK_ORDER:
+		SaveManager.set_setting("jukebox_track", locked_track)
+	if clean_mode != "mute" and bool(SaveManager.get_setting("music_muted", false)):
+		SaveManager.set_setting("music_muted", false)
+	if clean_mode == "mute":
+		_apply_music_bus_mute(true)
+		stop_music()
+	else:
+		_apply_music_bus_mute(false)
+		_shuffle_elapsed_sec = 0.0
+		if clean_mode == "shuffle":
+			var shuf_t := _draw_next_shuffle_track(_current_track)
+			play_music(shuf_t)
+		else:
+			play_context_music(_last_context_screen, _last_context_chapter, _last_context_boss)
+	jukebox_changed.emit(clean_mode, _current_track)
+
+
+func step_jukebox_track(step_dir: int = 1) -> String:
+	var cur := _current_track if _current_track in LOOPING_TRACK_ORDER else get_jukebox_locked_track()
+	var idx := LOOPING_TRACK_ORDER.find(cur)
+	if idx < 0:
+		idx = 0
+	var next_idx := posmod(idx + step_dir, LOOPING_TRACK_ORDER.size())
+	var next_track: String = LOOPING_TRACK_ORDER[next_idx]
+	set_jukebox_mode("locked", next_track)
+	return next_track
+
+
+func cycle_jukebox_mode_only() -> String:
+	var order := ["auto", "shuffle", "locked", "mute"]
+	var cur := get_jukebox_mode()
+	var idx := order.find(cur)
+	var next_mode: String = order[posmod(idx + 1, order.size())]
+	if next_mode == "locked":
+		var lock_t := _current_track if _current_track in LOOPING_TRACK_ORDER else get_jukebox_locked_track()
+		set_jukebox_mode("locked", lock_t)
+	else:
+		set_jukebox_mode(next_mode)
+	return next_mode
+
+
+func cycle_jukebox_quick() -> Dictionary:
+	# Intuitive 1-tap HUD cycle:
+	# Auto -> Shuffle -> Locked(track 1..7) -> Mute -> Auto
+	var mode := get_jukebox_mode()
+	if mode == "auto":
+		set_jukebox_mode("shuffle")
+	elif mode == "shuffle":
+		set_jukebox_mode("locked", LOOPING_TRACK_ORDER[0])
+	elif mode == "locked":
+		var cur_t := get_jukebox_locked_track()
+		var idx := LOOPING_TRACK_ORDER.find(cur_t)
+		if idx >= 0 and idx + 1 < LOOPING_TRACK_ORDER.size():
+			set_jukebox_mode("locked", LOOPING_TRACK_ORDER[idx + 1])
+		else:
+			set_jukebox_mode("mute")
+	else:
+		set_jukebox_mode("auto")
+	return get_jukebox_display_info()
+
+
+func get_track_localized_name(track_key: String) -> String:
+	if track_key == "" or is_music_effectively_muted():
+		return LocalizationManager.tr_key("JUKEBOX_TRACK_OFF")
+	var loc_key: String = TRACK_LOC_KEYS.get(track_key, "JUKEBOX_TRACK_GAMEPLAY")
+	return LocalizationManager.tr_key(loc_key)
+
+
+func get_jukebox_display_info() -> Dictionary:
+	var mode := get_jukebox_mode()
+	if bool(SaveManager.get_setting("music_muted", false)):
+		mode = "mute"
+	var mode_key := "JUKEBOX_MODE_AUTO"
+	match mode:
+		"shuffle":
+			mode_key = "JUKEBOX_MODE_SHUFFLE"
+		"locked":
+			mode_key = "JUKEBOX_MODE_LOCKED"
+		"mute":
+			mode_key = "JUKEBOX_MODE_MUTE"
+		_:
+			mode_key = "JUKEBOX_MODE_AUTO"
+	var mode_label := LocalizationManager.tr_key(mode_key)
+	var active_t := "" if mode == "mute" else (_current_track if _current_track != "" else resolve_auto_track_for_context(_last_context_screen, _last_context_chapter, _last_context_boss))
+	var track_label := get_track_localized_name(active_t)
+	var now_playing := LocalizationManager.tr_key("JUKEBOX_NOW_PLAYING", {"track": track_label, "mode": mode_label})
+	var toast_text := LocalizationManager.tr_key("JUKEBOX_TOAST", {"track": track_label, "mode": mode_label})
+	return {
+		"mode": mode,
+		"active_track": active_t,
+		"mode_label": mode_label,
+		"track_label": track_label,
+		"now_playing": now_playing,
+		"toast_text": toast_text
+	}
+
+
+func trigger_music_duck(duck_db: float = -5.5, hold_sec: float = 0.55) -> void:
+	_duck_target_db = minf(_duck_target_db, clampf(duck_db, -12.0, 0.0))
+	_duck_hold_timer = maxf(_duck_hold_timer, hold_sec)
+
+
+func get_current_duck_db() -> float:
+	return _duck_current_db
+
+
+func play_music(track_key: String, crossfade_sec: float = 0.52) -> void:
 	if track_key == "menu" or track_key == "victory":
 		set_fever_music_boost(false)
+	if get_jukebox_mode() == "mute" and track_key != "victory":
+		return
 	if DisplayServer.get_name() == "headless":
 		_current_track = track_key
+		jukebox_changed.emit(get_jukebox_mode(), _current_track)
 		return
-	if _current_track == track_key and _music_player.playing:
+	if _current_track == track_key and is_instance_valid(_music_player) and _music_player.playing:
 		return
 	if not _music_streams.has(track_key):
 		return
+
+	var prev_track := _current_track
 	_current_track = track_key
-	_music_player.stream = _music_streams[track_key]
-	_music_player.pitch_scale = 1.06 if _fever_music_boost else 1.0
-	_music_player.stream_paused = false
-	_music_player.play()
+	var target_pitch := 1.06 if (_fever_music_boost and track_key != "menu" and track_key != "victory") else 1.0
+	var fade_dur := 0.18 if track_key == "victory" else maxf(0.0, crossfade_sec)
+
+	if is_instance_valid(_crossfade_tween):
+		_crossfade_tween.kill()
+		_crossfade_tween = null
+
+	# Swap decks for seamless crossfade whenever previous deck is actively playing
+	if prev_track != "" and is_instance_valid(_music_player) and _music_player.playing and is_instance_valid(_music_player_alt) and fade_dur > 0.05:
+		var outgoing := _music_player
+		var incoming := _music_player_alt
+		_music_player = incoming
+		_music_player_alt = outgoing
+
+		_active_deck_fade_db = -26.0
+		_music_player.stream = _music_streams[track_key]
+		_music_player.pitch_scale = target_pitch
+		_music_player.volume_db = _active_deck_fade_db + _duck_current_db
+		_music_player.stream_paused = _paused_by_focus
+		_music_player.play()
+
+		_crossfade_tween = create_tween().set_parallel(true)
+		_crossfade_tween.tween_property(self, "_active_deck_fade_db", 0.0, fade_dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_crossfade_tween.tween_property(outgoing, "volume_db", -34.0, fade_dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+		_crossfade_tween.chain().tween_callback(func() -> void:
+			if is_instance_valid(outgoing):
+				outgoing.stop()
+		)
+	else:
+		if is_instance_valid(_music_player_alt) and _music_player_alt.playing:
+			_music_player_alt.stop()
+		_active_deck_fade_db = 0.0
+		_music_player.stream = _music_streams[track_key]
+		_music_player.pitch_scale = target_pitch
+		_music_player.volume_db = _duck_current_db
+		_music_player.stream_paused = _paused_by_focus
+		_music_player.play()
+	jukebox_changed.emit(get_jukebox_mode(), _current_track)
 
 
 func stop_music() -> void:
 	set_fever_music_boost(false)
 	_current_track = ""
-	if is_instance_valid(_music_player):
-		_music_player.stop()
+	if is_instance_valid(_crossfade_tween):
+		_crossfade_tween.kill()
+		_crossfade_tween = null
+	_active_deck_fade_db = 0.0
+	for mp in [_music_player, _music_player_alt]:
+		if is_instance_valid(mp):
+			mp.stop()
 
 
 func set_fever_music_boost(active: bool) -> void:
 	_fever_music_boost = active
-	if is_instance_valid(_music_player):
+	if is_instance_valid(_music_player) and _current_track != "menu" and _current_track != "victory":
 		_music_player.pitch_scale = 1.06 if active else 1.0
 
 
@@ -470,32 +878,65 @@ func get_last_combo_scale_step() -> int:
 
 
 func _on_music_finished() -> void:
-	if _current_track == "menu" or _current_track == "gameplay" or _current_track == "boss":
-		if is_instance_valid(_music_player) and _music_player.stream != null:
+	if _current_track in LOOPING_TRACK_ORDER:
+		if get_jukebox_mode() == "shuffle":
+			_shuffle_elapsed_sec = 0.0
+			var next_shuf := _draw_next_shuffle_track(_current_track)
+			play_music(next_shuf, 0.65)
+		elif is_instance_valid(_music_player) and _music_player.stream != null and not _music_player.playing:
 			_music_player.play()
+
+
+func get_last_humanized_pitch() -> float:
+	return _last_humanized_pitch
 
 
 func play_sfx(event_name: String, pitch_scale: float = 1.0, volume_db: float = 0.0) -> void:
 	if not _sfx_streams.has(event_name):
 		return
+
+	# Sidechain ducking for major celebratory & impact SFX
+	if DUCK_TRIGGER_SFX.has(event_name):
+		var duck_cfg: Array = DUCK_TRIGGER_SFX[event_name]
+		trigger_music_duck(float(duck_cfg[0]), float(duck_cfg[1]))
+
+	# Anti-robotic micro-pitch & micro-volume humanizer
+	var final_pitch := pitch_scale
+	var final_vol_db := volume_db
+	if HUMANIZED_SFX.has(event_name):
+		var spread := float(HUMANIZED_SFX[event_name])
+		final_pitch = pitch_scale * (1.0 + _humanize_rng.randf_range(-spread, spread))
+		final_vol_db = volume_db + _humanize_rng.randf_range(-0.65, 0.55)
+	_last_humanized_pitch = final_pitch
+
 	_last_played_sfx = event_name
 	_sfx_history.append(event_name)
 	if _sfx_history.size() > 64:
 		_sfx_history.remove_at(0)
+
 	if DisplayServer.get_name() == "headless":
 		return
+
+	# Anti-machine-gun micro-spacing (18 ms) for identical non-musical cascade pops
+	if HUMANIZED_SFX.has(event_name):
+		var now_usec := Time.get_ticks_usec()
+		var prev_usec := int(_sfx_last_usec.get(event_name, -999999))
+		if now_usec - prev_usec < 18000:
+			return
+		_sfx_last_usec[event_name] = now_usec
+
 	var stream: AudioStream = _sfx_streams[event_name]
 	if event_name == "menu_button" or event_name == "level_transition":
 		_ui_player.stream = stream
-		_ui_player.pitch_scale = clampf(pitch_scale, 0.75, 1.55)
-		_ui_player.volume_db = volume_db
+		_ui_player.pitch_scale = clampf(final_pitch, 0.75, 1.55)
+		_ui_player.volume_db = final_vol_db
 		_ui_player.play()
 		return
 	var player := _sfx_pool[_sfx_cursor]
 	_sfx_cursor = (_sfx_cursor + 1) % _sfx_pool.size()
 	player.stream = stream
-	player.pitch_scale = clampf(pitch_scale, 0.72, 2.25)
-	player.volume_db = volume_db
+	player.pitch_scale = clampf(final_pitch, 0.72, 2.25)
+	player.volume_db = final_vol_db
 	player.play()
 
 
