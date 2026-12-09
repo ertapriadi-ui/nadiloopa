@@ -579,7 +579,7 @@ func flip_card(idx: int) -> Dictionary:
 
 	card["face_up"] = true
 	flipped_indices.append(idx)
-	_play_sfx("tile_select", 1.10, -2.0)
+	_play_sfx("card_flip", 1.04, -1.0)
 	_haptic(10)
 
 	if flipped_indices.size() < 2:
@@ -618,6 +618,7 @@ func flip_card(idx: int) -> Dictionary:
 func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String, crit_mult: float = 1.0) -> Dictionary:
 	pairs_matched_total += 1
 	match_streak += 1
+	_play_sfx("card_match", minf(1.24, 1.0 + float(match_streak - 1) * 0.04))
 	_play_combo_scale(match_streak)
 
 	var cap_org := str(_perks.get("captain_organ", "heart"))
@@ -657,7 +658,8 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String, crit_
 	else:
 		var olv := _organ_level(sprite)
 		bonus_power = int(round(float(35 + olv * 7) * float(_perks.get("muscle_boss_dmg_mult", 1.0)) * fever_mult))
-		_play_sfx("match_large" if bonus_power >= 60 else "match_small", 1.10)
+		if bonus_power >= 60:
+			_play_sfx("match_large", 1.10)
 
 	# Boss HP is strictly synchronized 1-to-1 with remaining unmatched pairs so ALL cards MUST be cleared!
 	var rem_pairs := count_unmatched_pairs()

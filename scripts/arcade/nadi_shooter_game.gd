@@ -725,7 +725,7 @@ func shoot_at_angle(angle_rad: float, instant: bool = false) -> Dictionary:
 	current_organ = next_organ
 	next_organ = _pick_shooter_organ(current_organ)
 	shots_fired += 1
-	_play_sfx("valid_release", 1.12)
+	_play_sfx("bubble_shoot", 1.04)
 	_haptic(14)
 	_update_swap_button_label()
 
@@ -921,12 +921,12 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 		score_gained = int(round(float(raw_pts) * streak_mult * fever_mult * mult_lab))
 		score += score_gained
 
+		_play_sfx("bubble_pop", 1.06)
 		if avalanche_count > 0 or popped_count >= 5:
 			_play_sfx("match_large", 1.12)
 			_play_sfx("star_pop", 1.15)
 			_haptic(34)
 		else:
-			_play_sfx("match_small", 1.05)
 			_haptic(16)
 
 		if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":

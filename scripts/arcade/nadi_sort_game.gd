@@ -590,7 +590,7 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 
 	selected_tube = -1
 	moves_count += 1
-	_play_sfx("valid_release", 1.12, -2.0)
+	_play_sfx("glass_pour", 1.04, -1.2)
 	_haptic(12)
 
 	var became_pure := is_tube_pure_complete(dst)
@@ -621,7 +621,7 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 		var seal_pts := (150 + int(_perks.get("muscle_toxin_score_bonus", 0))) if unlocked_seal else 0
 		pts_gained = int(round(float(220 + seal_pts) * f_mult * _organ_mult()))
 		score += pts_gained
-		_play_sfx("match_large", 1.12)
+		_play_sfx("tube_purify", 1.04)
 		_haptic(28)
 
 		var tc := _tube_rects[to_idx].get_center() if to_idx < _tube_rects.size() else Vector2(480, 600)

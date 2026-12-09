@@ -143,7 +143,9 @@ func create_default_data() -> Dictionary:
 			"board_theme": "garden",
 			"welcome_seen": false,
 			"large_text": true,
-			"show_stage_facts": true
+			"show_stage_facts": true,
+			"jukebox_mode": "auto",
+			"jukebox_track": "gameplay"
 		}
 	}
 
@@ -184,6 +186,10 @@ func _compute_checksum(payload: Dictionary) -> String:
 		parts.append("lt=%d" % (1 if bool(s.get("large_text", true)) else 0))
 	if s.has("show_stage_facts"):
 		parts.append("ssf=%d" % (1 if bool(s.get("show_stage_facts", true)) else 0))
+	if s.has("jukebox_mode"):
+		parts.append("jbm=%s" % str(s.get("jukebox_mode", "auto")))
+	if s.has("jukebox_track"):
+		parts.append("jbt=%s" % str(s.get("jukebox_track", "gameplay")))
 	if payload.has("sanctuary_charms"):
 		parts.append("sc=%d" % clampi(int(payload.get("sanctuary_charms", 2)), 0, 99))
 	if payload.has("star_chests_claimed"):
@@ -409,6 +415,14 @@ func _validate_and_normalize(raw_dict: Variant) -> Dictionary:
 	clean["settings"]["welcome_seen"] = bool(s_in.get("welcome_seen", false))
 	clean["settings"]["large_text"] = bool(s_in.get("large_text", true))
 	clean["settings"]["show_stage_facts"] = bool(s_in.get("show_stage_facts", true))
+	var jb_mode: String = str(s_in.get("jukebox_mode", "auto"))
+	if not (jb_mode in ["auto", "shuffle", "locked", "mute"]):
+		jb_mode = "auto"
+	clean["settings"]["jukebox_mode"] = jb_mode
+	var jb_track: String = str(s_in.get("jukebox_track", "gameplay"))
+	if not (jb_track in ["menu", "gameplay", "lofi", "funky", "zen", "orchestra", "boss"]):
+		jb_track = "gameplay"
+	clean["settings"]["jukebox_track"] = jb_track
 	for gm in ALL_GAME_MODES:
 		var skey := "skip_guide_" + str(gm)
 		if s_in.has(skey):

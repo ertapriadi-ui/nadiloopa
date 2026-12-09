@@ -637,7 +637,7 @@ func place_tray_piece(slot_idx: int, anchor: Vector2i) -> Dictionary:
 
 	tray_pieces[slot_idx] = {}
 	pieces_placed += 1
-	_play_sfx("valid_release", 1.06, -1.5)
+	_play_sfx("gem_swap", 1.04, -1.2)
 	_haptic(14)
 
 	var place_pts := int(round(float(cells.size() * 18) * _organ_mult()))
@@ -795,11 +795,11 @@ func _resolve_completed_lines() -> Dictionary:
 			var pick_p: Vector2i = empty_spots[rng.randi_range(0, empty_spots.size() - 1)]
 			set_bonus_cell(pick_p, "capsule")
 
+	_play_sfx("gem_shatter", 1.08 if num_lines >= 2 else 1.02)
 	if num_lines >= 2:
 		_play_sfx("match_large", 1.12)
 		_haptic(30)
 	else:
-		_play_sfx("match_small", 1.06)
 		_haptic(18)
 
 	if is_instance_valid(_vfx) and DisplayServer.get_name() != "headless":
