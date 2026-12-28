@@ -68,6 +68,15 @@ const TILE_TEXTURE_PATHS := {
 	"overload_smoke": "res://assets/sprites/tiles/special_overload_smoke.png"
 }
 
+# v4.2.0 difficulty curve
+const LINES_GOAL_MAX: int = 12
+const TOXIN_CAP: int = 10
+const ULT_CHARGE_PER_LINE: float = 0.16
+const ULT_BONUS_LINES: int = 1
+const KEEP_BOARD_FROM_WAVE: int = 3
+const TOXIN_DRIP_FROM_WAVE: int = 3
+const TOXIN_DRIP_EVERY_PLACEMENTS: int = 4
+
 var grid: Array = []
 var tray_pieces: Array = [{}, {}, {}]
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -81,6 +90,7 @@ var level_start_score: int = 0
 var level_target_score: int = 1150
 var pieces_placed: int = 0
 var toxins_cleared: int = 0
+var _placements_since_toxin: int = 0
 var healthy_triggered: int = 0
 var combo_streak: int = 0
 var fever_gauge: float = 0.0
@@ -343,29 +353,71 @@ func set_paused(paused: bool) -> void:
 
 func _stage_lines_goal(w: int) -> int:
 	var base_l := 3 if difficulty == "easy" else 4
-	return clampi(base_l + (w - 1), 3, 8)
+	return clampi(base_l + (w - 1), 3, LINES_GOAL_MAX)
 
 
 func _stage_score_delta(w: int) -> int:
 	var base := 1100 if w <= 1 else (1200 + (w - 1) * 400)
-	var mult := 0.84 if difficulty == "easy" else (1.16 if difficulty == "hard" else 1.0)
+	# v4.2.0: effort x player score multiplier (difficulty + organ upgrades) so targets cannot be out-scaled
+	var mult := OrganPerks.get_target_scale(_perks) if not _perks.is_empty() else OrganPerks.get_difficulty_effort_multiplier(difficulty)
 	return maxi(750, int(round(float(base) * mult)))
 
 
 func _stage_toxin_count(w: int) -> int:
 	var init_t := 1 if difficulty == "easy" else (2 if difficulty == "medium" else 3)
-	return clampi(init_t + (w - 1), 1, 6)
+	return clampi(init_t + (w - 1), 1, TOXIN_CAP)
+
+
+## True when filling `p` would complete its row or column (a free line for the player).
+func _would_complete_line(p: Vector2i) -> bool:
+	var row_full := true
+	for c in range(COLS):
+		if c != p.x and str(grid[p.y][c].get("kind", "empty")) == "empty":
+			row_full = false
+			break
+	if row_full:
+		return true
+	for r in range(ROWS):
+		if r != p.y and str(grid[r][p.x].get("kind", "empty")) == "empty":
+			return false
+	return true
+
+
+func _is_safe_toxin_spot(p: Vector2i) -> bool:
+	return is_in_bounds(p) and str(grid[p.y][p.x].get("kind", "empty")) == "empty" and not _would_complete_line(p)
 
 
 func _seed_stage_obstacles(w: int) -> void:
-	var tox_n := _stage_toxin_count(w)
+	# v4.2.0: seeds only onto empty cells (board may be kept between waves), never completes a line,
+	# and never pushes the board above TOXIN_CAP toxins.
+	var tox_n := mini(_stage_toxin_count(w), maxi(0, TOXIN_CAP - count_toxins()))
 	var anchors: Array[Vector2i] = [
 		Vector2i(2, 5), Vector2i(5, 2), Vector2i(1, 2),
-		Vector2i(6, 5), Vector2i(3, 1), Vector2i(4, 6)
+		Vector2i(6, 5), Vector2i(3, 1), Vector2i(4, 6),
+		Vector2i(0, 4), Vector2i(7, 3), Vector2i(2, 7), Vector2i(5, 0)
 	]
-	for i in range(tox_n):
+	var placed := 0
+	var i := 0
+	while placed < tox_n and i < anchors.size():
 		var p: Vector2i = anchors[(i + w - 1) % anchors.size()]
-		set_toxin_cell(p, TOXIN_SPRITES[(i + w) % TOXIN_SPRITES.size()])
+		if _is_safe_toxin_spot(p):
+			set_toxin_cell(p, TOXIN_SPRITES[(placed + w) % TOXIN_SPRITES.size()])
+			placed += 1
+		i += 1
+	if placed < tox_n:
+		var empties: Array[Vector2i] = []
+		for r in range(ROWS):
+			for c in range(COLS):
+				if _is_safe_toxin_spot(Vector2i(c, r)):
+					empties.append(Vector2i(c, r))
+		while placed < tox_n and not empties.is_empty():
+			var pick_i := rng.randi_range(0, empties.size() - 1)
+			var pk: Vector2i = empties[pick_i]
+			empties.remove_at(pick_i)
+			if not _is_safe_toxin_spot(pk):
+				continue
+			set_toxin_cell(pk, TOXIN_SPRITES[(placed + w) % TOXIN_SPRITES.size()])
+			placed += 1
 	if w >= 2:
 		var heal_p := Vector2i((w * 3) % COLS, (w * 5 + 1) % ROWS)
 		if str(get_cell(heal_p).get("kind", "empty")) == "empty":
@@ -392,6 +444,7 @@ func setup_game(seed_val: int = 0, spawn_initial_toxins: bool = true) -> void:
 	level_target_score = _stage_score_delta(1)
 	pieces_placed = 0
 	toxins_cleared = 0
+	_placements_since_toxin = 0
 	healthy_triggered = 0
 	combo_streak = 0
 	fever_gauge = 0.0
@@ -646,7 +699,8 @@ func place_tray_piece(slot_idx: int, anchor: Vector2i) -> Dictionary:
 	var clear_res := _resolve_completed_lines()
 	var total_pts := place_pts + int(clear_res.get("score_gained", 0))
 
-	if (stage_lines_cleared >= stage_target_lines or score >= level_target_score) and not is_game_over:
+	# v4.2.0: the level completes ONLY on the line goal (score keeps counting for bonus & records).
+	if is_stage_goal_met() and not is_game_over:
 		_trigger_level_complete()
 	else:
 		# Refill tray when all 3 slots are consumed
@@ -657,6 +711,13 @@ func place_tray_piece(slot_idx: int, anchor: Vector2i) -> Dictionary:
 				break
 		if all_used:
 			_refill_tray()
+
+		# v4.2.0: from wave 3 a new toxin drips onto the board every few placements.
+		if wave >= TOXIN_DRIP_FROM_WAVE:
+			_placements_since_toxin += 1
+			if _placements_since_toxin >= TOXIN_DRIP_EVERY_PLACEMENTS:
+				_placements_since_toxin = 0
+				_spawn_safe_wave_toxin()
 
 		if not can_place_any_remaining_piece():
 			_trigger_game_over("FIT_REASON_FULL")
@@ -757,7 +818,7 @@ func _resolve_completed_lines() -> Dictionary:
 	healthy_triggered += step_healthy
 	combo_streak += 1
 	_play_combo_scale(combo_streak + num_lines - 1)
-	var ult_add := (0.28 * float(num_lines) + (0.14 if has_cap_org else 0.0) + float(step_capsules) * 0.22)
+	var ult_add := (ULT_CHARGE_PER_LINE * float(num_lines) + (0.14 if has_cap_org else 0.0) + float(step_capsules) * 0.22)
 	captain_charge = clampf(captain_charge + ult_add, 0.0, 1.0)
 
 	if has_node("/root/SaveManager"):
@@ -868,8 +929,8 @@ func cast_captain_ultimate() -> Dictionary:
 		grid[p.y][p.x] = _empty_cell()
 		cleared_cells += 1
 
-	lines_cleared += 2
-	stage_lines_cleared += 2
+	lines_cleared += ULT_BONUS_LINES
+	stage_lines_cleared += ULT_BONUS_LINES
 	toxins_cleared += cleared_tox
 	var ult_pts := int(round(float(320 + cleared_cells * 24 + cleared_tox * 140) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
 	score += ult_pts
@@ -888,7 +949,7 @@ func cast_captain_ultimate() -> Dictionary:
 	if not any_piece or not can_place_any_remaining_piece():
 		_refill_tray()
 
-	if (stage_lines_cleared >= stage_target_lines or score >= level_target_score) and not is_game_over:
+	if is_stage_goal_met() and not is_game_over:
 		_trigger_level_complete()
 
 	_emit_hud()
@@ -939,33 +1000,57 @@ func advance_to_next_level() -> void:
 	stage_target_lines = _stage_lines_goal(wave)
 	level_start_score = score
 	level_target_score = score + _stage_score_delta(wave)
+	_placements_since_toxin = 0
 	_cancel_drag()
-	clear_grid()
+	# v4.2.0: from wave 3 the board is NOT wiped — new toxins land only on empty cells.
+	if wave < KEEP_BOARD_FROM_WAVE:
+		clear_grid()
 	_seed_stage_obstacles(wave)
 	_refill_tray()
 	if not can_place_any_remaining_piece():
-		set_custom_tray_piece(0, [Vector2i(0, 0)], "heart", "bloom")
+		# Guarantee playability: open up the top 4 rows, then fall back to a 1-cell piece.
+		for r in range(mini(4, ROWS)):
+			for c in range(COLS):
+				grid[r][c] = _empty_cell()
+		if not can_place_any_remaining_piece():
+			set_custom_tray_piece(0, [Vector2i(0, 0)], "heart", "bloom")
 	_play_sfx("level_transition")
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
 		_board_canvas.queue_redraw()
 
 
-func _spawn_safe_wave_toxin() -> void:
-	var max_tox := 3 if difficulty == "easy" else (5 if difficulty == "medium" else 7)
+func is_stage_goal_met() -> bool:
+	return stage_lines_cleared >= stage_target_lines
+
+
+func get_placements_until_toxin() -> int:
+	if wave < TOXIN_DRIP_FROM_WAVE:
+		return -1
+	return maxi(0, TOXIN_DRIP_EVERY_PLACEMENTS - _placements_since_toxin)
+
+
+func _spawn_safe_wave_toxin() -> bool:
+	var max_tox := 7 if difficulty == "easy" else TOXIN_CAP
 	if count_toxins() >= max_tox:
-		return
+		return false
 	var empties: Array[Vector2i] = []
+	var safe: Array[Vector2i] = []
 	for r in range(ROWS):
 		for c in range(COLS):
+			var p := Vector2i(c, r)
 			if str(grid[r][c].get("kind", "empty")) == "empty":
-				empties.append(Vector2i(c, r))
-	if empties.size() < 12:
-		return
-	var pick: Vector2i = empties[rng.randi_range(0, empties.size() - 1)]
+				empties.append(p)
+				if not _would_complete_line(p):
+					safe.append(p)
+	if empties.size() < 12 or safe.is_empty():
+		return false
+	var pick: Vector2i = safe[rng.randi_range(0, safe.size() - 1)]
 	set_toxin_cell(pick, TOXIN_SPRITES[rng.randi_range(0, TOXIN_SPRITES.size() - 1)])
 	if not can_place_any_remaining_piece():
 		grid[pick.y][pick.x] = _empty_cell()
+		return false
+	return true
 
 
 func _ignite_fever_mode() -> void:
@@ -1029,12 +1114,12 @@ func _emit_hud() -> void:
 		"wave": wave,
 		"lines": mini(stage_lines_cleared, stage_target_lines),
 		"goal": stage_target_lines,
+		"score": score,
 		"target": level_target_score
 	})
+	# v4.2.0: progress tracks the line goal only (score no longer completes the level).
 	var line_prog := clampf(float(stage_lines_cleared) / float(maxi(1, stage_target_lines)), 0.0, 1.0)
-	var span := maxi(1, level_target_score - level_start_score)
-	var sc_prog := clampf(float(score - level_start_score) / float(span), 0.0, 1.0)
-	hud_updated.emit(score, wave, sub, maxf(line_prog, sc_prog))
+	hud_updated.emit(score, wave, sub, line_prog)
 
 
 func advance_animations(delta: float) -> void:

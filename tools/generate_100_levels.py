@@ -366,7 +366,10 @@ def build_level(lid):
 
     # Calibrated star thresholds matching achievable scores (1-star on win, 2-star strong play, 3-star mastery)
     base_star = int(objs.get("score", 3600 + lid * 42 + (800 if is_boss else 0)))
-    stars = [base_star, int(base_star * 1.22), int(base_star * 1.48)]
+    # v4.2.0: stars are judged on the score BEFORE the remaining-move bonus, on a steeper curve,
+    # so 3 stars needs genuinely long chains/loops (smart bot target: ~35-50/100 three-star stages).
+    s1 = int(round(base_star * 1.6 / 50.0)) * 50
+    stars = [s1, int(round(s1 * 1.35 / 50.0)) * 50, int(round(s1 * 1.75 / 50.0)) * 50]
 
     # Build chapter-thematic terrain obstacles for Stages 4-100 (Stages 1-3 stay obstacle-free for smooth FTUE)
     obstacles = []

@@ -28,6 +28,26 @@ static func get_difficulty_score_multiplier(diff: String) -> float:
 	return 1.10
 
 
+## v4.2.0: required-effort multiplier per difficulty for level/wave score targets
+static func get_difficulty_effort_multiplier(diff: String) -> float:
+	match diff:
+		"easy":
+			return 0.80
+		"medium":
+			return 1.00
+		"hard":
+			return 1.35
+	return 1.00
+
+
+## v4.2.0: final score-target scale = effort × the player's score multiplier (difficulty + organ upgrades).
+## Multiplying targets by the same factor that inflates scores means difficulty can no longer
+## cancel itself out, and upgrades reward coins/records instead of skipping levels.
+static func get_target_scale(perks: Dictionary) -> float:
+	var diff := str(perks.get("difficulty", "medium"))
+	var score_mult := float(perks.get("global_score_mult", get_difficulty_score_multiplier(diff)))
+	return get_difficulty_effort_multiplier(diff) * score_mult
+
 static func get_effective_tier(organ_key: String, upgrades: Dictionary, captain_organ: String) -> float:
 	var lv := clampi(int(upgrades.get(organ_key, 1)), 1, 5)
 	var steps := float(lv - 1)

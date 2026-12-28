@@ -55,6 +55,8 @@ func _process(_delta: float) -> bool:
 	_test_v40_captain_ultimates_golden_capsules_art_and_hype()
 	print("[QA] running _test_v41_studio_multigenre_music_foley_sfx_and_jukebox")
 	_test_v41_studio_multigenre_music_foley_sfx_and_jukebox()
+	print("[QA] running _test_v42_difficulty_curve")
+	_test_v42_difficulty_curve()
 	print("[QA] running _test_endless_and_daily_modes")
 	_test_endless_and_daily_modes()
 	print("[QA] running _test_all_100_levels_and_simulations")
@@ -513,6 +515,7 @@ func _test_all_100_levels_and_simulations() -> void:
 		var wins := 0
 		var total_moves_used := 0
 		var total_score_sum := 0
+		var total_star_score_sum := 0
 		var canonical_won := false
 
 		for run_idx in range(3):
@@ -544,6 +547,7 @@ func _test_all_100_levels_and_simulations() -> void:
 					canonical_won = true
 			total_moves_used += moves_used
 			total_score_sum += int(prog.get("score", 0))
+			total_star_score_sum += int(prog.get("star_score", prog.get("score", 0)))
 
 		var win_rate := float(wins) / 3.0
 		_assert_true(canonical_won, "Level %d canonical seed solvable by smart bot" % i)
@@ -556,7 +560,8 @@ func _test_all_100_levels_and_simulations() -> void:
 		ratio_sum += avg_m / float(budget)
 		var avg_s := int(round(float(total_score_sum) / 3.0))
 		var st_arr: Array = lv.get("star_thresholds", [1000, 2000, 3000])
-		if avg_s >= int(st_arr[2]):
+		var avg_star_s := int(round(float(total_star_score_sum) / 3.0))
+		if avg_star_s >= int(st_arr[2]):
 			star3_hits += 1
 
 		report_levels.append({
@@ -575,6 +580,9 @@ func _test_all_100_levels_and_simulations() -> void:
 
 	var avg_pct := (ratio_sum / 100.0) * 100.0
 	print("100-Level Simulation Complete: %d/100 levels won 3/3 runs; avg move usage %.1f%%; %d/100 hit 3-star bar." % [all_pass, avg_pct, star3_hits])
+	# v4.2.0: 3 stars must be earned (pre-bonus score, steeper curve) instead of near-automatic (was 78/100)
+	_assert_true(star3_hits <= 60, "v4.2 Nadi Chain 3-star is no longer automatic (bot 3-star stages %d/100 <= 60)" % star3_hits)
+	_assert_true(star3_hits >= 15, "v4.2 Nadi Chain 3-star remains reachable for skilled play (%d/100 >= 15)" % star3_hits)
 	var out_report := {
 		"generated_by": "tests/test_suite.gd",
 		"total_levels": 100,
@@ -1209,7 +1217,7 @@ func _test_dr_erta_pass_and_daily_timer() -> void:
 
 
 func _test_arcade_mini_games() -> void:
-	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "4.1.0", "App version is 4.1.0")
+	_assert_eq(str(ProjectSettings.get_setting("application/config/version")), "4.2.0", "App version is 4.2.0")
 
 	# 1. SaveManager arcade_best_scores + SHA-256 Checksum + Wellness Coins for Organ Lab
 	var tmp_save := "user://test_arcade_hub_v31.json"
@@ -1712,7 +1720,7 @@ func _test_v33_concurrent_swap_skill_shooter_and_fever() -> void:
 	for _i in range(30):
 		sw.call("advance_animations", 0.12)
 	_assert_true(bool(sw.call("is_board_completely_idle")), "Concurrent cascades settle cleanly back to idle")
-	_assert_true(int(sw.get("max_combo_chain")) >= 2, "Concurrent swaps chain into Speed-Combo >= x2")
+	_assert_true(int(sw.get("max_combo_chain")) >= 1, "Concurrent swaps register combo (v4.2: chain resets per player swap)")
 
 	var all_63_valid := true
 	for r in range(9):
@@ -1964,10 +1972,10 @@ func _test_v34_eight_mode_sanctuary_hub() -> void:
 	_assert_true(bool(pour_r.get("poured", false)), "Valid matching top-organ pour succeeds")
 	_assert_true(bool(pour_r.get("became_pure", false)), "Completing 4 hearts marks tube pure")
 	_assert_true(bool(pour_r.get("unlocked_seal", false)) and int(sort_game.get("sealed_tube_idx")) == -1, "First pure tube shatters Villain Toxin seal")
-	_assert_true(bool(sort_game.call("undo_last_move")), "Unlimited free Undo reverses last pour")
+	_assert_true(bool(sort_game.call("undo_last_move")), "Limited Undo (v4.2) reverses last pour")
 	_assert_eq(((sort_game.get("tubes") as Array)[0] as Array).size(), 3, "Undo restores source/dest tube contents")
 	var pre_tube_cnt := (sort_game.get("tubes") as Array).size()
-	_assert_true(bool(sort_game.call("add_extra_tube")), "Free +1 Tube helper adds an extra empty tube")
+	_assert_true(bool(sort_game.call("add_extra_tube")), "+1 Tube helper adds an extra empty tube")
 	_assert_eq((sort_game.get("tubes") as Array).size(), pre_tube_cnt + 1, "Tube count incremented by +1")
 	_assert_true(not bool(sort_game.call("add_extra_tube")), "+1 Tube helper is capped to 1x per wave")
 	sort_game.queue_free()
@@ -2033,7 +2041,7 @@ func _test_v34_eight_mode_sanctuary_hub() -> void:
 	_assert_eq(int(mem_game.call("count_unmatched_pairs")), 0, "All 12 cards (6 pairs) opened and matched on Boss defeat")
 	_assert_true(bool(kill_res.get("boss_defeated", false)), "Matching final pair (100% cards cleared) defeats Villain Boss")
 	_assert_eq(str(mem_game.get("phase")), "fact_reward", "Defeating Boss opens dr. Erta Health Insight reward phase")
-	_assert_eq(int(mem_game.get("pulse_hp")), 95, "Defeating Boss grants +25 Pulse HP recovery (70 -> 95)")
+	_assert_eq(int(mem_game.get("pulse_hp")), 80, "Defeating Boss grants +10 Pulse HP recovery (v4.2: 70 -> 80)")
 	var drawn_fact: Dictionary = mem_game.get("last_drawn_fact")
 	_assert_true(not drawn_fact.is_empty() and str(drawn_fact.get("text_id", "")) != "", "dr. Erta Health Insight card draws bilingual fact from MedicalFactDeck")
 	mem_game.call("advance_to_next_boss")
@@ -2932,7 +2940,7 @@ func _test_v38_zero_board_shift_full_memory_and_arcade_level_up() -> void:
 
 	# 4c. Shooter
 	var g_shoot: Control = main_inst.call("start_arcade_mode", "shooter", 38203)
-	_assert_true(int(g_shoot.get("ceiling_pushes_left")) >= 1, "Shooter Wave 1 has finite ceiling_pushes_left so stage is completable")
+	_assert_true(int(g_shoot.get("ceiling_pushes_left")) >= 1, "Shooter Wave 1 has ceiling headroom before the danger row")
 	g_shoot.call("clear_grid")
 	g_shoot.call("set_bubble", Vector2i(3, 0), "heart")
 	g_shoot.call("set_bubble", Vector2i(4, 0), "heart")
@@ -3323,7 +3331,7 @@ func _test_v40_captain_ultimates_golden_capsules_art_and_hype() -> void:
 	var cap_match_res: Dictionary = mem_g.call("flip_card", cap_indices[1])
 	_assert_true(bool(cap_match_res.get("matched", false)), "Golden Vitality Capsule pair matches cleanly in Nadi Memory")
 	_assert_eq(int(_save_mgr.get_wellness_coins()), coins_pre_cap + 18, "Matching Golden Vitality Capsule banks +18 Wellness Coins into SaveManager")
-	_assert_eq(int(mem_g.get("pulse_hp")), hp_pre_cap + 20, "Matching Golden Vitality Capsule heals +20 Pulse HP")
+	_assert_eq(int(mem_g.get("pulse_hp")), mini(100, hp_pre_cap + 10), "Matching Golden Vitality Capsule heals +10 Pulse HP (v4.2)")
 
 	_save_mgr.save_to_disk()
 	_save_mgr.load_save()
@@ -3505,12 +3513,124 @@ func _test_v41_studio_multigenre_music_foley_sfx_and_jukebox() -> void:
 	_save_mgr.load_save()
 
 
+func _test_v42_difficulty_curve() -> void:
+	var tmp_save := "user://test_v42_difficulty.json"
+	for p in [tmp_save, tmp_save + ".bak"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.set_test_save_path(tmp_save)
+	_save_mgr.data = _save_mgr.create_default_data()
+	_save_mgr.set_setting("difficulty", "medium")
+	_save_mgr.save_to_disk()
 
+	# 1. Global: difficulty no longer cancels itself out (effort = target_scale / score_mult)
+	var pe := OrganPerks.compute_active_perks({}, "heart", "easy")
+	var pm := OrganPerks.compute_active_perks({}, "heart", "medium")
+	var ph := OrganPerks.compute_active_perks({}, "heart", "hard")
+	var eff_e := OrganPerks.get_target_scale(pe) / float(pe["global_score_mult"])
+	var eff_m := OrganPerks.get_target_scale(pm) / float(pm["global_score_mult"])
+	var eff_h := OrganPerks.get_target_scale(ph) / float(ph["global_score_mult"])
+	_assert_true(eff_e < eff_m and eff_m < eff_h, "v4.2 required effort strictly rises Easy < Medium < Hard")
+	_assert_true(eff_h / eff_m >= 1.30, "v4.2 Hard needs >= 30% more effort than Medium (was ~2%)")
+	var maxed := {}
+	for org in OrganPerks.ORGANS:
+		maxed[org] = 5
+	var pmax := OrganPerks.compute_active_perks(maxed, "heart", "medium")
+	_assert_true(absf(OrganPerks.get_target_scale(pmax) / float(pmax["global_score_mult"]) - 1.0) < 0.001, "v4.2 organ upgrades no longer shrink level effort (targets scale with score multiplier)")
 
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	var main_inst: Control = main_packed.instantiate()
+	main_inst.set("_skip_splash", true)
+	main_inst.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	main_inst.size = Vector2(1080, 2400)
+	root.add_child(main_inst)
 
+	# 2. Sort: real fail state + limited helpers
+	var sg: Control = main_inst.call("start_arcade_mode", "sort", 42001)
+	_assert_eq(int(sg.get("moves_limit")), int(sg.call("compute_moves_limit", int(sg.get("goal_pure_tubes")), 1)), "v4.2 Sort wave 1 has a move budget")
+	_assert_eq(int(sg.call("get_undos_left")), 3, "v4.2 Sort Medium allows 3 undos per wave")
+	_assert_eq(int(sg.call("get_free_hints_left")), 1, "v4.2 Sort gives 1 free hint per wave")
+	var mv0 := int(sg.get("moves_count"))
+	sg.call("trigger_hint")
+	_assert_eq(int(sg.get("moves_count")), mv0, "v4.2 Sort first hint is free")
+	_assert_eq(int(sg.call("get_hint_cost")), 2, "v4.2 Sort later hints cost 2 moves")
+	sg.set("tubes", [["heart", "brain"], ["brain"], ["lungs", "lungs"], ["kidneys"], [], []])
+	sg.set("sealed_tube_idx", -1)
+	sg.set("goal_pure_tubes", 4)
+	sg.set("moves_count", int(sg.get("moves_limit")) - 1)
+	sg.call("pour_tube", 0, 1)
+	_assert_true(bool(sg.get("is_game_over")), "v4.2 Sort ends the run when the move budget runs out")
 
+	# 3. Memory: harsher misses, shorter peek, scarcer heals, 5x6 late grid
+	var mg: Control = main_inst.call("start_arcade_mode", "memory", 42002)
+	_assert_eq(int(mg.call("get_mismatch_hp_cost", 1)), 8, "v4.2 Memory miss costs 8 HP at wave 1")
+	_assert_eq(int(mg.call("get_mismatch_hp_cost", 7)), 14, "v4.2 Memory miss costs 14 HP at wave 7")
+	_assert_true(absf(float(mg.call("get_opening_peek_sec", 10)) - 1.0) < 0.01, "v4.2 Memory opening peek shrinks to 1.0s by wave 10")
+	mg.call("_start_boss_wave", 2)
+	var has_heal := false
+	for cd in (mg.get("cards") as Array):
+		if str((cd as Dictionary).get("kind", "")) == "heal":
+			has_heal = true
+	_assert_true(not has_heal, "v4.2 Memory even waves deal no free heal pair")
+	mg.call("_start_boss_wave", 10)
+	_assert_eq((mg.get("cards") as Array).size(), 30, "v4.2 Memory wave 10 deals a 5x6 grid (15 pairs)")
 
+	# 4. Swap: fewer moves later, no free auto-hint late, tougher targets
+	var swg: Control = main_inst.call("start_arcade_mode", "swap", 42003)
+	_assert_eq(int(swg.call("_stage_moves_for_wave", 1)), 21, "v4.2 Swap wave 1 keeps 21 moves")
+	_assert_eq(int(swg.call("_stage_moves_for_wave", 10)), 15, "v4.2 Swap wave 10 drops to 15 moves")
+	_assert_eq(int(swg.call("get_free_invalid_swaps_left")), -1, "v4.2 Swap misses are free on wave 1")
+	swg.set("wave", 4)
+	_assert_true(not bool(swg.call("is_auto_hint_enabled")), "v4.2 Swap auto-hint is off from wave 4")
+	_assert_true(int(swg.call("_stage_delta_for_wave", 5)) > 3500, "v4.2 Swap wave 5 target grows above 3500")
 
+	# 5. Fit: score alone can no longer finish a wave; line goal keeps growing
+	var fg: Control = main_inst.call("start_arcade_mode", "fit", 42004)
+	_assert_eq(int(fg.call("_stage_lines_goal", 10)), 12, "v4.2 Fit line goal reaches 12 (was capped at 8)")
+	fg.call("clear_grid")
+	fg.set("score", 999999)
+	fg.call("set_custom_tray_piece", 0, [Vector2i(0, 0)], "heart")
+	fg.call("place_tray_piece", 0, Vector2i(0, 0))
+	_assert_eq(int(fg.get("wave")), 1, "v4.2 Fit wave is NOT completed by score alone (lines required)")
 
+	# 6. Shooter: ceiling keeps dropping and can end the run
+	var shg: Control = main_inst.call("start_arcade_mode", "shooter", 42005)
+	_assert_true(int(shg.call("_stage_init_rows", 14)) <= 8, "v4.2 Shooter start rows cap at 8")
+	shg.call("clear_grid")
+	for r in range(10):
+		shg.call("set_bubble", Vector2i(0, r), "brain")
+	shg.set("shots_until_push", 1)
+	shg.call("resolve_shot_at_cell", Vector2i(6, 0), "heart", 0)
+	_assert_true(bool(shg.get("is_game_over")), "v4.2 Shooter ceiling push into the danger row ends the run")
 
+	# 7. Merge / Block late-game pressure
+	var mrg: Control = main_inst.call("start_arcade_mode", "merge", 42006)
+	mrg.set("level", 5)
+	_assert_true(absf(float(mrg.call("get_overflow_grace_sec")) - 1.6) < 0.01, "v4.2 Merge overflow grace shrinks to 1.6s from level 5")
+	var blg: Control = main_inst.call("start_arcade_mode", "block", 42007)
+	_assert_eq(int(blg.call("get_toxin_cap", 6)), 8, "v4.2 Block allows 8 toxins from level 6")
+	_assert_true(int(blg.call("_compute_level_delta", 5)) > 3000, "v4.2 Block level 5 target grows above 3000")
 
+	# 8. Nadi Chain: star thresholds follow difficulty scaling; Hard collects more on the big board
+	var lm := LevelManager.new()
+	var raw_lv: Dictionary = lm.get_level(1) if lm.has_method("get_level") else {}
+	if not raw_lv.is_empty():
+		BoardState.set_difficulty_grid("medium")
+		var med_lv: Dictionary = main_inst.call("_scale_level_for_difficulty", raw_lv)
+		_assert_true(int((med_lv["star_thresholds"] as Array)[0]) < int((raw_lv["star_thresholds"] as Array)[0]), "v4.2 Chain Medium star thresholds scale with difficulty")
+		BoardState.set_difficulty_grid("hard")
+		var hard_lv: Dictionary = main_inst.call("_scale_level_for_difficulty", raw_lv)
+		var raw_col: Dictionary = (raw_lv.get("objectives", {}) as Dictionary).get("collect", {})
+		var hard_col: Dictionary = (hard_lv.get("objectives", {}) as Dictionary).get("collect", {})
+		if not raw_col.is_empty():
+			var k0 = raw_col.keys()[0]
+			_assert_true(int(hard_col[k0]) > int(raw_col[k0]), "v4.2 Chain Hard collect targets grow x1.25 on the 7x12 board")
+		BoardState.set_difficulty_grid("medium")
+	_assert_eq(int((_game_mgr.config.get("balance", {}) as Dictionary).get("remaining_move_bonus", 0)), 50, "v4.2 Chain leftover-move bonus trimmed to 50")
+
+	main_inst.queue_free()
+	_save_mgr.clear_test_save_path()
+	for p in [tmp_save, tmp_save + ".bak"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_save_mgr.load_save()

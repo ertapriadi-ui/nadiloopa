@@ -58,6 +58,14 @@ const FALL_DURATION: float = 0.17
 const COMBO_WINDOW_SEC: float = 3.2
 const FEVER_DURATION_SEC: float = 8.0
 const MAX_SIM_STEP: float = 0.02
+# v4.2.0 difficulty curve
+const COMBO_MULT_STEP: float = 0.35
+const COMBO_MULT_MAX_STEPS: int = 4 # chain_mult caps at 1 + 0.35*4 = 2.4x
+const FEVER_GAUGE_BASE_GAIN: float = 0.12
+const AUTO_HINT_IDLE_SEC: float = 8.0
+const AUTO_HINT_MAX_WAVE: int = 3 # auto-hint disabled from wave 4 (manual Hint button still works)
+const INVALID_SWAP_COST_FROM_WAVE: int = 3
+const FREE_INVALID_SWAPS_PER_WAVE: int = 2
 
 var grid: Array = []
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -72,6 +80,7 @@ var specials_triggered: int = 0
 var reshuffle_count: int = 0
 var fever_triggers: int = 0
 var max_combo_chain: int = 0
+var invalid_swaps_this_wave: int = 0
 var is_game_over: bool = false
 var is_paused: bool = false
 var pause_on_level_complete: bool = false
@@ -177,6 +186,18 @@ func _should_animate(instant: bool) -> bool:
 
 func is_fever_active() -> bool:
 	return fever_timer > 0.0
+
+
+## v4.2.0: free invalid swaps left this wave before misses start costing a move.
+## Returns -1 when invalid swaps are always free (waves below INVALID_SWAP_COST_FROM_WAVE).
+func get_free_invalid_swaps_left() -> int:
+	if wave < INVALID_SWAP_COST_FROM_WAVE:
+		return -1
+	return maxi(0, FREE_INVALID_SWAPS_PER_WAVE - invalid_swaps_this_wave)
+
+
+func is_auto_hint_enabled() -> bool:
+	return wave <= AUTO_HINT_MAX_WAVE
 
 
 func is_cell_swappable(pos: Vector2i) -> bool:
@@ -417,16 +438,18 @@ func set_paused(paused: bool) -> void:
 
 
 func _stage_moves_for_wave(w: int) -> int:
+	var drop := ((w - 1) * 2) / 3
 	if difficulty == "easy":
-		return maxi(16, 25 - (w - 1) / 2)
+		return maxi(16, 25 - drop)
 	if difficulty == "hard":
-		return maxi(12, 18 - (w - 1) / 2)
-	return maxi(14, 21 - (w - 1) / 2)
+		return maxi(11, 18 - drop)
+	return maxi(13, 21 - drop)
 
 
 func _stage_delta_for_wave(w: int) -> int:
-	var base := 1350 if w <= 1 else (1450 + (w - 1) * 420)
-	var mult := 0.85 if difficulty == "easy" else (1.16 if difficulty == "hard" else 1.0)
+	var base := 1350 if w <= 1 else (1450 + (w - 1) * 520)
+	# v4.2.0: effort x player score multiplier (difficulty + organ upgrades) so targets cannot be out-scaled
+	var mult := OrganPerks.get_target_scale(_perks) if not _perks.is_empty() else OrganPerks.get_difficulty_effort_multiplier(difficulty)
 	return maxi(900, int(round(float(base) * mult)))
 
 
@@ -451,6 +474,7 @@ func setup_game(seed_val: int = 0) -> void:
 	reshuffle_count = 0
 	fever_triggers = 0
 	max_combo_chain = 0
+	invalid_swaps_this_wave = 0
 	combo_chain = 0
 	combo_window_timer = 0.0
 	fever_gauge = 0.0
@@ -767,8 +791,15 @@ func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictio
 	elif _does_swap_create_local_match(pos_a, pos_b):
 		swap_mode = "normal"
 
-	# Invalid swap -> local 2-cell elastic bounce-back (0 moves spent, rest of board stays playable!)
+	# Invalid swap -> local 2-cell elastic bounce-back. v4.2.0: free on waves 1-2; from wave 3 the
+	# first FREE_INVALID_SWAPS_PER_WAVE misses per wave are free, every further miss costs 1 move.
 	if swap_mode == "":
+		var move_cost := 0
+		if wave >= INVALID_SWAP_COST_FROM_WAVE:
+			invalid_swaps_this_wave += 1
+			if invalid_swaps_this_wave > FREE_INVALID_SWAPS_PER_WAVE:
+				move_cost = 1
+				moves_left = maxi(0, moves_left - 1)
 		if animate:
 			grid[pos_a.y][pos_a.x]["state"] = "bouncing"
 			grid[pos_b.y][pos_b.x]["state"] = "bouncing"
@@ -783,11 +814,17 @@ func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictio
 			})
 		_play_sfx("invalid_path", 1.0, -2.0)
 		_haptic(12)
+		if move_cost > 0:
+			if not animate and moves_left <= 0 and is_board_completely_idle():
+				_on_board_settled_checks()
+			else:
+				_emit_hud()
 		if is_instance_valid(_board_canvas):
 			_board_canvas.queue_redraw()
 		return {
 			"valid": false,
 			"bounced_back": true,
+			"move_cost": move_cost,
 			"total_cleared": 0,
 			"specials_created": [],
 			"line_blasts": 0,
@@ -798,6 +835,9 @@ func try_swap(pos_a: Vector2i, pos_b: Vector2i, instant: bool = false) -> Dictio
 		}
 
 	# Valid swap -> spend move immediately, swap payload, lock ONLY pos_a & pos_b in "swapping" state!
+	# v4.2.0: every new player swap starts a fresh combo; only cascades within this move raise it.
+	combo_chain = 0
+	combo_window_timer = 0.0
 	moves_left -= 1
 	total_swaps += 1
 	_swap_cell_payload(pos_a, pos_b)
@@ -946,16 +986,16 @@ func _register_combo_and_fever(cleared_count: int, specials_forged: int, special
 		_vfx.spawn_hype_callout(_board_center() - Vector2(0, 70), clampi(combo_chain + special_blasts, 1, 5), "×%d" % combo_chain)
 
 	if not is_fever_active():
-		var gain := (0.20 + float(maxi(0, cleared_count - 3)) * 0.04 + float(specials_forged + special_blasts) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
+		var gain := (FEVER_GAUGE_BASE_GAIN + float(maxi(0, cleared_count - 3)) * 0.04 + float(specials_forged + special_blasts) * 0.12) * float(_perks.get("lungs_fever_gain_mult", 1.0))
 		if specials_forged + special_blasts > 0:
 			gain += float(_perks.get("liver_bloom_fever_bonus", 0.0))
 		if combo_chain >= 3:
 			gain += 0.08
 		fever_gauge = clampf(fever_gauge + gain, 0.0, 1.0)
-		if fever_gauge >= 1.0 or combo_chain >= 5:
+		if fever_gauge >= 1.0:
 			_ignite_fever_mode()
 
-	var chain_mult := 1.0 + float(maxi(0, combo_chain - 1)) * 0.35
+	var chain_mult := 1.0 + float(clampi(combo_chain - 1, 0, COMBO_MULT_MAX_STEPS)) * COMBO_MULT_STEP
 	var fever_mult := 2.0 if is_fever_active() else 1.0
 	return chain_mult * fever_mult * _organ_mult()
 
@@ -1447,14 +1487,14 @@ func _check_wave_advance() -> int:
 		})
 		return 1
 
-	var waves_gained := 0
+	# v4.2.0: single-level advance (no multi-level skipping, no +10 move stacking).
+	var waves_gained := 1
 	var first_cleared := wave
-	while score >= wave_target_score:
-		wave += 1
-		waves_gained += 1
-		moves_left += 10
-		wave_start_score = wave_target_score
-		wave_target_score += _stage_delta_for_wave(wave)
+	wave += 1
+	moves_left = _stage_moves_for_wave(wave)
+	wave_start_score = score
+	wave_target_score = score + _stage_delta_for_wave(wave)
+	invalid_swaps_this_wave = 0
 
 	if waves_gained > 0:
 		if not _sync_turn_acc.is_empty():
@@ -1481,6 +1521,7 @@ func advance_to_next_level() -> void:
 	moves_left = _stage_moves_for_wave(wave)
 	wave_start_score = score
 	wave_target_score = score + _stage_delta_for_wave(wave)
+	invalid_swaps_this_wave = 0
 	selected_cell = Vector2i(-1, -1)
 	hint_pair.clear()
 	_active_swaps.clear()
@@ -1706,9 +1747,9 @@ func _step_simulation(dt: float) -> void:
 		_on_board_settled_checks()
 
 	# 6. Idle Auto-Hint Timer
-	if not is_paused and not is_game_over and is_board_completely_idle() and is_visible_in_tree():
+	if not is_paused and not is_game_over and wave <= AUTO_HINT_MAX_WAVE and is_board_completely_idle() and is_visible_in_tree():
 		_idle_timer += dt
-		if _idle_timer >= 4.8 and hint_pair.is_empty():
+		if _idle_timer >= AUTO_HINT_IDLE_SEC and hint_pair.is_empty():
 			hint_pair = find_any_valid_swap()
 
 

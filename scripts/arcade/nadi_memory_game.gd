@@ -14,6 +14,15 @@ const PEEK_DURATION_SEC: float = 2.0
 const MISMATCH_HOLD_SEC: float = 0.52
 const MISMATCH_HP_COST: int = 8
 const HEAL_BONUS_HP: int = 20
+# v4.2.0 difficulty rebalance tuning
+const ULT_CHARGE_PER_MATCH: float = 0.14
+const ULT_CHARGE_PER_MATCH_CAPTAIN: float = 0.22
+const ULT_XRAY_REVEAL_SEC: float = 0.8
+const ULT_HEAL_HP: int = 10
+const BOSS_DEFEAT_HEAL_HP: int = 10
+const CAPSULE_HEAL_HP: int = 10
+const PEEK_MIN_SEC: float = 1.0
+const PEEK_DECAY_PER_WAVE: float = 0.12
 const FEVER_DURATION_SEC: float = 8.0
 const ORGANS: Array[String] = ["brain", "heart", "lungs", "kidneys", "stomach", "liver", "muscle"]
 
@@ -411,9 +420,11 @@ func _get_wave_dimensions(wave_num: int) -> Vector2i:
 		return Vector2i(3, 4) # 12 cards = 6 pairs (portrait-filling XL cards!)
 	if w <= 4:
 		return Vector2i(4, 4) # 16 cards = 8 pairs
-	if w <= 7:
+	if w <= 6:
 		return Vector2i(4, 5) # 20 cards = 10 pairs
-	return Vector2i(4, 6)     # 24 cards = 12 pairs
+	if w <= 9:
+		return Vector2i(4, 6) # 24 cards = 12 pairs
+	return Vector2i(5, 6)     # 30 cards = 15 pairs (v4.2.0 late-game grid)
 
 
 func _start_boss_wave(wave_num: int) -> void:
@@ -426,12 +437,29 @@ func _start_boss_wave(wave_num: int) -> void:
 	_hp_per_pair = 85 if difficulty == "easy" else (120 if difficulty == "hard" else 100)
 	boss_max_hp = total_pairs * _hp_per_pair
 	boss_hp = boss_max_hp
-	var base_peek := maxf(1.65, PEEK_DURATION_SEC - float(wave - 1) * 0.08)
+	var base_peek := get_opening_peek_sec(wave)
+	_deal_new_card_deck(base_peek + float(_perks.get("brain_peek_bonus_sec", 0.0)))
+
+
+## v4.2.0: opening peek shrinks 0.12s per wave down to a 1.0s floor (brain perk added on top by caller).
+func get_opening_peek_sec(wave_num: int) -> float:
+	var w := maxi(1, wave_num)
+	var base_peek := maxf(PEEK_MIN_SEC, PEEK_DURATION_SEC - PEEK_DECAY_PER_WAVE * float(w - 1))
 	if difficulty == "easy":
 		base_peek += 0.25
 	elif difficulty == "hard":
-		base_peek = maxf(1.50, base_peek - 0.15)
-	_deal_new_card_deck(base_peek + float(_perks.get("brain_peek_bonus_sec", 0.0)))
+		base_peek = maxf(PEEK_MIN_SEC, base_peek - 0.15)
+	return base_peek
+
+
+## v4.2.0: Pulse HP lost per mismatch, scaling with wave and difficulty.
+func get_mismatch_hp_cost(wave_num: int = -1) -> int:
+	var w := maxi(1, wave if wave_num < 1 else wave_num)
+	if difficulty == "easy":
+		return 6 + mini(4, (w - 1) / 2)
+	if difficulty == "hard":
+		return 10 + mini(6, w - 1)
+	return MISMATCH_HP_COST + mini(6, w - 1)
 
 
 func _deal_new_card_deck(peek_sec: float) -> void:
@@ -442,11 +470,13 @@ func _deal_new_card_deck(peek_sec: float) -> void:
 	var num_pairs := total_cards / 2
 	var pair_defs: Array[Dictionary] = []
 
-	# Always include at least 1 healing Salad/Fruit pair so player can recover Pulse HP!
-	pair_defs.append({"kind": "heal", "sprite": "care" if (wave % 2 == 1) else "bloom"})
+	# v4.2.0: healing Salad/Fruit pair only appears on odd waves (even waves are heal-free pressure waves).
+	var odd_wave := (wave % 2 == 1)
+	if odd_wave:
+		pair_defs.append({"kind": "heal", "sprite": "care" if ((wave / 2) % 2 == 0) else "bloom"})
 	if wave >= 2 and num_pairs >= 6:
 		pair_defs.append({"kind": "capsule", "sprite": "capsule"})
-	elif num_pairs >= 8:
+	elif odd_wave and num_pairs >= 8:
 		pair_defs.append({"kind": "heal", "sprite": "bloom"})
 
 	var org_idx := 0
@@ -526,9 +556,9 @@ func cast_captain_ultimate() -> Dictionary:
 	flipped_indices.clear()
 
 	var before_hp := pulse_hp
-	pulse_hp = mini(100, pulse_hp + 25)
+	pulse_hp = mini(100, pulse_hp + ULT_HEAL_HP)
 	var healed := pulse_hp - before_hp
-	_xray_peek_timer = 1.65
+	_xray_peek_timer = ULT_XRAY_REVEAL_SEC
 
 	# Find an unmatched pair and auto-match it with a 2.5x Critical Synapse Beam!
 	var by_sprite: Dictionary = {}
@@ -622,7 +652,7 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String, crit_
 	_play_combo_scale(match_streak)
 
 	var cap_org := str(_perks.get("captain_organ", "heart"))
-	var ult_gain := 0.50 if (sprite == cap_org or kind == "capsule") else 0.34
+	var ult_gain := ULT_CHARGE_PER_MATCH_CAPTAIN if (sprite == cap_org or kind == "capsule") else ULT_CHARGE_PER_MATCH
 	if crit_mult <= 1.05:
 		captain_charge = clampf(captain_charge + ult_gain, 0.0, 1.0)
 
@@ -643,7 +673,7 @@ func _resolve_matched_pair(i0: int, i1: int, kind: String, sprite: String, crit_
 		capsule_coins = 18
 		bonus_coins_collected += capsule_coins
 		var prev_hp_c := pulse_hp
-		pulse_hp = mini(100, pulse_hp + 20)
+		pulse_hp = mini(100, pulse_hp + CAPSULE_HEAL_HP)
 		healed = pulse_hp - prev_hp_c
 		bonus_power = int(round(65.0 * fever_mult))
 		_play_sfx("star_pop", 1.16)
@@ -729,8 +759,7 @@ func _complete_mismatch_step() -> void:
 			cards[idx]["face_up"] = false
 	flipped_indices.clear()
 	match_streak = 0
-	var base_cost := 6 if difficulty == "easy" else (10 if difficulty == "hard" else MISMATCH_HP_COST)
-	var hp_cost := base_cost + mini(3, (wave - 1) / 3)
+	var hp_cost := get_mismatch_hp_cost(wave)
 	pulse_hp = maxi(0, pulse_hp - hp_cost)
 	_play_sfx("invalid_path", 1.0, -2.5)
 	_haptic(16)
@@ -748,7 +777,7 @@ func _on_boss_defeated() -> void:
 	bosses_defeated += 1
 	var kill_bonus := int(round(float(400 + wave * 90) * (2.0 if is_fever_active() else 1.0) * _organ_mult()))
 	score += kill_bonus
-	pulse_hp = mini(100, pulse_hp + 25)
+	pulse_hp = mini(100, pulse_hp + BOSS_DEFEAT_HEAL_HP)
 	_play_sfx("victory", 1.06)
 	_haptic(38)
 
@@ -862,7 +891,8 @@ func _emit_hud() -> void:
 		"wave": wave,
 		"done": done_pairs,
 		"total": total_pairs,
-		"hp": pulse_hp
+		"hp": pulse_hp,
+		"hp_cost": get_mismatch_hp_cost(wave)
 	})
 	var prog := clampf(float(done_pairs) / float(total_pairs), 0.0, 1.0)
 	hud_updated.emit(score, wave, sub, prog)

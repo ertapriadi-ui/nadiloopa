@@ -54,7 +54,7 @@ func _fallback_config() -> Dictionary:
 			"overload_neutralize_bonus": 120,
 			"base_tile_score": 25,
 			"long_chain_threshold": 5,
-			"remaining_move_bonus": 120
+			"remaining_move_bonus": 50
 		}
 	}
 

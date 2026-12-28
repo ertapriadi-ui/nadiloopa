@@ -19,6 +19,10 @@ const POP_SHATTER_DURATION: float = 0.19
 const SWAP_ORBIT_DURATION: float = 0.14
 const FEVER_DURATION_SEC: float = 8.0
 const AIM_PREVIEW_HEIGHT_RATIO: float = 0.42
+const MAX_START_ROWS: int = 8
+const WILD_COLOR_FROM_WAVE: int = 4
+const WILD_COLOR_CHANCE: float = 0.25
+const CAPTAIN_CHARGE_PER_POP: float = 0.14
 const ORGANS: Array[String] = ["heart", "brain", "lungs", "kidneys", "stomach", "liver", "muscle"]
 
 const TILE_TEXTURE_PATHS := {
@@ -61,7 +65,11 @@ var aim_angle: float = -PI * 0.5
 var _vis_aim_angle: float = -PI * 0.5
 var shots_fired: int = 0
 var shots_until_push: int = SHOTS_PER_PUSH
-var ceiling_pushes_left: int = 1
+var ceiling_pushes_left: int = 1 # v4.2.0: rows of headroom before a push reaches the danger row (pushes are unlimited)
+var push_warning_active: bool = false # true when the next shot triggers a ceiling push (VFX/HUD hint)
+var _last_pick_wild: bool = false
+var _current_wild: bool = false
+var _next_wild: bool = false
 var total_popped: int = 0
 var total_avalanche: int = 0
 var pop_streak: int = 0
@@ -323,19 +331,45 @@ func set_paused(paused: bool) -> void:
 
 
 func _stage_init_rows(w: int) -> int:
+	# v4.2.0: 3 + (w-1)/2 rows, capped at 8 (= ROWS - 3, so rows 8..9 stay free above the danger row 10).
 	var base_r := 3 if difficulty == "easy" else (3 if difficulty == "medium" else 4)
-	return clampi(base_r + (w - 1) / 2, 3, 6)
+	return clampi(base_r + (w - 1) / 2, 3, mini(MAX_START_ROWS, ROWS - 3))
 
 
-func _stage_ceiling_pushes(w: int) -> int:
-	if w <= 1:
-		return 1
-	return clampi(1 + w / 2, 2, 4)
+## v4.2.0: the ceiling push is no longer capped — it repeats every `_shots_per_push`
+## shots for the whole wave until the board is cleared. This now returns the number
+## of rows of headroom left before a push would bring bubbles into the danger row
+## (kept for HUD/test compatibility; `ceiling_pushes_left` mirrors it).
+func _stage_ceiling_pushes(_w: int) -> int:
+	return _rows_until_danger()
 
 
 func _stage_shots_per_push(w: int) -> int:
-	var base_s := 9 if difficulty == "easy" else (7 if difficulty == "medium" else 5)
-	return maxi(4, base_s - (w - 1) / 3)
+	# v4.2.0: maxi(4, 8 - w/2) on Medium; Easy +2 shots, Hard -1 shot.
+	var base_s := 10 if difficulty == "easy" else (8 if difficulty == "medium" else 7)
+	return maxi(4, base_s - w / 2)
+
+
+## Number of ceiling pushes that can still happen before a bubble reaches the danger row.
+func _rows_until_danger() -> int:
+	if grid.size() != ROWS:
+		return ROWS - 1
+	var lowest := -1
+	for r in range(ROWS):
+		for c in range(COLS):
+			if str(grid[r][c]) != "":
+				lowest = r
+				break
+	return maxi(0, (ROWS - 1) - lowest - 1) if lowest >= 0 else ROWS - 1
+
+
+func get_shots_until_push() -> int:
+	return shots_until_push
+
+
+func _refresh_push_state() -> void:
+	ceiling_pushes_left = _rows_until_danger()
+	push_warning_active = not is_game_over and shots_until_push <= 1 and count_occupied() > 0
 
 
 func setup_game(seed_val: int = 0) -> void:
@@ -385,7 +419,9 @@ func setup_game(seed_val: int = 0) -> void:
 	clear_grid()
 	_populate_wave_rows(_stage_init_rows(1))
 	current_organ = _pick_shooter_organ()
+	_current_wild = _last_pick_wild
 	next_organ = _pick_shooter_organ(current_organ)
+	_next_wild = _last_pick_wild
 	_recompute_geometry()
 	_cached_traj = compute_aim_trajectory(aim_angle)
 	_update_swap_button_label()
@@ -449,7 +485,8 @@ func _populate_wave_rows(num_rows: int) -> void:
 				grid[r][c] = grid[r][c - 1]
 			else:
 				grid[r][c] = ORGANS[rng.randi_range(0, pool_n - 1)]
-	wave_initial_bubbles = maxi(1, count_occupied() + ceiling_pushes_left * COLS)
+	wave_initial_bubbles = maxi(1, count_occupied())
+	ceiling_pushes_left = _rows_until_danger()
 
 
 func _get_present_organs() -> Array[String]:
@@ -466,10 +503,16 @@ func _get_present_organs() -> Array[String]:
 
 
 func _pick_shooter_organ(prefer_diff_from: String = "") -> String:
+	_last_pick_wild = false
 	var present := _get_present_organs()
 	if present.is_empty():
 		var pool_n := _active_organ_count()
 		return ORGANS[rng.randi_range(0, pool_n - 1)]
+	# v4.2.0: from wave 4, 25% of shots are drawn from the whole active colour pool
+	# (not just colours still on the board) — deterministic via the seeded rng.
+	if wave >= WILD_COLOR_FROM_WAVE and rng.randf() < WILD_COLOR_CHANCE:
+		_last_pick_wild = true
+		return ORGANS[rng.randi_range(0, _active_organ_count() - 1)]
 	if present.size() > 1 and prefer_diff_from != "":
 		var filtered: Array[String] = []
 		for o in present:
@@ -486,6 +529,9 @@ func swap_bubbles() -> bool:
 	var tmp := current_organ
 	current_organ = next_organ
 	next_organ = tmp
+	var tmp_wild := _current_wild
+	_current_wild = _next_wild
+	_next_wild = tmp_wild
 	if DisplayServer.get_name() != "headless" or force_animate_in_tests:
 		_swap_anim_t = SWAP_ORBIT_DURATION * (0.6 if _is_reduce_motion() else 1.0)
 	_play_sfx("tile_select", 1.15, -2.0)
@@ -723,7 +769,9 @@ func shoot_at_angle(angle_rad: float, instant: bool = false) -> Dictionary:
 
 	var fired_organ := current_organ
 	current_organ = next_organ
+	_current_wild = _next_wild
 	next_organ = _pick_shooter_organ(current_organ)
+	_next_wild = _last_pick_wild
 	shots_fired += 1
 	_play_sfx("bubble_shoot", 1.04)
 	_haptic(14)
@@ -902,7 +950,7 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 
 		var cap_org := str(_perks.get("captain_organ", "heart"))
 		var cap_mult := 1.5 if shot_organ == cap_org else 1.0
-		captain_charge = clampf(captain_charge + (0.24 + float(avalanche_count) * 0.05) * cap_mult, 0.0, 1.0)
+		captain_charge = clampf(captain_charge + (CAPTAIN_CHARGE_PER_POP + float(avalanche_count) * 0.05) * cap_mult, 0.0, 1.0)
 
 		if avalanche_count >= 2 or pop_streak >= 3:
 			bonus_coins_collected += 14
@@ -963,19 +1011,22 @@ func resolve_shot_at_cell(landing_cell: Vector2i, shot_organ: String, wall_bounc
 			level_completed.emit(cleared_w, score, next_w, info)
 			advance_to_next_level()
 	else:
-		if ceiling_pushes_left > 0:
-			shots_until_push -= 1
-			if shots_until_push <= 0:
-				shots_until_push = _shots_per_push
-				ceiling_pushes_left -= 1
-				push_ceiling_row()
+		# v4.2.0: unlimited ceiling pushes — every `_shots_per_push` shots until the board is clear.
+		# A push that brings bubbles into the danger row ends the run (checked below).
+		shots_until_push -= 1
+		if shots_until_push <= 0:
+			shots_until_push = _shots_per_push
+			push_ceiling_row()
 
 	var present := _get_present_organs()
 	if not present.is_empty():
-		if current_organ not in present:
+		# v4.2.0: wild picks (wave 4+) intentionally may not exist on the board — keep them.
+		if current_organ not in present and not _current_wild:
 			current_organ = _pick_shooter_organ()
-		if next_organ not in present:
+			_current_wild = _last_pick_wild
+		if next_organ not in present and not _next_wild:
 			next_organ = _pick_shooter_organ(current_organ)
+			_next_wild = _last_pick_wild
 		_update_swap_button_label()
 
 	if not awaiting_next_level and _has_bubble_in_danger_row():
@@ -1088,7 +1139,9 @@ func advance_to_next_level() -> void:
 	ceiling_pushes_left = _stage_ceiling_pushes(wave)
 	_populate_wave_rows(_stage_init_rows(wave))
 	current_organ = _pick_shooter_organ()
+	_current_wild = _last_pick_wild
 	next_organ = _pick_shooter_organ(current_organ)
+	_next_wild = _last_pick_wild
 	_cached_traj = compute_aim_trajectory(aim_angle)
 	_update_swap_button_label()
 	_play_sfx("level_transition")
@@ -1178,21 +1231,14 @@ func _trigger_game_over(reason_key: String) -> void:
 
 
 func _emit_hud() -> void:
+	_refresh_push_state()
 	var rem := count_occupied()
-	var sub := ""
-	if ceiling_pushes_left > 0:
-		sub = _loc_tr("SHOOTER_LEVEL_STATUS", {
-			"wave": wave,
-			"left": rem,
-			"rows": ceiling_pushes_left
-		})
-	else:
-		sub = _loc_tr("SHOOTER_LEVEL_STATUS_FINAL", {
-			"wave": wave,
-			"left": rem
-		})
-	var rem_total := rem + ceiling_pushes_left * COLS
-	var prog := clampf(1.0 - (float(rem_total) / float(maxi(1, wave_initial_bubbles))), 0.0, 1.0)
+	# v4.2.0: HUD shows the countdown of shots until the next ceiling push.
+	var push_params := {"wave": wave, "left": rem, "shots": shots_until_push}
+	var sub := _loc_tr("SHOOTER_LEVEL_STATUS_PUSH", push_params)
+	if sub.begins_with("SHOOTER_LEVEL_STATUS_PUSH"):
+		sub = "%s • ⬇%d" % [_loc_tr("SHOOTER_LEVEL_STATUS_FINAL", push_params), shots_until_push]
+	var prog := clampf(1.0 - (float(rem) / float(maxi(1, maxi(rem, wave_initial_bubbles)))), 0.0, 1.0)
 	hud_updated.emit(score, wave, sub, prog)
 
 
@@ -1534,6 +1580,12 @@ func _draw_arena() -> void:
 	tray_sb.shadow_color = Color(0.01, 0.06, 0.08, 0.40)
 	tray_sb.shadow_offset = Vector2(0, 7)
 	_board_canvas.draw_style_box(tray_sb, tray_rect)
+
+	# v4.2.0: ceiling flashes red when the next shot triggers a ceiling push.
+	if push_warning_active and not is_game_over:
+		var warn_a := 0.45 + 0.35 * absf(sin(_anim_time * 9.0))
+		var ceil_y := arena_origin.y + 4.0
+		_board_canvas.draw_line(Vector2(arena_origin.x + 8.0, ceil_y), Vector2(arena_origin.x + arena_size.x - 8.0, ceil_y), Color(1.0, 0.30, 0.26, warn_a), 9.0)
 
 	# Clean open arena (no empty slot grid circles & no landing prediction ring!)
 	# Danger line at top of Row ROWS - 1

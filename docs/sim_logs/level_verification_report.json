@@ -1,20 +1,20 @@
 {
 	"avg_move_usage_pct": 44.8,
-	"bot_3star_levels": 100,
+	"bot_3star_levels": 37,
 	"generated_by": "tests/test_suite.gd",
 	"levels": [
 		{
 			"avg_moves_used": 11.0,
-			"avg_score": 20848,
+			"avg_score": 19051,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 1,
 			"move_budget": 34,
 			"move_usage_pct": 32.4,
 			"star_thresholds": [
-				3200.0,
-				3904.0,
-				4736.0
+				5100.0,
+				6900.0,
+				8900.0
 			],
 			"title_en": "Morning Beat",
 			"win_rate": 1.0,
@@ -22,16 +22,16 @@
 		},
 		{
 			"avg_moves_used": 18.3,
-			"avg_score": 20240,
+			"avg_score": 19026,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 2,
 			"move_budget": 34,
 			"move_usage_pct": 53.9,
 			"star_thresholds": [
-				3600.0,
-				4392.0,
-				5328.0
+				5750.0,
+				7750.0,
+				10050.0
 			],
 			"title_en": "Twin Currents",
 			"win_rate": 1.0,
@@ -39,16 +39,16 @@
 		},
 		{
 			"avg_moves_used": 12.0,
-			"avg_score": 17000,
+			"avg_score": 15273,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 3,
 			"move_budget": 35,
 			"move_usage_pct": 34.3,
 			"star_thresholds": [
-				4000.0,
-				4880.0,
-				5920.0
+				6400.0,
+				8650.0,
+				11200.0
 			],
 			"title_en": "Spark of Care",
 			"win_rate": 1.0,
@@ -56,16 +56,16 @@
 		},
 		{
 			"avg_moves_used": 13.3,
-			"avg_score": 17503,
+			"avg_score": 15800,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 4,
 			"move_budget": 36,
 			"move_usage_pct": 37.0,
 			"star_thresholds": [
-				4200.0,
-				5124.0,
-				6216.0
+				6700.0,
+				9050.0,
+				11700.0
 			],
 			"title_en": "Watch the Pulse",
 			"win_rate": 1.0,
@@ -73,16 +73,16 @@
 		},
 		{
 			"avg_moves_used": 15.7,
-			"avg_score": 17994,
+			"avg_score": 16431,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 5,
 			"move_budget": 36,
 			"move_usage_pct": 43.5,
 			"star_thresholds": [
-				4400.0,
-				5368.0,
-				6512.0
+				7050.0,
+				9500.0,
+				12350.0
 			],
 			"title_en": "Detour Path",
 			"win_rate": 1.0,
@@ -90,16 +90,16 @@
 		},
 		{
 			"avg_moves_used": 14.3,
-			"avg_score": 12913,
+			"avg_score": 11327,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 6,
 			"move_budget": 36,
 			"move_usage_pct": 39.8,
 			"star_thresholds": [
-				4600.0,
-				5612.0,
-				6808.0
+				7350.0,
+				9900.0,
+				12850.0
 			],
 			"title_en": "Steady Tempo",
 			"win_rate": 1.0,
@@ -107,16 +107,16 @@
 		},
 		{
 			"avg_moves_used": 12.7,
-			"avg_score": 17077,
+			"avg_score": 15327,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 7,
 			"move_budget": 36,
 			"move_usage_pct": 35.2,
 			"star_thresholds": [
-				3894.0,
-				4750.0,
-				5763.0
+				6250.0,
+				8450.0,
+				10950.0
 			],
 			"title_en": "Green Shield",
 			"win_rate": 1.0,
@@ -124,16 +124,16 @@
 		},
 		{
 			"avg_moves_used": 15.7,
-			"avg_score": 16720,
+			"avg_score": 14970,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 8,
 			"move_budget": 38,
 			"move_usage_pct": 41.2,
 			"star_thresholds": [
-				3936.0,
-				4801.0,
-				5825.0
+				6300.0,
+				8500.0,
+				11000.0
 			],
 			"title_en": "Safe Harbor",
 			"win_rate": 1.0,
@@ -141,16 +141,16 @@
 		},
 		{
 			"avg_moves_used": 16.7,
-			"avg_score": 14373,
+			"avg_score": 12810,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 9,
 			"move_budget": 38,
 			"move_usage_pct": 43.9,
 			"star_thresholds": [
-				3978.0,
-				4853.0,
-				5887.0
+				6350.0,
+				8550.0,
+				11100.0
 			],
 			"title_en": "Neutralize!",
 			"win_rate": 1.0,
@@ -158,16 +158,16 @@
 		},
 		{
 			"avg_moves_used": 18.7,
-			"avg_score": 16428,
+			"avg_score": 14818,
 			"canonical_seed_won": true,
 			"chapter": 1,
 			"level_id": 10,
 			"move_budget": 40,
 			"move_usage_pct": 46.7,
 			"star_thresholds": [
-				5200.0,
-				6344.0,
-				7696.0
+				8300.0,
+				11200.0,
+				14500.0
 			],
 			"title_en": "Tropical Dawn Boss",
 			"win_rate": 1.0,
@@ -175,16 +175,16 @@
 		},
 		{
 			"avg_moves_used": 14.3,
-			"avg_score": 17845,
+			"avg_score": 16305,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 11,
 			"move_budget": 34,
 			"move_usage_pct": 42.2,
 			"star_thresholds": [
-				5128.0,
-				6256.0,
-				7589.0
+				8200.0,
+				11050.0,
+				14350.0
 			],
 			"title_en": "Bamboo Crossing",
 			"win_rate": 1.0,
@@ -192,16 +192,16 @@
 		},
 		{
 			"avg_moves_used": 10.0,
-			"avg_score": 15415,
+			"avg_score": 13595,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 12,
 			"move_budget": 34,
 			"move_usage_pct": 29.4,
 			"star_thresholds": [
-				4104.0,
-				5006.0,
-				6073.0
+				6550.0,
+				8850.0,
+				11450.0
 			],
 			"title_en": "Rippling Pebbles",
 			"win_rate": 1.0,
@@ -209,16 +209,16 @@
 		},
 		{
 			"avg_moves_used": 19.3,
-			"avg_score": 14147,
+			"avg_score": 12957,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 13,
 			"move_budget": 35,
 			"move_usage_pct": 55.2,
 			"star_thresholds": [
-				4146.0,
-				5058.0,
-				6136.0
+				6650.0,
+				9000.0,
+				11650.0
 			],
 			"title_en": "Clear Rivulet",
 			"win_rate": 1.0,
@@ -226,16 +226,16 @@
 		},
 		{
 			"avg_moves_used": 11.3,
-			"avg_score": 9428,
+			"avg_score": 7725,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 14,
 			"move_budget": 35,
 			"move_usage_pct": 32.4,
 			"star_thresholds": [
-				5272.0,
-				6431.0,
-				7802.0
+				8450.0,
+				11400.0,
+				14800.0
 			],
 			"title_en": "Emerald Bend",
 			"win_rate": 1.0,
@@ -243,16 +243,16 @@
 		},
 		{
 			"avg_moves_used": 18.7,
-			"avg_score": 14646,
+			"avg_score": 13316,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 15,
 			"move_budget": 36,
 			"move_usage_pct": 51.9,
 			"star_thresholds": [
-				4230.0,
-				5160.0,
-				6260.0
+				6750.0,
+				9100.0,
+				11800.0
 			],
 			"title_en": "Shaded Ford",
 			"win_rate": 1.0,
@@ -260,16 +260,16 @@
 		},
 		{
 			"avg_moves_used": 13.7,
-			"avg_score": 15916,
+			"avg_score": 14376,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 16,
 			"move_budget": 34,
 			"move_usage_pct": 40.2,
 			"star_thresholds": [
-				5368.0,
-				6548.0,
-				7944.0
+				8600.0,
+				11600.0,
+				15050.0
 			],
 			"title_en": "Floating Reed",
 			"win_rate": 1.0,
@@ -277,16 +277,16 @@
 		},
 		{
 			"avg_moves_used": 9.7,
-			"avg_score": 15272,
+			"avg_score": 13452,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 17,
 			"move_budget": 34,
 			"move_usage_pct": 28.4,
 			"star_thresholds": [
-				4314.0,
-				5263.0,
-				6384.0
+				6900.0,
+				9300.0,
+				12100.0
 			],
 			"title_en": "Still Water",
 			"win_rate": 1.0,
@@ -294,16 +294,16 @@
 		},
 		{
 			"avg_moves_used": 13.3,
-			"avg_score": 15797,
+			"avg_score": 14164,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 18,
 			"move_budget": 35,
 			"move_usage_pct": 38.1,
 			"star_thresholds": [
-				4356.0,
-				5314.0,
-				6446.0
+				6950.0,
+				9400.0,
+				12150.0
 			],
 			"title_en": "Bridge of Leaves",
 			"win_rate": 1.0,
@@ -311,16 +311,16 @@
 		},
 		{
 			"avg_moves_used": 8.0,
-			"avg_score": 13551,
+			"avg_score": 11498,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 19,
 			"move_budget": 35,
 			"move_usage_pct": 22.9,
 			"star_thresholds": [
-				5512.0,
-				6724.0,
-				8157.0
+				8800.0,
+				11900.0,
+				15400.0
 			],
 			"title_en": "Rapid Cascade",
 			"win_rate": 1.0,
@@ -328,16 +328,16 @@
 		},
 		{
 			"avg_moves_used": 23.7,
-			"avg_score": 17804,
+			"avg_score": 16544,
 			"canonical_seed_won": true,
 			"chapter": 2,
 			"level_id": 20,
 			"move_budget": 40,
 			"move_usage_pct": 59.2,
 			"star_thresholds": [
-				5240.0,
-				6392.0,
-				7755.0
+				8400.0,
+				11350.0,
+				14700.0
 			],
 			"title_en": "Bamboo Stream Boss",
 			"win_rate": 1.0,
@@ -345,16 +345,16 @@
 		},
 		{
 			"avg_moves_used": 14.7,
-			"avg_score": 16256,
+			"avg_score": 14623,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 21,
 			"move_budget": 35,
 			"move_usage_pct": 41.9,
 			"star_thresholds": [
-				5608.0,
-				6841.0,
-				8299.0
+				8950.0,
+				12100.0,
+				15650.0
 			],
 			"title_en": "Warm Welcome",
 			"win_rate": 1.0,
@@ -362,16 +362,16 @@
 		},
 		{
 			"avg_moves_used": 11.7,
-			"avg_score": 13716,
+			"avg_score": 11966,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 22,
 			"move_budget": 35,
 			"move_usage_pct": 33.3,
 			"star_thresholds": [
-				4524.0,
-				5519.0,
-				6695.0
+				7250.0,
+				9800.0,
+				12700.0
 			],
 			"title_en": "Ginger Step",
 			"win_rate": 1.0,
@@ -379,16 +379,16 @@
 		},
 		{
 			"avg_moves_used": 17.0,
-			"avg_score": 18041,
+			"avg_score": 16571,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 23,
 			"move_budget": 36,
 			"move_usage_pct": 47.2,
 			"star_thresholds": [
-				4566.0,
-				5570.0,
-				6757.0
+				7300.0,
+				9850.0,
+				12800.0
 			],
 			"title_en": "Mint Breeze",
 			"win_rate": 1.0,
@@ -396,16 +396,16 @@
 		},
 		{
 			"avg_moves_used": 9.7,
-			"avg_score": 10565,
+			"avg_score": 8652,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 24,
 			"move_budget": 36,
 			"move_usage_pct": 26.9,
 			"star_thresholds": [
-				5752.0,
-				7017.0,
-				8512.0
+				9200.0,
+				12400.0,
+				16100.0
 			],
 			"title_en": "Terrace Dew",
 			"win_rate": 1.0,
@@ -413,16 +413,16 @@
 		},
 		{
 			"avg_moves_used": 21.7,
-			"avg_score": 14820,
+			"avg_score": 13676,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 25,
 			"move_budget": 37,
 			"move_usage_pct": 58.6,
 			"star_thresholds": [
-				4650.0,
-				5673.0,
-				6882.0
+				7450.0,
+				10050.0,
+				13050.0
 			],
 			"title_en": "Honeycomb Ridge",
 			"win_rate": 1.0,
@@ -430,16 +430,16 @@
 		},
 		{
 			"avg_moves_used": 17.3,
-			"avg_score": 16824,
+			"avg_score": 15494,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 26,
 			"move_budget": 35,
 			"move_usage_pct": 49.5,
 			"star_thresholds": [
-				5848.0,
-				7134.0,
-				8655.0
+				9350.0,
+				12600.0,
+				16350.0
 			],
 			"title_en": "Saffron Sun",
 			"win_rate": 1.0,
@@ -447,16 +447,16 @@
 		},
 		{
 			"avg_moves_used": 8.7,
-			"avg_score": 14351,
+			"avg_score": 12367,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 27,
 			"move_budget": 35,
 			"move_usage_pct": 24.8,
 			"star_thresholds": [
-				4734.0,
-				5775.0,
-				7006.0
+				7550.0,
+				10200.0,
+				13200.0
 			],
 			"title_en": "Lemongrass Row",
 			"win_rate": 1.0,
@@ -464,16 +464,16 @@
 		},
 		{
 			"avg_moves_used": 15.0,
-			"avg_score": 20558,
+			"avg_score": 18902,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 28,
 			"move_budget": 36,
 			"move_usage_pct": 41.7,
 			"star_thresholds": [
-				4776.0,
-				5826.0,
-				7068.0
+				7650.0,
+				10350.0,
+				13400.0
 			],
 			"title_en": "Calm Apothecary",
 			"win_rate": 1.0,
@@ -481,16 +481,16 @@
 		},
 		{
 			"avg_moves_used": 10.3,
-			"avg_score": 12791,
+			"avg_score": 10901,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 29,
 			"move_budget": 36,
 			"move_usage_pct": 28.7,
 			"star_thresholds": [
-				5992.0,
-				7310.0,
-				8868.0
+				9600.0,
+				12950.0,
+				16800.0
 			],
 			"title_en": "Highland Steep",
 			"win_rate": 1.0,
@@ -498,16 +498,16 @@
 		},
 		{
 			"avg_moves_used": 25.0,
-			"avg_score": 14798,
+			"avg_score": 13608,
 			"canonical_seed_won": true,
 			"chapter": 3,
 			"level_id": 30,
 			"move_budget": 41,
 			"move_usage_pct": 61.0,
 			"star_thresholds": [
-				5660.0,
-				6905.0,
-				8376.0
+				9050.0,
+				12200.0,
+				15850.0
 			],
 			"title_en": "Herbal Terrace Boss",
 			"win_rate": 1.0,
@@ -515,16 +515,16 @@
 		},
 		{
 			"avg_moves_used": 18.7,
-			"avg_score": 15241,
+			"avg_score": 14028,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 31,
 			"move_budget": 35,
 			"move_usage_pct": 53.3,
 			"star_thresholds": [
-				6088.0,
-				7427.0,
-				9010.0
+				9750.0,
+				13150.0,
+				17050.0
 			],
 			"title_en": "Armored Shallows",
 			"win_rate": 1.0,
@@ -532,16 +532,16 @@
 		},
 		{
 			"avg_moves_used": 12.3,
-			"avg_score": 15828,
+			"avg_score": 14148,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 32,
 			"move_budget": 35,
 			"move_usage_pct": 35.2,
 			"star_thresholds": [
-				4944.0,
-				6031.0,
-				7317.0
+				7900.0,
+				10650.0,
+				13800.0
 			],
 			"title_en": "Turquoise Arch",
 			"win_rate": 1.0,
@@ -549,16 +549,16 @@
 		},
 		{
 			"avg_moves_used": 17.3,
-			"avg_score": 19732,
+			"avg_score": 18285,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 33,
 			"move_budget": 36,
 			"move_usage_pct": 48.1,
 			"star_thresholds": [
-				4986.0,
-				6082.0,
-				7379.0
+				8000.0,
+				10800.0,
+				14000.0
 			],
 			"title_en": "Starfish Cove",
 			"win_rate": 1.0,
@@ -566,16 +566,16 @@
 		},
 		{
 			"avg_moves_used": 9.7,
-			"avg_score": 10635,
+			"avg_score": 8745,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 34,
 			"move_budget": 36,
 			"move_usage_pct": 26.9,
 			"star_thresholds": [
-				6232.0,
-				7603.0,
-				9223.0
+				9950.0,
+				13450.0,
+				17400.0
 			],
 			"title_en": "Pearl Current",
 			"win_rate": 1.0,
@@ -583,16 +583,16 @@
 		},
 		{
 			"avg_moves_used": 19.3,
-			"avg_score": 20525,
+			"avg_score": 19078,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 35,
 			"move_budget": 37,
 			"move_usage_pct": 52.3,
 			"star_thresholds": [
-				5070.0,
-				6185.0,
-				7503.0
+				8100.0,
+				10950.0,
+				14200.0
 			],
 			"title_en": "Sea Fan Sway",
 			"win_rate": 1.0,
@@ -600,16 +600,16 @@
 		},
 		{
 			"avg_moves_used": 15.3,
-			"avg_score": 18118,
+			"avg_score": 16578,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 36,
 			"move_budget": 35,
 			"move_usage_pct": 43.8,
 			"star_thresholds": [
-				6328.0,
-				7720.0,
-				9365.0
+				10100.0,
+				13650.0,
+				17700.0
 			],
 			"title_en": "Lagoon Rim",
 			"win_rate": 1.0,
@@ -617,16 +617,16 @@
 		},
 		{
 			"avg_moves_used": 9.7,
-			"avg_score": 18713,
+			"avg_score": 16730,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 37,
 			"move_budget": 35,
 			"move_usage_pct": 27.6,
 			"star_thresholds": [
-				5154.0,
-				6287.0,
-				7627.0
+				8250.0,
+				11150.0,
+				14450.0
 			],
 			"title_en": "Tidal Pool",
 			"win_rate": 1.0,
@@ -634,16 +634,16 @@
 		},
 		{
 			"avg_moves_used": 16.0,
-			"avg_score": 22763,
+			"avg_score": 21153,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 38,
 			"move_budget": 36,
 			"move_usage_pct": 44.4,
 			"star_thresholds": [
-				5196.0,
-				6339.0,
-				7690.0
+				8300.0,
+				11200.0,
+				14500.0
 			],
 			"title_en": "Shell Sanctuary",
 			"win_rate": 1.0,
@@ -651,16 +651,16 @@
 		},
 		{
 			"avg_moves_used": 9.3,
-			"avg_score": 11720,
+			"avg_score": 9806,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 39,
 			"move_budget": 36,
 			"move_usage_pct": 25.9,
 			"star_thresholds": [
-				6472.0,
-				7895.0,
-				9578.0
+				10350.0,
+				13950.0,
+				18100.0
 			],
 			"title_en": "Deep Barrier",
 			"win_rate": 1.0,
@@ -668,16 +668,16 @@
 		},
 		{
 			"avg_moves_used": 22.7,
-			"avg_score": 18898,
+			"avg_score": 17451,
 			"canonical_seed_won": true,
 			"chapter": 4,
 			"level_id": 40,
 			"move_budget": 41,
 			"move_usage_pct": 55.3,
 			"star_thresholds": [
-				6080.0,
-				7417.0,
-				8998.0
+				9750.0,
+				13150.0,
+				17050.0
 			],
 			"title_en": "Coral Reef Boss",
 			"win_rate": 1.0,
@@ -685,16 +685,16 @@
 		},
 		{
 			"avg_moves_used": 19.0,
-			"avg_score": 21501,
+			"avg_score": 20171,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 41,
 			"move_budget": 36,
 			"move_usage_pct": 52.8,
 			"star_thresholds": [
-				6568.0,
-				8012.0,
-				9720.0
+				10500.0,
+				14200.0,
+				18400.0
 			],
 			"title_en": "Filter & Bloom",
 			"win_rate": 1.0,
@@ -702,16 +702,16 @@
 		},
 		{
 			"avg_moves_used": 10.3,
-			"avg_score": 16349,
+			"avg_score": 14435,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 42,
 			"move_budget": 36,
 			"move_usage_pct": 28.7,
 			"star_thresholds": [
-				5364.0,
-				6544.0,
-				7938.0
+				8600.0,
+				11600.0,
+				15050.0
 			],
 			"title_en": "Sunbeam Bough",
 			"win_rate": 1.0,
@@ -719,16 +719,16 @@
 		},
 		{
 			"avg_moves_used": 17.3,
-			"avg_score": 24541,
+			"avg_score": 22954,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 43,
 			"move_budget": 37,
 			"move_usage_pct": 46.8,
 			"star_thresholds": [
-				5406.0,
-				6595.0,
-				8000.0
+				8650.0,
+				11700.0,
+				15150.0
 			],
 			"title_en": "Mossy Branch",
 			"win_rate": 1.0,
@@ -736,16 +736,16 @@
 		},
 		{
 			"avg_moves_used": 11.7,
-			"avg_score": 11733,
+			"avg_score": 9937,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 44,
 			"move_budget": 37,
 			"move_usage_pct": 31.5,
 			"star_thresholds": [
-				6712.0,
-				8188.0,
-				9933.0
+				10750.0,
+				14500.0,
+				18800.0
 			],
 			"title_en": "Orchid Perch",
 			"win_rate": 1.0,
@@ -753,16 +753,16 @@
 		},
 		{
 			"avg_moves_used": 26.0,
-			"avg_score": 14565,
+			"avg_score": 13679,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 45,
 			"move_budget": 38,
 			"move_usage_pct": 68.4,
 			"star_thresholds": [
-				5490.0,
-				6697.0,
-				8125.0
+				8800.0,
+				11900.0,
+				15400.0
 			],
 			"title_en": "Canopy Swing",
 			"win_rate": 1.0,
@@ -770,16 +770,16 @@
 		},
 		{
 			"avg_moves_used": 17.0,
-			"avg_score": 20566,
+			"avg_score": 19096,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 46,
 			"move_budget": 36,
 			"move_usage_pct": 47.2,
 			"star_thresholds": [
-				6808.0,
-				8305.0,
-				10075.0
+				10900.0,
+				14700.0,
+				19100.0
 			],
 			"title_en": "Balanced Steps",
 			"win_rate": 1.0,
@@ -787,16 +787,16 @@
 		},
 		{
 			"avg_moves_used": 13.0,
-			"avg_score": 16194,
+			"avg_score": 14444,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 47,
 			"move_budget": 36,
 			"move_usage_pct": 36.1,
 			"star_thresholds": [
-				5574.0,
-				6800.0,
-				8249.0
+				8900.0,
+				12000.0,
+				15600.0
 			],
 			"title_en": "Fern Crown",
 			"win_rate": 1.0,
@@ -804,16 +804,16 @@
 		},
 		{
 			"avg_moves_used": 16.0,
-			"avg_score": 19574,
+			"avg_score": 17941,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 48,
 			"move_budget": 37,
 			"move_usage_pct": 43.2,
 			"star_thresholds": [
-				5616.0,
-				6851.0,
-				8311.0
+				9000.0,
+				12150.0,
+				15750.0
 			],
 			"title_en": "Vine Spiral",
 			"win_rate": 1.0,
@@ -821,16 +821,16 @@
 		},
 		{
 			"avg_moves_used": 14.0,
-			"avg_score": 11183,
+			"avg_score": 9527,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 49,
 			"move_budget": 37,
 			"move_usage_pct": 37.8,
 			"star_thresholds": [
-				6952.0,
-				8481.0,
-				10288.0
+				11100.0,
+				15000.0,
+				19400.0
 			],
 			"title_en": "Green Zenith",
 			"win_rate": 1.0,
@@ -838,16 +838,16 @@
 		},
 		{
 			"avg_moves_used": 25.0,
-			"avg_score": 20034,
+			"avg_score": 18704,
 			"canonical_seed_won": true,
 			"chapter": 5,
 			"level_id": 50,
 			"move_budget": 42,
 			"move_usage_pct": 59.5,
 			"star_thresholds": [
-				6500.0,
-				7930.0,
-				9620.0
+				10400.0,
+				14050.0,
+				18200.0
 			],
 			"title_en": "Emerald Canopy Boss",
 			"win_rate": 1.0,
@@ -855,16 +855,16 @@
 		},
 		{
 			"avg_moves_used": 16.7,
-			"avg_score": 22470,
+			"avg_score": 20860,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 51,
 			"move_budget": 36,
 			"move_usage_pct": 46.3,
 			"star_thresholds": [
-				7048.0,
-				8598.0,
-				10431.0
+				11300.0,
+				15250.0,
+				19800.0
 			],
 			"title_en": "Opening Petal",
 			"win_rate": 1.0,
@@ -872,16 +872,16 @@
 		},
 		{
 			"avg_moves_used": 11.3,
-			"avg_score": 19794,
+			"avg_score": 17881,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 52,
 			"move_budget": 36,
 			"move_usage_pct": 31.5,
 			"star_thresholds": [
-				5784.0,
-				7056.0,
-				8560.0
+				9250.0,
+				12500.0,
+				16200.0
 			],
 			"title_en": "Mirror Pond",
 			"win_rate": 1.0,
@@ -889,16 +889,16 @@
 		},
 		{
 			"avg_moves_used": 23.0,
-			"avg_score": 21813,
+			"avg_score": 20740,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 53,
 			"move_budget": 37,
 			"move_usage_pct": 62.2,
 			"star_thresholds": [
-				5826.0,
-				7107.0,
-				8622.0
+				9300.0,
+				12550.0,
+				16300.0
 			],
 			"title_en": "Dewey Stamen",
 			"win_rate": 1.0,
@@ -906,16 +906,16 @@
 		},
 		{
 			"avg_moves_used": 9.7,
-			"avg_score": 11605,
+			"avg_score": 9622,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 54,
 			"move_budget": 37,
 			"move_usage_pct": 26.1,
 			"star_thresholds": [
-				7192.0,
-				8774.0,
-				10644.0
+				11500.0,
+				15550.0,
+				20100.0
 			],
 			"title_en": "Quiet Koi Path",
 			"win_rate": 1.0,
@@ -923,16 +923,16 @@
 		},
 		{
 			"avg_moves_used": 24.7,
-			"avg_score": 18825,
+			"avg_score": 17798,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 55,
 			"move_budget": 38,
 			"move_usage_pct": 64.9,
 			"star_thresholds": [
-				5910.0,
-				7210.0,
-				8746.0
+				9450.0,
+				12750.0,
+				16550.0
 			],
 			"title_en": "Dawn Reflection",
 			"win_rate": 1.0,
@@ -940,16 +940,16 @@
 		},
 		{
 			"avg_moves_used": 18.0,
-			"avg_score": 21077,
+			"avg_score": 19607,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 56,
 			"move_budget": 36,
 			"move_usage_pct": 50.0,
 			"star_thresholds": [
-				7288.0,
-				8891.0,
-				10786.0
+				11650.0,
+				15750.0,
+				20400.0
 			],
 			"title_en": "Jade Lilypad",
 			"win_rate": 1.0,
@@ -957,16 +957,16 @@
 		},
 		{
 			"avg_moves_used": 11.7,
-			"avg_score": 18458,
+			"avg_score": 16545,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 57,
 			"move_budget": 36,
 			"move_usage_pct": 32.4,
 			"star_thresholds": [
-				5994.0,
-				7312.0,
-				8871.0
+				9600.0,
+				12950.0,
+				16800.0
 			],
 			"title_en": "Soft Ripple",
 			"win_rate": 1.0,
@@ -974,16 +974,16 @@
 		},
 		{
 			"avg_moves_used": 20.7,
-			"avg_score": 20773,
+			"avg_score": 19490,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 58,
 			"move_budget": 37,
 			"move_usage_pct": 55.9,
 			"star_thresholds": [
-				6036.0,
-				7363.0,
-				8933.0
+				9650.0,
+				13050.0,
+				16900.0
 			],
 			"title_en": "Moonlit Lotus",
 			"win_rate": 1.0,
@@ -991,16 +991,16 @@
 		},
 		{
 			"avg_moves_used": 10.3,
-			"avg_score": 13406,
+			"avg_score": 11423,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 59,
 			"move_budget": 37,
 			"move_usage_pct": 27.9,
 			"star_thresholds": [
-				7432.0,
-				9067.0,
-				10999.0
+				11900.0,
+				16050.0,
+				20800.0
 			],
 			"title_en": "Still Sanctuary",
 			"win_rate": 1.0,
@@ -1008,16 +1008,16 @@
 		},
 		{
 			"avg_moves_used": 24.0,
-			"avg_score": 20983,
+			"avg_score": 19536,
 			"canonical_seed_won": true,
 			"chapter": 6,
 			"level_id": 60,
 			"move_budget": 42,
 			"move_usage_pct": 57.1,
 			"star_thresholds": [
-				6920.0,
-				8442.0,
-				10241.0
+				11050.0,
+				14900.0,
+				19350.0
 			],
 			"title_en": "Lotus Lagoon Boss",
 			"win_rate": 1.0,
@@ -1025,16 +1025,16 @@
 		},
 		{
 			"avg_moves_used": 22.3,
-			"avg_score": 17702,
+			"avg_score": 16582,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 61,
 			"move_budget": 37,
 			"move_usage_pct": 60.4,
 			"star_thresholds": [
-				7528.0,
-				9184.0,
-				11141.0
+				12050.0,
+				16250.0,
+				21100.0
 			],
 			"title_en": "First Raindrop",
 			"win_rate": 1.0,
@@ -1042,16 +1042,16 @@
 		},
 		{
 			"avg_moves_used": 11.3,
-			"avg_score": 20208,
+			"avg_score": 18224,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 62,
 			"move_budget": 37,
 			"move_usage_pct": 30.6,
 			"star_thresholds": [
-				6204.0,
-				7568.0,
-				9181.0
+				9950.0,
+				13450.0,
+				17400.0
 			],
 			"title_en": "Drum of Cloud",
 			"win_rate": 1.0,
@@ -1059,16 +1059,16 @@
 		},
 		{
 			"avg_moves_used": 21.3,
-			"avg_score": 20056,
+			"avg_score": 18772,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 63,
 			"move_budget": 38,
 			"move_usage_pct": 56.1,
 			"star_thresholds": [
-				6246.0,
-				7620.0,
-				9244.0
+				10000.0,
+				13500.0,
+				17500.0
 			],
 			"title_en": "Misty Canopy",
 			"win_rate": 1.0,
@@ -1076,16 +1076,16 @@
 		},
 		{
 			"avg_moves_used": 12.0,
-			"avg_score": 12710,
+			"avg_score": 10774,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 64,
 			"move_budget": 38,
 			"move_usage_pct": 31.6,
 			"star_thresholds": [
-				7672.0,
-				9359.0,
-				11354.0
+				12300.0,
+				16600.0,
+				21500.0
 			],
 			"title_en": "Silver Gust",
 			"win_rate": 1.0,
@@ -1093,16 +1093,16 @@
 		},
 		{
 			"avg_moves_used": 23.0,
-			"avg_score": 22012,
+			"avg_score": 20706,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 65,
 			"move_budget": 39,
 			"move_usage_pct": 59.0,
 			"star_thresholds": [
-				6330.0,
-				7722.0,
-				9368.0
+				10150.0,
+				13700.0,
+				17750.0
 			],
 			"title_en": "Thunder Pulse",
 			"win_rate": 1.0,
@@ -1110,16 +1110,16 @@
 		},
 		{
 			"avg_moves_used": 19.3,
-			"avg_score": 18911,
+			"avg_score": 17534,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 66,
 			"move_budget": 37,
 			"move_usage_pct": 52.3,
 			"star_thresholds": [
-				7768.0,
-				9476.0,
-				11496.0
+				12450.0,
+				16800.0,
+				21800.0
 			],
 			"title_en": "Rainy Terrace",
 			"win_rate": 1.0,
@@ -1127,16 +1127,16 @@
 		},
 		{
 			"avg_moves_used": 12.0,
-			"avg_score": 20306,
+			"avg_score": 18346,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 67,
 			"move_budget": 37,
 			"move_usage_pct": 32.4,
 			"star_thresholds": [
-				6414.0,
-				7825.0,
-				9492.0
+				10250.0,
+				13850.0,
+				17950.0
 			],
 			"title_en": "Storm Break",
 			"win_rate": 1.0,
@@ -1144,16 +1144,16 @@
 		},
 		{
 			"avg_moves_used": 22.0,
-			"avg_score": 20746,
+			"avg_score": 19463,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 68,
 			"move_budget": 38,
 			"move_usage_pct": 57.9,
 			"star_thresholds": [
-				6456.0,
-				7876.0,
-				9554.0
+				10350.0,
+				13950.0,
+				18100.0
 			],
 			"title_en": "Rainbow Arc",
 			"win_rate": 1.0,
@@ -1161,16 +1161,16 @@
 		},
 		{
 			"avg_moves_used": 14.7,
-			"avg_score": 12348,
+			"avg_score": 10621,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 69,
 			"move_budget": 38,
 			"move_usage_pct": 38.6,
 			"star_thresholds": [
-				7912.0,
-				9652.0,
-				11709.0
+				12650.0,
+				17100.0,
+				22150.0
 			],
 			"title_en": "Surging River",
 			"win_rate": 1.0,
@@ -1178,16 +1178,16 @@
 		},
 		{
 			"avg_moves_used": 26.7,
-			"avg_score": 23202,
+			"avg_score": 21872,
 			"canonical_seed_won": true,
 			"chapter": 7,
 			"level_id": 70,
 			"move_budget": 43,
 			"move_usage_pct": 62.0,
 			"star_thresholds": [
-				7340.0,
-				8954.0,
-				10863.0
+				11750.0,
+				15850.0,
+				20550.0
 			],
 			"title_en": "Monsoon Rhythm Boss",
 			"win_rate": 1.0,
@@ -1195,16 +1195,16 @@
 		},
 		{
 			"avg_moves_used": 19.0,
-			"avg_score": 24841,
+			"avg_score": 23371,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 71,
 			"move_budget": 37,
 			"move_usage_pct": 51.4,
 			"star_thresholds": [
-				8008.0,
-				9769.0,
-				11851.0
+				12800.0,
+				17300.0,
+				22400.0
 			],
 			"title_en": "Foothill Trail",
 			"win_rate": 1.0,
@@ -1212,16 +1212,16 @@
 		},
 		{
 			"avg_moves_used": 11.3,
-			"avg_score": 19493,
+			"avg_score": 17510,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 72,
 			"move_budget": 37,
 			"move_usage_pct": 30.6,
 			"star_thresholds": [
-				6624.0,
-				8081.0,
-				9803.0
+				10600.0,
+				14300.0,
+				18550.0
 			],
 			"title_en": "Granite Steps",
 			"win_rate": 1.0,
@@ -1229,16 +1229,16 @@
 		},
 		{
 			"avg_moves_used": 18.0,
-			"avg_score": 26740,
+			"avg_score": 25037,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 73,
 			"move_budget": 38,
 			"move_usage_pct": 47.4,
 			"star_thresholds": [
-				6666.0,
-				8132.0,
-				9865.0
+				10650.0,
+				14400.0,
+				18650.0
 			],
 			"title_en": "Pine Horizon",
 			"win_rate": 1.0,
@@ -1246,16 +1246,16 @@
 		},
 		{
 			"avg_moves_used": 14.0,
-			"avg_score": 13700,
+			"avg_score": 11950,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 74,
 			"move_budget": 38,
 			"move_usage_pct": 36.8,
 			"star_thresholds": [
-				8152.0,
-				9945.0,
-				12064.0
+				13050.0,
+				17600.0,
+				22850.0
 			],
 			"title_en": "Cloud Bridge",
 			"win_rate": 1.0,
@@ -1263,16 +1263,16 @@
 		},
 		{
 			"avg_moves_used": 30.7,
-			"avg_score": 13998,
+			"avg_score": 13345,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 75,
 			"move_budget": 39,
 			"move_usage_pct": 78.6,
 			"star_thresholds": [
-				6750.0,
-				8235.0,
-				9990.0
+				10800.0,
+				14600.0,
+				18900.0
 			],
 			"title_en": "Eagle Outlook",
 			"win_rate": 1.0,
@@ -1280,16 +1280,16 @@
 		},
 		{
 			"avg_moves_used": 18.0,
-			"avg_score": 22627,
+			"avg_score": 21063,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 76,
 			"move_budget": 37,
 			"move_usage_pct": 48.6,
 			"star_thresholds": [
-				8248.0,
-				10062.0,
-				12207.0
+				13200.0,
+				17800.0,
+				23100.0
 			],
 			"title_en": "Summit Breath",
 			"win_rate": 1.0,
@@ -1297,16 +1297,16 @@
 		},
 		{
 			"avg_moves_used": 12.7,
-			"avg_score": 18257,
+			"avg_score": 16414,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 77,
 			"move_budget": 37,
 			"move_usage_pct": 34.2,
 			"star_thresholds": [
-				6834.0,
-				8337.0,
-				10114.0
+				10950.0,
+				14800.0,
+				19150.0
 			],
 			"title_en": "Wind Chime Pass",
 			"win_rate": 1.0,
@@ -1314,16 +1314,16 @@
 		},
 		{
 			"avg_moves_used": 17.7,
-			"avg_score": 24764,
+			"avg_score": 23061,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 78,
 			"move_budget": 38,
 			"move_usage_pct": 46.5,
 			"star_thresholds": [
-				6876.0,
-				8388.0,
-				10176.0
+				11000.0,
+				14850.0,
+				19250.0
 			],
 			"title_en": "Starlit Ridge",
 			"win_rate": 1.0,
@@ -1331,16 +1331,16 @@
 		},
 		{
 			"avg_moves_used": 14.0,
-			"avg_score": 12493,
+			"avg_score": 10766,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 79,
 			"move_budget": 38,
 			"move_usage_pct": 36.8,
 			"star_thresholds": [
-				8392.0,
-				10238.0,
-				12420.0
+				13450.0,
+				18150.0,
+				23550.0
 			],
 			"title_en": "Alpine Spring",
 			"win_rate": 1.0,
@@ -1348,16 +1348,16 @@
 		},
 		{
 			"avg_moves_used": 32.0,
-			"avg_score": 21112,
+			"avg_score": 20225,
 			"canonical_seed_won": true,
 			"chapter": 8,
 			"level_id": 80,
 			"move_budget": 43,
 			"move_usage_pct": 74.4,
 			"star_thresholds": [
-				7760.0,
-				9467.0,
-				11484.0
+				12400.0,
+				16750.0,
+				21700.0
 			],
 			"title_en": "Sanctuary Peak Boss",
 			"win_rate": 1.0,
@@ -1365,16 +1365,16 @@
 		},
 		{
 			"avg_moves_used": 24.3,
-			"avg_score": 22090,
+			"avg_score": 20946,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 81,
 			"move_budget": 38,
 			"move_usage_pct": 64.0,
 			"star_thresholds": [
-				8488.0,
-				10355.0,
-				12562.0
+				13600.0,
+				18350.0,
+				23800.0
 			],
 			"title_en": "Amber Strait",
 			"win_rate": 1.0,
@@ -1382,16 +1382,16 @@
 		},
 		{
 			"avg_moves_used": 11.7,
-			"avg_score": 20638,
+			"avg_score": 18515,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 82,
 			"move_budget": 38,
 			"move_usage_pct": 30.7,
 			"star_thresholds": [
-				7044.0,
-				8593.0,
-				10425.0
+				11250.0,
+				15200.0,
+				19700.0
 			],
 			"title_en": "Spice Harbor",
 			"win_rate": 1.0,
@@ -1399,16 +1399,16 @@
 		},
 		{
 			"avg_moves_used": 23.0,
-			"avg_score": 22967,
+			"avg_score": 21661,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 83,
 			"move_budget": 39,
 			"move_usage_pct": 59.0,
 			"star_thresholds": [
-				7086.0,
-				8644.0,
-				10487.0
+				11350.0,
+				15300.0,
+				19850.0
 			],
 			"title_en": "Sunken Atoll",
 			"win_rate": 1.0,
@@ -1416,16 +1416,16 @@
 		},
 		{
 			"avg_moves_used": 11.7,
-			"avg_score": 15476,
+			"avg_score": 13423,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 84,
 			"move_budget": 39,
 			"move_usage_pct": 29.9,
 			"star_thresholds": [
-				8632.0,
-				10531.0,
-				12775.0
+				13800.0,
+				18650.0,
+				24150.0
 			],
 			"title_en": "Gilded Sail",
 			"win_rate": 1.0,
@@ -1433,16 +1433,16 @@
 		},
 		{
 			"avg_moves_used": 27.0,
-			"avg_score": 20402,
+			"avg_score": 19422,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 85,
 			"move_budget": 40,
 			"move_usage_pct": 67.5,
 			"star_thresholds": [
-				7170.0,
-				8747.0,
-				10611.0
+				11450.0,
+				15450.0,
+				20050.0
 			],
 			"title_en": "Atoll Ring",
 			"win_rate": 1.0,
@@ -1450,16 +1450,16 @@
 		},
 		{
 			"avg_moves_used": 20.7,
-			"avg_score": 22192,
+			"avg_score": 20745,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 86,
 			"move_budget": 38,
 			"move_usage_pct": 54.4,
 			"star_thresholds": [
-				8728.0,
-				10648.0,
-				12917.0
+				13950.0,
+				18850.0,
+				24400.0
 			],
 			"title_en": "Volcanic Richness",
 			"win_rate": 1.0,
@@ -1467,16 +1467,16 @@
 		},
 		{
 			"avg_moves_used": 15.0,
-			"avg_score": 18983,
+			"avg_score": 17186,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 87,
 			"move_budget": 38,
 			"move_usage_pct": 39.5,
 			"star_thresholds": [
-				7254.0,
-				8849.0,
-				10735.0
+				11600.0,
+				15650.0,
+				20300.0
 			],
 			"title_en": "Lantern Pier",
 			"win_rate": 1.0,
@@ -1484,16 +1484,16 @@
 		},
 		{
 			"avg_moves_used": 21.0,
-			"avg_score": 26989,
+			"avg_score": 25472,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 88,
 			"move_budget": 39,
 			"move_usage_pct": 53.8,
 			"star_thresholds": [
-				7296.0,
-				8901.0,
-				10798.0
+				11650.0,
+				15750.0,
+				20400.0
 			],
 			"title_en": "Saffron Bay",
 			"win_rate": 1.0,
@@ -1501,16 +1501,16 @@
 		},
 		{
 			"avg_moves_used": 12.3,
-			"avg_score": 14888,
+			"avg_score": 12904,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 89,
 			"move_budget": 39,
 			"move_usage_pct": 31.6,
 			"star_thresholds": [
-				8872.0,
-				10823.0,
-				13130.0
+				14200.0,
+				19150.0,
+				24850.0
 			],
 			"title_en": "Beacon Island",
 			"win_rate": 1.0,
@@ -1518,16 +1518,16 @@
 		},
 		{
 			"avg_moves_used": 29.0,
-			"avg_score": 21431,
+			"avg_score": 20264,
 			"canonical_seed_won": true,
 			"chapter": 9,
 			"level_id": 90,
 			"move_budget": 44,
 			"move_usage_pct": 65.9,
 			"star_thresholds": [
-				8180.0,
-				9979.0,
-				12106.0
+				13100.0,
+				17700.0,
+				22900.0
 			],
 			"title_en": "Golden Archipelago Boss",
 			"win_rate": 1.0,
@@ -1535,16 +1535,16 @@
 		},
 		{
 			"avg_moves_used": 18.3,
-			"avg_score": 26939,
+			"avg_score": 25305,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 91,
 			"move_budget": 38,
 			"move_usage_pct": 48.2,
 			"star_thresholds": [
-				8968.0,
-				10940.0,
-				13272.0
+				14350.0,
+				19350.0,
+				25100.0
 			],
 			"title_en": "Prelude of Nine",
 			"win_rate": 1.0,
@@ -1552,16 +1552,16 @@
 		},
 		{
 			"avg_moves_used": 12.0,
-			"avg_score": 23998,
+			"avg_score": 21922,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 92,
 			"move_budget": 38,
 			"move_usage_pct": 31.6,
 			"star_thresholds": [
-				7464.0,
-				9106.0,
-				11046.0
+				11950.0,
+				16150.0,
+				20900.0
 			],
 			"title_en": "Circuit Waltz",
 			"win_rate": 1.0,
@@ -1569,16 +1569,16 @@
 		},
 		{
 			"avg_moves_used": 23.0,
-			"avg_score": 21520,
+			"avg_score": 20237,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 93,
 			"move_budget": 39,
 			"move_usage_pct": 59.0,
 			"star_thresholds": [
-				7506.0,
-				9157.0,
-				11108.0
+				12000.0,
+				16200.0,
+				21000.0
 			],
 			"title_en": "Six Hearts United",
 			"win_rate": 1.0,
@@ -1586,16 +1586,16 @@
 		},
 		{
 			"avg_moves_used": 13.3,
-			"avg_score": 14867,
+			"avg_score": 12907,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 94,
 			"move_budget": 39,
 			"move_usage_pct": 34.2,
 			"star_thresholds": [
-				9112.0,
-				11116.0,
-				13485.0
+				14600.0,
+				19700.0,
+				25550.0
 			],
 			"title_en": "Diamond Lattice",
 			"win_rate": 1.0,
@@ -1603,16 +1603,16 @@
 		},
 		{
 			"avg_moves_used": 29.3,
-			"avg_score": 22428,
+			"avg_score": 21541,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 95,
 			"move_budget": 40,
 			"move_usage_pct": 73.3,
 			"star_thresholds": [
-				7590.0,
-				9259.0,
-				11233.0
+				12150.0,
+				16400.0,
+				21250.0
 			],
 			"title_en": "Amber Resilience",
 			"win_rate": 1.0,
@@ -1620,16 +1620,16 @@
 		},
 		{
 			"avg_moves_used": 20.0,
-			"avg_score": 24696,
+			"avg_score": 23179,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 96,
 			"move_budget": 38,
 			"move_usage_pct": 52.6,
 			"star_thresholds": [
-				9208.0,
-				11233.0,
-				13627.0
+				14750.0,
+				19900.0,
+				25800.0
 			],
 			"title_en": "Chorus of Care",
 			"win_rate": 1.0,
@@ -1637,16 +1637,16 @@
 		},
 		{
 			"avg_moves_used": 12.0,
-			"avg_score": 24742,
+			"avg_score": 22595,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 97,
 			"move_budget": 38,
 			"move_usage_pct": 31.6,
 			"star_thresholds": [
-				7674.0,
-				9362.0,
-				11357.0
+				12300.0,
+				16600.0,
+				21500.0
 			],
 			"title_en": "Mirror of Balance",
 			"win_rate": 1.0,
@@ -1654,16 +1654,16 @@
 		},
 		{
 			"avg_moves_used": 25.3,
-			"avg_score": 24000,
+			"avg_score": 22880,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 98,
 			"move_budget": 39,
 			"move_usage_pct": 65.0,
 			"star_thresholds": [
-				7716.0,
-				9413.0,
-				11419.0
+				12350.0,
+				16650.0,
+				21600.0
 			],
 			"title_en": "Pulse Crescendo",
 			"win_rate": 1.0,
@@ -1671,16 +1671,16 @@
 		},
 		{
 			"avg_moves_used": 11.0,
-			"avg_score": 15884,
+			"avg_score": 13784,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 99,
 			"move_budget": 39,
 			"move_usage_pct": 28.2,
 			"star_thresholds": [
-				9352.0,
-				11409.0,
-				13840.0
+				14950.0,
+				20200.0,
+				26150.0
 			],
 			"title_en": "Threshold of Light",
 			"win_rate": 1.0,
@@ -1688,16 +1688,16 @@
 		},
 		{
 			"avg_moves_used": 24.7,
-			"avg_score": 23584,
+			"avg_score": 21904,
 			"canonical_seed_won": true,
 			"chapter": 10,
 			"level_id": 100,
 			"move_budget": 46,
 			"move_usage_pct": 53.6,
 			"star_thresholds": [
-				8600.0,
-				10492.0,
-				12728.0
+				13750.0,
+				18550.0,
+				24050.0
 			],
 			"title_en": "Nadiloopa Grand Finale",
 			"win_rate": 1.0,

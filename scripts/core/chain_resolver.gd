@@ -325,9 +325,11 @@ static func resolve_turn(board: BoardState, chain: Array[Vector2i], level_def: D
 		lose_reason = "pulse"
 	elif LevelManager.are_objectives_complete(level_def, progress):
 		status = "win"
-		move_bonus = ScoreManager.calculate_move_bonus(int(progress["moves_left"]), int(balance.get("remaining_move_bonus", 120)))
+		# v4.2.0: stars are judged on the earned score BEFORE the leftover-move bonus
+		progress["star_score"] = int(progress.get("score", 0))
+		stars = ScoreManager.calculate_stars(int(progress["star_score"]), level_def.get("star_thresholds", [1000, 2000, 3000]))
+		move_bonus = ScoreManager.calculate_move_bonus(int(progress["moves_left"]), int(balance.get("remaining_move_bonus", 50)))
 		progress["score"] = int(progress.get("score", 0)) + move_bonus
-		stars = ScoreManager.calculate_stars(int(progress["score"]), level_def.get("star_thresholds", [1000, 2000, 3000]))
 	elif int(progress["moves_left"]) <= 0:
 		status = "lose"
 		lose_reason = "moves"
