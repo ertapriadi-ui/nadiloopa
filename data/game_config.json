@@ -2,7 +2,7 @@
   "codename": "NADILOOPA",
   "working_title_notice": "Internal codename only; not trademark-cleared.",
   "package_id": "com.nadiloopa.puzzle",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "version_code": 27,
   "default_language": "en",
   "supported_languages": ["en", "id"],
@@ -23,6 +23,6 @@
     "overload_neutralize_bonus": 120,
     "base_tile_score": 25,
     "long_chain_threshold": 5,
-    "remaining_move_bonus": 120
+    "remaining_move_bonus": 50
   }
 }

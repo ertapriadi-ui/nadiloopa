@@ -400,9 +400,17 @@ func set_paused(paused: bool) -> void:
 		_set_fever_audio(true)
 
 
+## v4.2.0: on-board toxin cap rises from 6 to 8 from level 6.
+func get_toxin_cap(for_lv: int = -1) -> int:
+	var lv := speed_level if for_lv < 0 else for_lv
+	return 8 if lv >= 6 else 6
+
+
 func _compute_level_delta(lv: int) -> int:
-	var base := 1100 if lv <= 1 else (1150 + (lv - 1) * 380)
-	var mult := 0.82 if difficulty == "easy" else (1.18 if difficulty == "hard" else 1.0)
+	# v4.2.0: +460 per level (was +380).
+	var base := 1100 if lv <= 1 else (1150 + (lv - 1) * 460)
+	# v4.2.0: effort x player score multiplier (difficulty + organ upgrades) so targets cannot be out-scaled
+	var mult := OrganPerks.get_target_scale(_perks) if not _perks.is_empty() else OrganPerks.get_difficulty_effort_multiplier(difficulty)
 	return maxi(600, int(round(float(base) * mult)))
 
 
@@ -734,7 +742,7 @@ func _lock_and_resolve(dropped_rows: int, start_r: int = -1, instant: bool = fal
 			_pending_level_clear = true
 	else:
 		var tox_cadence := maxi(3, 6 - speed_level / 2)
-		if not is_game_over and pieces_locked % tox_cadence == 0 and count_toxins() < 6:
+		if not is_game_over and pieces_locked % tox_cadence == 0 and count_toxins() < get_toxin_cap():
 			_spawn_random_toxin()
 			apply_gravity()
 		if overflow_above and not is_cell_empty(Vector2i(piece_col, 0)):

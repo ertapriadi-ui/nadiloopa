@@ -3,8 +3,11 @@ extends Control
 ## Nadi Sort (3D Crystal Kidney Detox Tube Sort — v3.4.0 Guaranteed-Solvable XL Edition):
 ## Pour matching 3D organs between large crystal tubes until every tube holds 4 pure identical organs.
 ## Features solver-verified 100% solvable waves, smooth parabolic pour arcs, Villain Toxin tube seals
-## (unlocked automatically upon purifying your first tube!), unlimited free Undo, +1 Extra Tube per wave,
+## (unlocked automatically upon purifying your first tube!), +1 Extra Tube per wave,
 ## and 8-second Zona Harmoni (Fever x2 Score + Do-Re-Mi scale).
+## v4.2.0: per-wave move budget (goal*4 + max(2, 10-wave)) — running out = game over; Undo limited
+## (Easy 5 / Medium 3 / Hard 1, +1 move each), 1 free Hint per wave then 2 moves each, deadlock reshuffle
+## costs 4 moves and the +1 Tube costs 5 moves from Wave 3.
 
 signal hud_updated(score: int, wave: int, sub_label: String, progress_ratio: float)
 signal level_completed(cleared_level: int, current_score: int, next_level: int, info: Dictionary)
@@ -16,6 +19,16 @@ const POUR_DURATION: float = 0.15
 const FEVER_DURATION_SEC: float = 8.0
 const ORGANS: Array[String] = ["kidneys", "liver", "heart", "lungs", "brain", "stomach", "muscle"]
 const TOXIN_SPRITES: Array[String] = ["overload", "overload_soda", "overload_snack", "overload_smoke"]
+# v4.2.0 difficulty rebalance: per-wave move budget + limited helpers
+const DFS_STEP_LIMIT: int = 5000
+const HINT_DFS_STEP_LIMIT: int = 1200
+const UNDO_MOVE_COST: int = 1
+const HINT_MOVE_COST: int = 2
+const FREE_HINTS_PER_WAVE: int = 1
+const RESHUFFLE_MOVE_COST: int = 4
+const EXTRA_TUBE_MOVE_COST: int = 5
+const EXTRA_TUBE_COST_FROM_WAVE: int = 3
+const SECOND_WIND_BONUS_MOVES: int = 8
 
 const TILE_TEXTURE_PATHS := {
 	"heart": "res://assets/sprites/tiles/organ_heart.png",
@@ -45,7 +58,12 @@ var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var score: int = 0
 var wave: int = 1
 var goal_pure_tubes: int = 4
-var moves_count: int = 0
+var moves_count: int = 0 # moves spent in the CURRENT wave (pours + helper costs); reset every wave
+var moves_limit: int = 20 # per-wave move budget: goal_pure_tubes * 4 + maxi(2, 10 - wave)
+var total_moves: int = 0
+var undos_used: int = 0
+var hints_used: int = 0
+var second_wind_used: bool = false
 var tubes_purified_total: int = 0
 var toxins_cleared: int = 0
 var extra_tube_used: bool = false
@@ -295,13 +313,13 @@ func refresh_localized_texts() -> void:
 
 func _sync_helper_buttons() -> void:
 	if is_instance_valid(_btn_hint):
-		_btn_hint.text = _loc_tr("SORT_BTN_HINT")
+		_btn_hint.text = _loc_tr("SORT_BTN_HINT", {"cost": get_hint_cost(), "free": get_free_hints_left()})
 	if is_instance_valid(_btn_undo):
-		_btn_undo.text = _loc_tr("SORT_BTN_UNDO")
-		_btn_undo.disabled = _undo_stack.is_empty()
+		_btn_undo.text = _loc_tr("SORT_BTN_UNDO", {"left": get_undos_left(), "cost": UNDO_MOVE_COST})
+		_btn_undo.disabled = not can_undo()
 	if is_instance_valid(_btn_extra_tube):
-		_btn_extra_tube.text = _loc_tr("SORT_BTN_TUBE_USED" if extra_tube_used else "SORT_BTN_TUBE")
-		_btn_extra_tube.disabled = extra_tube_used
+		_btn_extra_tube.text = _loc_tr("SORT_BTN_TUBE_USED" if extra_tube_used else "SORT_BTN_TUBE", {"cost": get_extra_tube_cost()})
+		_btn_extra_tube.disabled = not can_add_extra_tube()
 	if is_instance_valid(_lbl_tip):
 		if not tubes.is_empty() and not is_wave_solved() and not has_any_valid_move():
 			_lbl_tip.text = _loc_tr("SORT_NO_MOVES_TIP")
@@ -341,6 +359,8 @@ func setup_game(seed_val: int = 0) -> void:
 	score = 0
 	wave = 1
 	moves_count = 0
+	total_moves = 0
+	second_wind_used = false
 	tubes_purified_total = 0
 	toxins_cleared = 0
 	pure_streak = 0
@@ -400,8 +420,14 @@ func generate_wave(wave_num: int) -> void:
 	extra_tube_used = false
 	_undo_stack.clear()
 	_flying_pours.clear()
+	hint_pair.clear()
+	_hint_timer = 0.0
+	moves_count = 0
+	undos_used = 0
+	hints_used = 0
 
 	goal_pure_tubes = _goal_tubes_for_wave(wave)
+	moves_limit = compute_moves_limit(goal_pure_tubes, wave)
 	var use_seal := (wave >= 4) if difficulty == "easy" else ((wave >= 2) if difficulty == "hard" else (wave >= 3))
 	sealed_toxin_sprite = TOXIN_SPRITES[(wave - 1) % TOXIN_SPRITES.size()]
 
@@ -430,14 +456,7 @@ func generate_wave(wave_num: int) -> void:
 				arr.append(bag[t_i * TUBE_CAP + s_i])
 			candidate.append(arr)
 		# 2 open empty buffer tubes (3 on Easy Waves 1-2); on sealed waves, add a bonus empty tube sealed by a Toxin!
-		candidate.append([])
-		candidate.append([])
-		if difficulty == "easy" and not use_seal and wave <= 2:
-			candidate.append([])
-		var cand_seal := -1
-		if use_seal:
-			candidate.append([])
-			cand_seal = candidate.size() - 1
+		var cand_seal := _append_buffer_tubes(candidate, use_seal)
 
 		# Reject if any tube was accidentally pre-solved
 		var any_pre_pure := false
@@ -448,44 +467,174 @@ func generate_wave(wave_num: int) -> void:
 		if any_pre_pure:
 			continue
 
-		if _verify_solvable_dfs(candidate, cand_seal, goal_pure_tubes):
+		# v4.2.0: must be solvable AND the solver's line must fit inside the wave's move budget
+		var sol_depth := _solve_depth_dfs(candidate, cand_seal, goal_pure_tubes)
+		if sol_depth >= 0 and sol_depth <= moves_limit:
 			tubes = candidate
 			sealed_tube_idx = cand_seal
 			found_valid = true
 			break
 
 	if not found_valid:
-		# Deterministic guaranteed-solvable cyclic rotation fallback
-		tubes.clear()
-		for t_i in range(goal_pure_tubes):
-			var arr2: Array[String] = [
-				chosen_organs[t_i],
-				chosen_organs[(t_i + 1) % goal_pure_tubes],
-				chosen_organs[(t_i + 2) % goal_pure_tubes],
-				chosen_organs[(t_i + 1) % goal_pure_tubes]
-			]
-			tubes.append(arr2)
-		tubes.append([])
-		tubes.append([])
-		sealed_tube_idx = -1
-		if use_seal:
-			tubes.append([])
-			sealed_tube_idx = tubes.size() - 1
+		# Randomized cyclic-rotation fallback: organ relabeling + tube order shuffle keeps the
+		# structurally-solvable [a, b, c, b] pattern while varying the layout every wave.
+		var last_resort: Array = []
+		var last_seal := -1
+		for _fb_attempt in range(8):
+			var perm: Array[String] = chosen_organs.duplicate()
+			for pi in range(perm.size() - 1, 0, -1):
+				var pj := rng.randi_range(0, pi)
+				var ptmp: String = perm[pi]
+				perm[pi] = perm[pj]
+				perm[pj] = ptmp
+			var filled: Array = []
+			for t_i in range(goal_pure_tubes):
+				var arr2: Array[String] = [
+					perm[t_i],
+					perm[(t_i + 1) % goal_pure_tubes],
+					perm[(t_i + 2) % goal_pure_tubes],
+					perm[(t_i + 1) % goal_pure_tubes]
+				]
+				filled.append(arr2)
+			for fi in range(filled.size() - 1, 0, -1):
+				var fj := rng.randi_range(0, fi)
+				var ftmp: Array = filled[fi]
+				filled[fi] = filled[fj]
+				filled[fj] = ftmp
+			var fb_seal := _append_buffer_tubes(filled, use_seal)
+			last_resort = filled
+			last_seal = fb_seal
+			var fb_depth := _solve_depth_dfs(filled, fb_seal, goal_pure_tubes)
+			if fb_depth >= 0 and fb_depth <= moves_limit:
+				break
+		tubes = last_resort
+		sealed_tube_idx = last_seal
 
 	_recompute_geometry()
 	_sync_helper_buttons()
 	_emit_hud()
 
 
-func _verify_solvable_dfs(start_tubes: Array, start_seal: int, goal_n: int) -> bool:
+## v4.2.0 move budget for a wave: goal tubes * 4 + a shrinking buffer (min 2).
+static func compute_moves_limit(goal_n: int, wave_num: int) -> int:
+	return goal_n * 4 + maxi(2, 10 - wave_num)
+
+
+func get_moves_left() -> int:
+	return maxi(0, moves_limit - moves_count)
+
+
+func _undo_limit_per_wave() -> int:
+	if difficulty == "easy":
+		return 5
+	if difficulty == "hard":
+		return 1
+	return 3
+
+
+func get_undos_left() -> int:
+	return maxi(0, _undo_limit_per_wave() - undos_used)
+
+
+func get_free_hints_left() -> int:
+	return maxi(0, FREE_HINTS_PER_WAVE - hints_used)
+
+
+func get_hint_cost() -> int:
+	return 0 if get_free_hints_left() > 0 else HINT_MOVE_COST
+
+
+func get_extra_tube_cost() -> int:
+	return EXTRA_TUBE_MOVE_COST if wave >= EXTRA_TUBE_COST_FROM_WAVE else 0
+
+
+## Appends the empty buffer tubes (and optional Toxin-sealed tube) to a layout. Returns sealed index or -1.
+func _append_buffer_tubes(layout: Array, use_seal: bool) -> int:
+	layout.append([])
+	layout.append([])
+	if difficulty == "easy" and not use_seal and wave <= 2:
+		layout.append([])
+	if use_seal:
+		layout.append([])
+		return layout.size() - 1
+	return -1
+
+
+## Spends helper/penalty moves from the wave budget. Returns true if the budget is now exhausted (game over).
+func _spend_moves(cost: int) -> bool:
+	if cost <= 0:
+		return false
+	moves_count += cost
+	total_moves += cost
+	return _check_moves_exhausted()
+
+
+func _check_moves_exhausted() -> bool:
+	if is_game_over or awaiting_next_level or is_wave_solved():
+		return false
+	if moves_count >= moves_limit:
+		_trigger_game_over("SORT_REASON_MOVES")
+		return true
+	return false
+
+
+func _trigger_game_over(reason_key: String) -> void:
+	if is_game_over:
+		return
+	is_game_over = true
+	awaiting_next_level = false
+	selected_tube = -1
+	hint_pair.clear()
+	fever_timer = 0.0
+	cancel_active_gesture()
+	_set_fever_audio(false)
+	_play_sfx("defeat")
+	_haptic(40)
+	_sync_helper_buttons()
+	_emit_hud()
+	game_over.emit(score, wave, reason_key, {
+		"total_moves": total_moves,
+		"tubes_purified": tubes_purified_total,
+		"organs_cleared": tubes_purified_total * TUBE_CAP,
+		"toxins_cleared": toxins_cleared,
+		"fever_triggers": fever_triggers
+	})
+
+
+func apply_second_wind() -> bool:
+	if not is_game_over or second_wind_used:
+		return false
+	second_wind_used = true
+	is_game_over = false
+	is_paused = false
+	awaiting_next_level = false
+	moves_limit = maxi(moves_limit, moves_count) + SECOND_WIND_BONUS_MOVES
+	if not has_any_valid_move() and not is_wave_solved():
+		reshuffle_unpurified_tubes()
+	_play_sfx("victory", 1.06)
+	_haptic(30)
+	_sync_helper_buttons()
+	_emit_hud()
+	if is_instance_valid(_board_canvas):
+		_board_canvas.queue_redraw()
+	return true
+
+
+func _verify_solvable_dfs(start_tubes: Array, start_seal: int, goal_n: int, max_steps: int = DFS_STEP_LIMIT) -> bool:
+	return _solve_depth_dfs(start_tubes, start_seal, goal_n, max_steps) >= 0
+
+
+## Bounded DFS solver. Returns the number of pours in the first solution found, or -1 if none within max_steps.
+func _solve_depth_dfs(start_tubes: Array, start_seal: int, goal_n: int, max_steps: int = DFS_STEP_LIMIT) -> int:
 	var visited: Dictionary = {}
-	var stack: Array[Dictionary] = [{"tubes": _clone_tubes(start_tubes), "seal": start_seal}]
+	var stack: Array[Dictionary] = [{"tubes": _clone_tubes(start_tubes), "seal": start_seal, "depth": 0}]
 	var steps := 0
-	while not stack.is_empty() and steps < 550:
+	while not stack.is_empty() and steps < max_steps:
 		steps += 1
 		var cur: Dictionary = stack.pop_back()
 		var ctubes: Array = cur["tubes"]
 		var cseal: int = int(cur["seal"])
+		var cdepth: int = int(cur["depth"])
 
 		var pure_n := 0
 		var sig_parts := PackedStringArray()
@@ -495,7 +644,7 @@ func _verify_solvable_dfs(start_tubes: Array, start_seal: int, goal_n: int) -> b
 				pure_n += 1
 			sig_parts.append(",".join(PackedStringArray(t)) + ("*" if idx == cseal else ""))
 		if pure_n >= goal_n:
-			return true
+			return cdepth
 		if pure_n >= 1 and cseal >= 0:
 			cseal = -1
 		var sig := "|".join(sig_parts)
@@ -503,6 +652,9 @@ func _verify_solvable_dfs(start_tubes: Array, start_seal: int, goal_n: int) -> b
 			continue
 		visited[sig] = true
 
+		# Push pours onto empty tubes first so matching-top pours are explored first (shorter solutions).
+		var to_empty: Array[Dictionary] = []
+		var to_match: Array[Dictionary] = []
 		for i in range(ctubes.size()):
 			if i == cseal:
 				continue
@@ -533,8 +685,14 @@ func _verify_solvable_dfs(start_tubes: Array, start_seal: int, goal_n: int) -> b
 					for _m in range(move_cnt):
 						var val: String = (next_t[i] as Array).pop_back()
 						(next_t[j] as Array).append(val)
-					stack.append({"tubes": next_t, "seal": cseal})
-	return false
+					var entry: Dictionary = {"tubes": next_t, "seal": cseal, "depth": cdepth + 1}
+					if dst.is_empty():
+						to_empty.append(entry)
+					else:
+						to_match.append(entry)
+		stack.append_array(to_empty)
+		stack.append_array(to_match)
+	return -1
 
 
 func can_pour(from_idx: int, to_idx: int) -> bool:
@@ -590,6 +748,7 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 
 	selected_tube = -1
 	moves_count += 1
+	total_moves += 1
 	_play_sfx("glass_pour", 1.04, -1.2)
 	_haptic(12)
 
@@ -637,12 +796,16 @@ func pour_tube(from_idx: int, to_idx: int) -> Dictionary:
 				_vfx.spawn_combo_banner(_board_canvas.size * 0.5, _loc_tr("SORT_BANNER_PURE"), Color(0.36, 0.98, 0.76))
 
 	var wave_cleared := _check_and_handle_wave_clear()
+	var out_of_moves := false
+	if not wave_cleared:
+		out_of_moves = _check_moves_exhausted()
 	_sync_helper_buttons()
 	_emit_hud()
 	if is_instance_valid(_board_canvas):
 		_board_canvas.queue_redraw()
 
 	return {
+		"out_of_moves": out_of_moves,
 		"poured": true,
 		"count": count,
 		"became_pure": became_pure,
@@ -823,9 +986,21 @@ func tap_tube(idx: int) -> Dictionary:
 	return {"action": "invalid"}
 
 
-func undo_last_move() -> bool:
+func can_undo() -> bool:
 	if is_game_over or is_paused or awaiting_next_level or _undo_stack.is_empty():
 		return false
+	# v4.2.0: limited undos per wave, each costs 1 move (never allowed to burn the last move)
+	return get_undos_left() > 0 and get_moves_left() > UNDO_MOVE_COST
+
+
+func undo_last_move() -> bool:
+	if not can_undo():
+		if not is_game_over and not _undo_stack.is_empty():
+			_play_sfx("invalid_path", 1.0, -3.0)
+		return false
+	undos_used += 1
+	moves_count += UNDO_MOVE_COST
+	total_moves += UNDO_MOVE_COST
 	var snap: Dictionary = _undo_stack.pop_back()
 	tubes = _clone_tubes(snap["tubes"])
 	sealed_tube_idx = int(snap["sealed_tube_idx"])
@@ -841,10 +1016,20 @@ func undo_last_move() -> bool:
 	return true
 
 
-func add_extra_tube() -> bool:
+func can_add_extra_tube() -> bool:
 	if is_game_over or is_paused or awaiting_next_level or extra_tube_used:
 		return false
+	var cost := get_extra_tube_cost()
+	return cost <= 0 or get_moves_left() > cost
+
+
+func add_extra_tube() -> bool:
+	if not can_add_extra_tube():
+		return false
+	var cost := get_extra_tube_cost()
 	extra_tube_used = true
+	moves_count += cost
+	total_moves += cost
 	tubes.append([])
 	selected_tube = -1
 	_play_sfx("ability_cast", 1.10, -1.0)
@@ -875,7 +1060,11 @@ func _emit_hud() -> void:
 		"wave": wave,
 		"done": done,
 		"goal": goal_pure_tubes,
-		"moves": moves_count
+		"moves": moves_count,
+		"moves_left": get_moves_left(),
+		"moves_limit": moves_limit,
+		"undos": get_undos_left(),
+		"hints": get_free_hints_left()
 	})
 	var prog := clampf(float(done) / float(maxi(1, goal_pure_tubes)), 0.0, 1.0)
 	hud_updated.emit(score, wave, sub, prog)
@@ -1097,7 +1286,7 @@ func find_hint_move() -> Array[int]:
 			for _m in range(mv):
 				var val := str((sim_t[i] as Array).pop_back())
 				(sim_t[j] as Array).append(val)
-			if _verify_solvable_dfs(sim_t, sealed_tube_idx, goal_pure_tubes):
+			if _verify_solvable_dfs(sim_t, sealed_tube_idx, goal_pure_tubes, HINT_DFS_STEP_LIMIT):
 				sc += 200
 			if sc > best_score:
 				best_score = sc
@@ -1106,14 +1295,28 @@ func find_hint_move() -> Array[int]:
 
 
 func trigger_hint() -> Array[int]:
-	if is_game_over or is_paused:
+	if is_game_over or is_paused or awaiting_next_level:
 		return []
 	var pair := find_hint_move()
 	if pair.is_empty() and not is_wave_solved():
-		# Auto-rescue player from human-created no-move deadlock with a FREE unpurified reshuffle!
+		# Auto-rescue player from a no-move deadlock with an unpurified reshuffle (v4.2.0: costs 4 moves)
 		if reshuffle_unpurified_tubes():
+			if _spend_moves(RESHUFFLE_MOVE_COST):
+				return []
 			pair = find_hint_move()
 	if pair.size() == 2:
+		# v4.2.0: 1 free hint per wave, afterwards each hint costs 2 moves (never burns the last move)
+		var cost := get_hint_cost()
+		if cost > 0 and get_moves_left() <= cost:
+			_play_sfx("invalid_path", 1.0, -3.0)
+			_sync_helper_buttons()
+			_emit_hud()
+			return []
+		hints_used += 1
+		moves_count += cost
+		total_moves += cost
+		_sync_helper_buttons()
+		_emit_hud()
 		hint_pair = pair
 		_hint_timer = 3.6
 		selected_tube = pair[0]

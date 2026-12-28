@@ -15,6 +15,10 @@ const TIER_BASE_RATIOS: Array[float] = [0.092, 0.115, 0.140, 0.168, 0.200, 0.236
 const GRAVITY_PX: float = 2180.0
 const DROP_COOLDOWN_SEC: float = 0.30
 const OVERFLOW_GRACE_SEC: float = 2.2
+const OVERFLOW_GRACE_SEC_LATE: float = 1.6 # v4.2.0: tighter overflow grace from level 5
+const OVERFLOW_GRACE_LATE_FROM_LEVEL: int = 5
+const LEVEL_UP_CLEAR_MAX_TIER: int = 3 # v4.2.0: level-up clears organ balls of tier <= 3 (was <= 1)
+const COMBO_MULT_MAX_STEPS: int = 4 # v4.2.0: combo multiplier caps at 1 + 0.25 * 4 = 2.0x
 const FEVER_DURATION_SEC: float = 8.0
 const TOXIN_SPRITES: Array[String] = ["overload", "overload_soda", "overload_snack", "overload_smoke"]
 
@@ -308,9 +312,16 @@ func set_paused(paused: bool) -> void:
 
 
 func _compute_level_delta(lv: int) -> int:
-	var base := 1150 if lv <= 1 else (1300 + (lv - 1) * 450)
-	var mult := 0.84 if difficulty == "easy" else (1.16 if difficulty == "hard" else 1.0)
+	# v4.2.0: steeper curve (+700 per level instead of +450).
+	var base := 1150 if lv <= 1 else (1300 + (lv - 1) * 700)
+	# v4.2.0: effort x player score multiplier (difficulty + organ upgrades) so targets cannot be out-scaled
+	var mult := OrganPerks.get_target_scale(_perks) if not _perks.is_empty() else OrganPerks.get_difficulty_effort_multiplier(difficulty)
 	return maxi(750, int(round(float(base) * mult)))
+
+
+## v4.2.0: overflow grace shrinks from 2.2s to 1.6s from level 5.
+func get_overflow_grace_sec() -> float:
+	return OVERFLOW_GRACE_SEC_LATE if level >= OVERFLOW_GRACE_LATE_FROM_LEVEL else OVERFLOW_GRACE_SEC
 
 
 func setup_game(seed_val: int = 0) -> void:
@@ -408,7 +419,8 @@ func count_toxins() -> int:
 
 
 func _roll_next_drop() -> Dictionary:
-	var cat_every := 7 if difficulty == "easy" else (9 if difficulty == "medium" else 11)
+	# v4.2.0: catalyst every 12 drops on Medium/Hard (Easy unchanged).
+	var cat_every := 7 if difficulty == "easy" else 12
 	if drops_count > 0 and drops_count % cat_every == 0:
 		return {"kind": "catalyst", "tier": 1}
 	var max_spawn_t := mini(3, maxi(1, highest_tier_reached - 1))
@@ -498,8 +510,9 @@ func step_physics(delta: float) -> void:
 		_trigger_level_complete()
 		return
 
-	# Fair Overflow Check (2.2s grace timer only on settled balls age > 0.85s)
+	# Fair Overflow Check (2.2s grace, 1.6s from level 5 — only on settled balls age > 0.85s)
 	var max_warn := 0.0
+	var grace_sec := get_overflow_grace_sec()
 	for b in balls:
 		b["age"] = float(b["age"]) + delta
 		if float(b["spawn_pop"]) > 0.0:
@@ -507,8 +520,8 @@ func step_physics(delta: float) -> void:
 		var top_y := (b["pos"] as Vector2).y - float(b["radius"])
 		if float(b["age"]) > 0.85 and top_y < rim_danger_y:
 			b["above_rim_sec"] = float(b["above_rim_sec"]) + delta
-			max_warn = maxf(max_warn, float(b["above_rim_sec"]) / OVERFLOW_GRACE_SEC)
-			if float(b["above_rim_sec"]) >= OVERFLOW_GRACE_SEC:
+			max_warn = maxf(max_warn, float(b["above_rim_sec"]) / grace_sec)
+			if float(b["above_rim_sec"]) >= grace_sec:
 				_trigger_game_over("MERGE_REASON_OVERFLOW")
 				return
 		else:
@@ -683,7 +696,7 @@ func _execute_merge_event(ev: Dictionary) -> void:
 			_ignite_fever_mode()
 
 	var fever_mult := 2.0 if is_fever_active() else 1.0
-	var combo_m := 1.0 + float(maxi(0, merge_combo - 1)) * 0.25
+	var combo_m := 1.0 + float(clampi(merge_combo - 1, 0, COMBO_MULT_MAX_STEPS)) * 0.25
 	var tox_unit := 160 + int(_perks.get("muscle_toxin_score_bonus", 0))
 	var cat_bonus := int(_perks.get("liver_bloom_score_bonus", 0)) if mtype == "catalyst" else 0
 	var pts := int(round(float(base_pts + cat_bonus + purified_now * tox_unit) * combo_m * fever_mult * _organ_mult()))
@@ -848,10 +861,10 @@ func advance_to_next_level() -> void:
 	level_start_score = score
 	level_target_score = score + _compute_level_delta(level)
 	_overflow_warn_ratio = 0.0
-	# Refresh jar clutter (remove tiny tier 0-1 balls & excess toxins) while keeping evolved organs!
+	# Refresh jar clutter (v4.2.0: remove tier 0-3 balls & toxins) while keeping evolved organs!
 	for i in range(balls.size() - 1, -1, -1):
 		var b: Dictionary = balls[i]
-		if str(b.get("kind", "")) == "toxin" or int(b.get("tier", 0)) <= 1:
+		if str(b.get("kind", "")) == "toxin" or int(b.get("tier", 0)) <= LEVEL_UP_CLEAR_MAX_TIER:
 			balls.remove_at(i)
 		else:
 			b["above_rim_sec"] = 0.0

@@ -3784,9 +3784,10 @@ func cast_chain_captain_ultimate() -> Dictionary:
 
 	if LevelManager.are_objectives_complete(level_def, progress):
 		var balance: Dictionary = GameManager.config.get("balance", {})
-		var move_bonus := ScoreManager.calculate_move_bonus(int(progress.get("moves_left", 0)), int(balance.get("remaining_move_bonus", 120)))
+		progress["star_score"] = int(progress.get("score", 0))
+		var stars := ScoreManager.calculate_stars(int(progress["star_score"]), level_def.get("star_thresholds", [1000, 2000, 3000]))
+		var move_bonus := ScoreManager.calculate_move_bonus(int(progress.get("moves_left", 0)), int(balance.get("remaining_move_bonus", 50)))
 		progress["score"] = int(progress.get("score", 0)) + move_bonus
-		var stars := ScoreManager.calculate_stars(int(progress["score"]), level_def.get("star_thresholds", [1000, 2000, 3000]))
 		_refresh_hud()
 		_finish_turn_animations({"status": "win", "stars": stars, "move_bonus": move_bonus})
 
@@ -4423,10 +4424,23 @@ func _scale_level_for_difficulty(raw_lv: Dictionary) -> Dictionary:
 	var lv := raw_lv.duplicate(true)
 	var diff := BoardState.current_difficulty
 	if diff == "hard":
+		# v4.2.0: Hard plays on the larger 7x12 board, so collect targets grow x1.25 to stay harder than Medium
+		var h_objs: Dictionary = lv.get("objectives", {})
+		if h_objs.has("collect"):
+			var h_col: Dictionary = h_objs["collect"]
+			for ho in h_col.keys():
+				h_col[ho] = int(round(float(h_col[ho]) * 1.25))
 		return lv
 	var move_bonus := 4 if diff == "easy" else 2
 	lv["moves"] = int(lv.get("moves", 16)) + move_bonus
 	var mult := 0.75 if diff == "easy" else 0.90
+	# v4.2.0: star thresholds follow the same difficulty scaling as the objectives
+	var st_src: Array = lv.get("star_thresholds", [])
+	if st_src.size() >= 3:
+		var st_scaled: Array = []
+		for sv in st_src:
+			st_scaled.append(maxi(100, int(round(float(sv) * mult / 50.0)) * 50))
+		lv["star_thresholds"] = st_scaled
 	var objs: Dictionary = lv.get("objectives", {})
 	if objs.has("collect"):
 		var col_req: Dictionary = objs["collect"]
@@ -4704,9 +4718,10 @@ func _use_tactical_ability(kind: String) -> void:
 	# Check if Detox Bomb or Fruit Spark completed all objectives!
 	if (kind == "bomb" or kind == "spark") and LevelManager.are_objectives_complete(level_def, progress):
 		var balance: Dictionary = GameManager.config.get("balance", {})
-		var move_bonus := ScoreManager.calculate_move_bonus(int(progress.get("moves_left", 0)), int(balance.get("remaining_move_bonus", 120)))
+		progress["star_score"] = int(progress.get("score", 0))
+		var stars := ScoreManager.calculate_stars(int(progress["star_score"]), level_def.get("star_thresholds", [1000, 2000, 3000]))
+		var move_bonus := ScoreManager.calculate_move_bonus(int(progress.get("moves_left", 0)), int(balance.get("remaining_move_bonus", 50)))
 		progress["score"] = int(progress.get("score", 0)) + move_bonus
-		var stars := ScoreManager.calculate_stars(int(progress["score"]), level_def.get("star_thresholds", [1000, 2000, 3000]))
 		_refresh_hud()
 		_finish_turn_animations({"status": "win", "stars": stars, "move_bonus": move_bonus})
 
